@@ -122,7 +122,7 @@ One row per run:
 | PR | Arm | Arm commit | Run | Cost ($) | Duration (min) | Critical | Major | Minor findings | Notes | Verifier runs |
 |---|---|---|---|---|---|---|---|---|---|---|
 
-A run as step 5 writes it, without `--with-notes`, verifies and prints no notes, so the Notes column is 0 unless every arm's runs pass `--with-notes`.
+Under step 5's command, a run of an arm that has `--with-notes` verifies and prints no notes, so its Notes figure is 0. An arm at a commit from before that flag prints notes either way. Compare Notes, and verifier runs, across arms only where every arm treats notes the same way.
 
 Under the table, list every Critical and Major finding from every run, deduplicated by root cause across arms. Give each one an ID, the runs that found it, `file:line` and a one-line claim.
 
