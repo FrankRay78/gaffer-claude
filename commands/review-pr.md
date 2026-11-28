@@ -32,7 +32,7 @@ The method in this file is generic. The criteria it applies — which rules coun
 
 | Heading | Extends |
 |---|---|
-| `Where it runs` | the note above: which CI workflow runs the command, and as whom |
+| `Where it runs` | the note above: which CI workflow runs the command, and as whom — the logins `/gaffer:review-followup` accepts a round from |
 | `Severity` | *Review contract* — what else counts as Critical, Major or Minor here, and further examples of a mechanical note |
 | `What not to flag` | *Review contract* — the checks CI already gates, and what this repository has settled |
 | `Risk tier` | *Risk tier and human review* — the areas that make a change High, and what is never Low |

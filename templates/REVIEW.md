@@ -4,7 +4,7 @@ This repository's additions to the gaffer plugin's default review criteria. Each
 
 ## Where it runs
 
-<Which workflow runs `/gaffer:review-pr` and `/gaffer:review-followup`, on what trigger, as whom, and how it puts the default branch's copy of this file in place — or delete the section if both are run by hand.>
+<Which workflow runs `/gaffer:review-pr` and `/gaffer:review-followup`, on what trigger, as whom, and how it puts the default branch's copy of this file in place. Name by login every account a review is posted as — the workflow's bot and each person who runs either command by hand — since `/gaffer:review-followup` counts only those accounts' reviews as rounds. Delete the section only if one person runs both by hand.>
 
 ## Severity
 
