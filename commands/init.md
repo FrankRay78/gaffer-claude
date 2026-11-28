@@ -60,7 +60,7 @@ The plugin's own files are read from `${CLAUDE_PLUGIN_ROOT}`: the setup script `
    | *Pull requests* | a workflow or required check that fails or flags a pull request linking no issue, and a tracked workflow or config that checks the title form, with the form it enforces and the check's name — only those: `/gaffer:raise-pr` reads this heading for that check and that form, and writes a body sized to the change rather than a PR template, so a template cited here is a rule no command follows |
    | *Issue sources* | issue templates, a backlog document |
    | *Hooks, scripts and plugins* | hooks in `.claude/settings.json`, `.claude/hooks/`, a scripts directory, other enabled plugins |
-   | *Where it runs* | a workflow that runs `/gaffer:review-pr` or `/gaffer:review-followup` |
+   | *Where it runs* | a workflow that runs `/gaffer:review-pr` or `/gaffer:review-followup`, and the login its reviews post as (`github-actions[bot]` where it hands the action `github_token`) — name that login, since `/gaffer:review-followup` counts only the named accounts' reviews as rounds |
    | *What not to flag* | the checks CI already gates, by workflow |
    | *Always a person* | `CODEOWNERS` |
    | *Contracts* | CLI reference, API reference, output-format documents |
