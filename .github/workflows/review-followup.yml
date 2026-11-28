@@ -47,6 +47,10 @@ jobs:
     # applies `review-followup` because text anyone can write — a PR body, another account's
     # comment — asked it to. Such a round still runs only on FrankRay78's own pull request, from
     # main's commands and rules, so the cost is one unrequested round, not a different one.
+    #
+    # The action checks the actor again on its own and refuses any bot not in its `allowed_bots`
+    # input, so the agent step names `claude` there too. Without it, a round `claude[bot]` asked
+    # for passes this gate and then fails before its first model request.
     if: >-
       github.event.label.name == 'review-followup' &&
       (github.event.sender.login == 'FrankRay78' || github.event.sender.login == 'claude[bot]') &&
@@ -191,6 +195,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         with:
+          allowed_bots: 'claude'
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
           claude_args: '--model opus --effort high --permission-mode default --plugin-dir ${{ steps.gaffer.outputs.dir }} --add-dir ${{ steps.gaffer.outputs.dir }} --allowedTools "Read,Glob,Grep,Edit(./ci-scratch/*.json),Edit(./ci-scratch/*.md),Agent,Bash(mkdir:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git rev-parse:*),Bash(git merge-base:*),Bash(git remote get-url:*),Bash(gh repo view:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh issue view:*),Bash(gh api:*)" --disallowedTools "Bash(git *--output*)"'
