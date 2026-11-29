@@ -6,7 +6,7 @@ This file is read from the plugin, never from the repository. A repository's own
 
 ## Where it runs
 
-By default the review is run by hand — `/gaffer:review-pr <N>` and `/gaffer:review-followup <N>` — and posts under the invoker's own `gh` account; no CI workflow triggers either, and no cost is recorded on the pull request. A repository that runs them in CI says here which workflow runs which command, on what trigger, as whom, and how it puts the default branch's copy of this repository's `REVIEW.md` and `CONVENTIONS.md` in place before the agent starts.
+By default the review is run by hand — `/gaffer:review-pr <N>` and `/gaffer:review-followup <N>` — and posts under the invoker's own `gh` account; no CI workflow triggers either, and no cost is recorded on the pull request. A repository that runs them in CI says here which workflow runs which command, on what trigger, as whom, and how it puts the default branch's copy of this repository's `REVIEW.md` and `CONVENTIONS.md` in place before the agent starts. `/gaffer:review-followup` reads the logins named here: it counts a marked review as a round only when one of them, or the account the follow-up itself posts as, posted it. So name, by login, every account a review is posted as — the workflow's bot, and each person who runs either command by hand — or a round they posted is skipped.
 
 ## Severity
 

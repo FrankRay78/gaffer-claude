@@ -8,7 +8,7 @@ Everything that crosses between gaffer and a repository goes through one of thes
 
 ## 2. `CONVENTIONS.md` and `REVIEW.md`
 
-The commands read conventions and review criteria section by section, from the plugin's [`defaults/`](../defaults/) and from the repository root. `REVIEW.md` is read by `review-pr` and `review-followup` (and `verify`, for *Where it runs*); `CONVENTIONS.md` by the rest, and by `review-pr` and `review-followup` for the comment rule under *Code quality*, which `build` writes to and `verify`, `review-slop` and the pull request review hold a branch to.
+The commands read conventions and review criteria section by section, from the plugin's [`defaults/`](../defaults/) and from the repository root. `REVIEW.md` is read by `review-pr` and `review-followup` (and `verify`, for *Where it runs*, whose logins `review-followup` also reads to tell a round from a review someone else posted); `CONVENTIONS.md` by the rest, and by `review-pr` and `review-followup` for the comment rule under *Code quality*, which `build` writes to and `verify`, `review-slop` and the pull request review hold a branch to.
 
 - **They combine.** For each heading, the default section is read, then the repository's section of the same name; the repository's is an addition and wins where they conflict.
 - **A repository can replace a default.** A section whose first line is exactly `Replaces the default.` is read instead of the default.
@@ -33,7 +33,7 @@ Not configurable; a repository that differs changes the command, by an issue her
 - `.claude/scratch/`, git-ignored, holds every working file.
 - `main` is the default branch; `build` branches from `origin/main` and names branches `feature/<N>-<slug>`, where `<N>` is the issue reference in the tracker's branch form, which `raise-pr` reads back.
 - The commands speak of three tracker states (§6): `needs-answers` and `ready` carry the issue stage's state, and `parked` the runner's. On GitHub they are the labels `needs answers`, `ready` and `parked`, which the tracker skill names. No command creates one: `/gaffer:init` lists them and says which are missing. `audit-codebase` puts its issue in no state, never `ready` or `parked`, because automation reacts to them.
-- Markers let the commands find each other's output: the tracker's `review` and `confirmed-decisions` markers on issues (on GitHub `<!-- speckit:review -->` and `<!-- confirmed-decisions -->`), and `<!-- review-pr -->` on pull request reviews.
+- Markers let the commands find each other's output: the tracker's `review` and `confirmed-decisions` markers on issues (on GitHub `<!-- speckit:review -->` and `<!-- confirmed-decisions -->`), and `<!-- review-pr -->` on pull request reviews, which `review-followup` takes as a round only from an account `REVIEW.md` → *Where it runs* names or the account it posts as.
 
 ## 6. The tracker skill
 
