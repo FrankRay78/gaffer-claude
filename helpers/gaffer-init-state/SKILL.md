@@ -121,7 +121,7 @@ Offer this when the current branch is main, init's output shows in `git status`,
      Add `/.claude/settings.local.json` unless that file is already ignored.
    - For a tracked `.gitignore`, run `git restore -- .gitignore`.
    - For a tracked `CONVENTIONS.md` or `REVIEW.md`, run `git update-index --skip-worktree -- <path>`.
-4. **Check**: `git status --porcelain` prints nothing, and every file init wrote is still in the working tree. Say that `/gaffer:build` and `chain.sh` can now start.
+4. **Check**: `git status --porcelain` prints nothing, and every file init wrote, other than a `.gitignore` it created, is still in the working tree. Say that `/gaffer:build` and `chain.sh` can now start.
 
 ## Commit
 
@@ -133,7 +133,7 @@ Offer this on a finished feature branch that is not main, whose working tree is 
    - If it is untracked and in the working tree, `git add -f -- <path>`. That stages the file as it is now, including any edit made since the snapshot.
    - If it is untracked and missing, which is `.gitignore` where init created it, `git checkout "$S" -- <path>`.
 
-   The clone-local files, `CLAUDE.local.md` and `.claude/settings.local.json`, are never staged. If any of these commands fails, unstage everything with `git reset -q`, restore each tracked path with `git restore -- <path>`, set skip-worktree again on any file it was cleared from, then stop and show the failure.
+   The clone-local files, `CLAUDE.local.md` and `.claude/settings.local.json`, are never staged. If any of these commands fails, unstage everything with `git reset -q`, restore each path `git apply` changed with `git restore -- <path>`, delete a `.gitignore` taken from `S`, set skip-worktree again on any file it was cleared from without restoring that file, since its working copy holds the headings, then stop and show the failure.
 2. **Commit**: `git commit -m 'Add gaffer setup files'`. Show `git show --stat HEAD`: it lists only the setup's paths, and `git status --porcelain` prints nothing.
 3. **Remind the user** to mention the setup in the pull request body. Suggest a line: "The last commit adds gaffer's setup, which `/gaffer:init` wrote from this repository's own files: `CONVENTIONS.md` and `REVIEW.md`, the imports in `CLAUDE.md`, the settings entries and the scratch line in `.gitignore`."
 4. **Offer the push.** If the branch has an upstream (`git rev-parse --abbrev-ref @{u}`), for example because `chain.sh` already pushed it, offer `git push` and push only after a yes. Otherwise leave the push to `/gaffer:raise-pr`.
@@ -148,7 +148,7 @@ Offer this when the current branch is main, or the user is about to start the ne
 2. **Restore the files the setup commit added**, without staging them. Restore only the missing ones, and leave out `.gitignore`, whose line lives in the exclude file:
 
    ```bash
-   git diff --name-only --diff-filter=A "$S^" "$S"    # the files it added
+   git diff --name-only --diff-filter=A "$S^" "$S"
    git restore --source="$S" --worktree -- <each of them that is missing, except .gitignore>
    ```
 
@@ -161,7 +161,7 @@ Offer this when the current branch is main, or the user is about to start the ne
 
    Skip a file that already holds those headings and is already marked skip-worktree.
 4. **Rebuild the clone-local parts if they are gone**, as they are after a cleanup or in a fresh clone:
-   - Add the exclude line for each file restored in step 2 (`/.claude/memory/` for the memory index), and `/.claude/scratch/`.
+   - Add the exclude line for each file the setup commit added, except `.gitignore` (`/.claude/memory/` for the memory index), and `/.claude/scratch/`.
    - Where the setup commit changed a tracked `CLAUDE.md`, append each import line it added to `CLAUDE.local.md` if that file lacks it, and exclude the file. The lines are `git diff "$S^" "$S" -- CLAUDE.md | sed -n 's/^+\(@.*\)$/\1/p'`.
    - Where it changed a tracked `.claude/settings.json`, merge its entries into `.claude/settings.local.json` and exclude that file, using the command from Exclude with `old=$(git show "$S^:.claude/settings.json")` and `new=$(git show "$S:.claude/settings.json")`, and without the `git restore`.
 5. **Check**: `git status --porcelain` prints nothing, and the setup's files are in the working tree for the next `/gaffer:build` or `chain.sh` run to read.
@@ -185,16 +185,16 @@ Offer this when the user wants main brought up to date while the setup is exclud
 
 ## Retire
 
-Offer this when the setup has merged: `git merge-base --is-ancestor "$S" origin/main` succeeds, or every file the setup commit added is tracked on `origin/main` (`git ls-tree -r --name-only origin/main`). After a squash merge, only the second test holds. Ask the user to confirm that the pull request merged.
+Offer this when the setup has merged: `git merge-base --is-ancestor "$S" origin/main` succeeds, or the setup commit added at least one file and every file it added is tracked on `origin/main` (`git ls-tree -r --name-only origin/main`). After a squash merge, only the second test holds. Where the setup commit added no file, only the first test can show the merge, so after a squash merge ask the user whether the pull request merged. Ask the user to confirm that the pull request merged.
 
-1. **Clear the skip-worktree flags.** For each tracked `CONVENTIONS.md` or `REVIEW.md` marked skip-worktree, run `git update-index --no-skip-worktree -- <path>`. Then take the setup's headings back out with `git diff "$S^" "$S" -- <path> | git apply -R`. If `git diff --quiet -- <path>` then succeeds, the file held nothing else: the merge carries those headings, so nothing is lost. If it fails, or the reverse apply fails, the file holds edits of the user's: put the headings back with `git diff "$S^" "$S" -- <path> | git apply` if they came out, show the remaining edits, and treat them as Pull step 2 does.
+1. **Clear the skip-worktree flags.** For each tracked `CONVENTIONS.md` or `REVIEW.md` marked skip-worktree, run `git update-index --no-skip-worktree -- <path>`. Then take the setup's headings back out with `git diff "$S^" "$S" -- <path> | git apply -R`. If `git diff --quiet -- <path>` then succeeds, the file held nothing else: the merge carries those headings, so nothing is lost. If it fails, or the reverse apply fails, the file holds edits of the user's: put the headings back with `git diff "$S^" "$S" -- <path> | git apply` if they came out, show the remaining edits, and treat them as Pull step 2 does. The file is now a modified tracked file, which the pull refuses to merge over, so carry it through the pull as Pull step 3 does: `git stash push -- <path>` before it and `git stash pop` after, stopping to show any conflict.
 2. **Pull**, as under Pull, including the warning.
 3. **Remove the exclusions the merge has made redundant.** An owned line is redundant once main tracks its path, or once a `.gitignore` ignores it, as it does `/.claude/scratch/`. The lines for `CLAUDE.local.md` and `settings.local.json` are left to step 4. This sorts the owned lines:
 
    ```bash
    grep -xE '/(CONVENTIONS\.md|REVIEW\.md|CLAUDE\.md|\.claude/settings\.json|\.claude/memory/|\.claude/scratch/)' "$EXCLUDE" | while read -r l; do
      p=${l#/}; case "$p" in */) q=${p}probe ;; *) q=$p ;; esac
-     if [ -n "$(git ls-files -- "$p")" ] || git check-ignore -v --no-index "$q" | grep -q '^\.gitignore:'; then echo "redundant: $l"; else echo "keep: $l"; fi
+     if [ -n "$(git ls-files -- "$p")" ] || git check-ignore -v --no-index "$q" | grep -qE '^\.gitignore:[0-9]+:[^!]'; then echo "redundant: $l"; else echo "keep: $l"; fi
    done
    grep -vxF -e '<redundant line>' -e '<redundant line>' "$EXCLUDE" > "$EXCLUDE.tmp"; mv "$EXCLUDE.tmp" "$EXCLUDE"
    ```
@@ -202,16 +202,17 @@ Offer this when the setup has merged: `git merge-base --is-ancestor "$S" origin/
    Name each line that is kept, and say why.
 
    Removing `/.claude/memory/` means a new memory file shows in `git status` again, ready to be committed.
-4. **Remove the local duplicates.** Delete each line of `CLAUDE.local.md` that is an import `CLAUDE.md` now has. Remove from `.claude/settings.local.json` each entry that `settings.json` now has with the same value:
+4. **Remove the local duplicates.** Delete each line of `CLAUDE.local.md` that is an import `CLAUDE.md` now has. Remove from `.claude/settings.local.json`, where it exists, each entry that `settings.json` now has with the same value:
 
    ```bash
-   jq -n --argjson loc "$(cat .claude/settings.local.json)" --argjson t "$(cat .claude/settings.json)" "$DEFS"'$loc | minus($t)'
+   [ ! -f .claude/settings.local.json ] || { jq -n --argjson loc "$(cat .claude/settings.local.json)" --argjson t "$(cat .claude/settings.json)" "$DEFS"'$loc | minus($t)' > .claude/settings.local.json.tmp \
+     && mv .claude/settings.local.json.tmp .claude/settings.local.json; }
    ```
 
    Delete a file that is left empty, or holds only blank lines or `{}`, together with its exclude line. A file the user still has content in keeps its exclude line.
 5. **Delete the snapshot**: `git update-ref -d refs/gaffer/setup`.
 6. **Check**: `git status --porcelain` prints nothing, `git ls-files -v | grep '^S '` prints nothing, and no owned line remains for a path main tracks.
-7. **Name the open branches that still carry a setup commit.** List the open pull requests' branches with `gh pr list --state open --json headRefName --jq '.[].headRefName'`. If `gh` is unavailable, check every local branch except main and say that it was. For each branch `<b>`, the setup commit it carries is `C=$(git log --format='%H %s' origin/main..<b> | grep -m1 -E '^[0-9a-f]+ Add gaffer setup files$' | cut -d' ' -f1)`; use `origin/<b>` where there is no local branch. Name each branch with a `C`, and offer to drop it:
+7. **Name the open branches that still carry a setup commit.** List the open pull requests' branches with `gh pr list --state open --json headRefName --jq '.[].headRefName'`. If `gh` is unavailable, check every local branch except main and say that it was. For each branch `<b>`, the setup commit it carries is `C=$(git log --format='%H %s' origin/main..<b> | grep -m1 -E '^[0-9a-f]+ Add gaffer setup files$' | cut -d' ' -f1)`; use `origin/<b>` where there is no local branch. Name each branch with a `C`, and offer to drop it. Where `<b>` exists only as `origin/<b>`, first create it with `git branch <b> origin/<b>`, since a rebase of `origin/<b>` would rewrite no branch:
 
    ```bash
    git rebase --onto "$C^" "$C" <b> && git checkout main
