@@ -1,0 +1,244 @@
+---
+name: gaffer-init-state
+description: Carry /gaffer:init's output in a repository whose owners have not yet agreed to gaffer's files. Keeps that output excluded on main so /gaffer:build and chain.sh start from a clean tree, adds it as the last commit of a finished feature branch, puts it back in its excluded state when the next feature starts, retires that state once a pull request carrying it has merged, and says which of these points the clone is at. Use only when a person asks for one of these in their own words, or invokes /gaffer-init-state; never inside a gaffer command or chain stage.
+---
+
+# gaffer-init-state
+
+`/gaffer:init` writes gaffer's setup into a repository's working tree. Where the repository's owners have not yet agreed to carry it, this skill keeps that output out of the way of the chain until a pull request carrying it merges. It has five steps, and each one is offered at one point in the lifecycle:
+
+| Point | Step |
+|---|---|
+| Init's output is uncommitted on main | **Exclude** |
+| A feature branch is finished and lacks the setup commit | **Commit** |
+| Back on main, or about to start the next feature, while the setup has not merged | **Park** |
+| A pull request carrying the setup has merged | **Retire** |
+| Main needs updating while the setup is excluded | **Pull** |
+
+Asked anything else, such as "what state am I in?", run **Status**.
+
+## Ground rules
+
+- **Never inside a chain stage.** This skill never runs inside `/gaffer:build`, `/gaffer:verify`, `/gaffer:raise-pr`, `/gaffer:pre-review`, any other gaffer command, or a `claude -p` stage that `chain.sh` starts. If it was loaded in one, stop at once and change nothing.
+- **Nobody to ask, no change.** In any other session where no person can answer a question, such as a `claude -p` run, only Status may run, because it changes nothing. Any other step stops before its first change, and says that this skill makes each change only after a person confirms it.
+- **Ask before every change.** Before a step changes anything, show the exact commands it will run and the files each touches, then ask. Run them only after a yes. Reads need no confirmation: `git status`, `log`, `diff`, `show`, `ls-files`, `check-ignore`, `rev-parse`, `for-each-ref`, and `gh pr list`. `git fetch` updates the clone's refs, so it counts as a change and is asked for.
+- **Stop on failure.** If a command fails, stop. Show what it printed, say what state it left the clone in, and run nothing after it.
+- **Only what init wrote.** The steps never re-run `/gaffer:init` or its setup script. They only move what init wrote in this clone between the tracked files and the clone-local files that stand in for them.
+
+## The setup and its two forms
+
+| What init writes | Excluded form: this clone only | Committed form |
+|---|---|---|
+| A new `CONVENTIONS.md`, `REVIEW.md`, `CLAUDE.md` or `.claude/settings.json` | the file, with an exclude line for it | the file |
+| `.claude/memory/MEMORY.md` | the file, with `/.claude/memory/` excluded | the file |
+| Headings appended to a tracked `CONVENTIONS.md` or `REVIEW.md` | kept in the file, hidden by `git update-index --skip-worktree` | the file with them |
+| Imports appended to a tracked `CLAUDE.md` | the import lines in `CLAUDE.local.md`, which is excluded | the lines in `CLAUDE.md` |
+| Entries added to a tracked `.claude/settings.json` | the entries in `.claude/settings.local.json`, which is excluded | the entries in `settings.json` |
+| The `.claude/scratch/` line in `.gitignore` | `/.claude/scratch/` excluded; `.gitignore` as committed, or absent if init created it | the line in `.gitignore` |
+
+These names are used throughout:
+
+- **The exclude file**: `EXCLUDE=$(git rev-parse --git-path info/exclude)`. The skill owns exactly these lines in it, which are the ones `setup.sh files --git-ignore` writes: `/CONVENTIONS.md`, `/REVIEW.md`, `/CLAUDE.md`, `/CLAUDE.local.md`, `/.claude/settings.json`, `/.claude/settings.local.json`, `/.claude/memory/` and `/.claude/scratch/`. It never touches any other line. Add a line only if it is missing:
+
+  ```bash
+  mkdir -p "$(dirname "$EXCLUDE")"; touch "$EXCLUDE"
+  for line in <lines>; do
+    grep -qxF "$line" "$EXCLUDE" || { [ -z "$(tail -c1 "$EXCLUDE")" ] || echo >> "$EXCLUDE"; printf '%s\n' "$line" >> "$EXCLUDE"; }
+  done
+  ```
+
+  Claude Code replaces a `$` followed by a digit in a skill file with a word of the request that loaded it, so no command in this file uses shell or awk positional fields. Keep it that way when editing them.
+
+- **The setup commit** has the subject `Add gaffer setup files`, exactly. It is found by that subject, never by the files it adds: a repository that already tracks `CONVENTIONS.md` has no commit adding it. `S` is the newest one anywhere in the clone, whether on a pushed branch, a remote-tracking ref or the snapshot below:
+
+  ```bash
+  S=$(git log --all --format='%H %s' | grep -m1 -E '^[0-9a-f]+ Add gaffer setup files$' | cut -d' ' -f1)
+  ```
+
+  Always diff a setup commit against its own parent, `"$S^" "$S"`, and never against main: a diff against main also picks up the feature's own files.
+- **The snapshot**: `refs/gaffer/setup`, a local ref that Exclude writes. It holds a setup commit built from init's output on main, so Commit has init's edits to the tracked files in their committed form before any branch carries them. It is never pushed, and Retire deletes it.
+- **The settings program**: jq definitions that the settings commands below start with. `fresh` gives the entries that `$new` has and `$old` lacks, which are the ones init added. `plus` adds such entries to a settings object. `minus` drops from one the entries that another already has with the same value.
+
+  ```bash
+  DEFS='
+  def prune: reduce ("extraKnownMarketplaces", "enabledPlugins") as $k (.; if .[$k] == {} then del(.[$k]) else . end)
+    | if .permissions.ask == [] then del(.permissions.ask) else . end | if .permissions == {} then del(.permissions) else . end;
+  def fresh($old; $new): ({} | .extraKnownMarketplaces = (($new.extraKnownMarketplaces // {}) | with_entries(select(.key as $k | ($old.extraKnownMarketplaces // {}) | has($k) | not))))
+    | .enabledPlugins = (($new.enabledPlugins // {}) | with_entries(select(.key as $k | ($old.enabledPlugins // {}) | has($k) | not)))
+    | .permissions.ask = (($new.permissions.ask // []) - ($old.permissions.ask // [])) | prune;
+  def plus($a): . * ($a | del(.permissions)) | if $a.permissions.ask then (.permissions.ask // []) as $h | .permissions.ask = $h + ($a.permissions.ask - $h) else . end;
+  def minus($t): reduce ("extraKnownMarketplaces", "enabledPlugins") as $k (.; if .[$k] then .[$k] |= with_entries(select(.key as $x | ($t[$k] // {})[$x] != .value)) else . end)
+    | if .permissions.ask then .permissions.ask -= ($t.permissions.ask // []) else . end | prune;
+  '
+  ```
+
+## Exclude
+
+Offer this when the current branch is main, init's output shows in `git status`, and none of the skill's exclude lines are in place yet. This skill expects init to have run without `--git-ignore`. A clone that init set up with `--git-ignore` is already excluded but has no record of its setup in committed form, so say that and stop.
+
+1. **Check that every change is init's.** List the changes with `git status --porcelain --untracked-files=all`. Each entry must be one of the following, or the step changes nothing: name the entry, show it (`git diff -- <path>`, or say it is untracked), and say to commit or discard it first.
+   - An untracked `CONVENTIONS.md`, `REVIEW.md`, `CLAUDE.md`, `.claude/settings.json` or `.claude/memory/MEMORY.md`, or an untracked `.gitignore` whose only line is `.claude/scratch/`.
+   - A tracked `CONVENTIONS.md` or `REVIEW.md` whose committed text is unchanged at its start, so init has only appended to it.
+   - A tracked `CLAUDE.md` or `.gitignore` that init has only appended to, where what it appended is only blank lines and its own lines. The check prints nothing when that holds. The `$(...)` drops trailing newlines, so the newline init may add after the last committed line does not count:
+
+     ```bash
+     for f in CLAUDE.md .gitignore; do
+       [ -n "$(git diff --name-only -- "$f")" ] || continue
+       case "$f" in CLAUDE.md) ok='|@CONVENTIONS\.md|@\.claude/memory/MEMORY\.md' ;; *) ok='|\.claude/scratch/' ;; esac
+       old=$(git show "HEAD:$f"); new=$(cat "$f")
+       case "$new" in "$old"*) printf '%s\n' "${new#"$old"}" | grep -vxE "$ok" ;; *) echo "not an append: $f" ;; esac
+     done
+     ```
+
+   - A tracked `.claude/settings.json` that differs from the committed one only by init's entries. This prints `true` when that holds:
+
+     ```bash
+     old=$(git show HEAD:.claude/settings.json); new=$(cat .claude/settings.json)
+     jq -n --argjson old "$old" --argjson new "$new" "$DEFS"'($old | plus(fresh($old; $new))) == $new'
+     ```
+
+2. **Snapshot it.** Build the setup commit from init's output on main, using a separate index so that main, its index and the working tree are left alone. `<paths>` are the entries from step 1:
+
+   ```bash
+   tmp=$(mktemp -d)
+   GIT_INDEX_FILE="$tmp/index" git read-tree HEAD
+   GIT_INDEX_FILE="$tmp/index" git add -f -- <paths>
+   git update-ref refs/gaffer/setup "$(git commit-tree "$(GIT_INDEX_FILE="$tmp/index" git write-tree)" -p HEAD -m 'Add gaffer setup files')"
+   rm -r -- "$tmp"
+   ```
+
+3. **Move it to its excluded form**:
+   - For each untracked file, add its exclude line: `/.claude/memory/` for the memory index, and `/<path>` for the others. If init created `.gitignore`, delete it; the snapshot keeps it. Add `/.claude/scratch/` in every case.
+   - For a tracked `CLAUDE.md`, append to `CLAUDE.local.md` each import line from step 1 that it does not already have, then run `git restore -- CLAUDE.md`. Add `/CLAUDE.local.md` unless `git check-ignore -q CLAUDE.local.md` says it is already ignored.
+   - For a tracked `.claude/settings.json`, write init's entries into `.claude/settings.local.json`, then restore the committed file. `old` and `new` are set as in step 1:
+
+     ```bash
+     loc=$(cat .claude/settings.local.json 2>/dev/null || echo '{}')
+     jq -n --argjson old "$old" --argjson new "$new" --argjson loc "$loc" "$DEFS"'$loc | plus(fresh($old; $new))' > .claude/settings.local.json.tmp \
+       && mv .claude/settings.local.json.tmp .claude/settings.local.json && git restore -- .claude/settings.json
+     ```
+
+     Add `/.claude/settings.local.json` unless that file is already ignored.
+   - For a tracked `.gitignore`, run `git restore -- .gitignore`.
+   - For a tracked `CONVENTIONS.md` or `REVIEW.md`, run `git update-index --skip-worktree -- <path>`.
+4. **Check**: `git status --porcelain` prints nothing, and every file init wrote is still in the working tree. Say that `/gaffer:build` and `chain.sh` can now start.
+
+## Commit
+
+Offer this on a finished feature branch that is not main, whose working tree is clean apart from the excluded files, when `S` exists and `git log --format=%s main..HEAD` has no setup commit. A branch that already carries one needs nothing; offer only the push in step 4.
+
+1. **Stage each path the setup commit touched.** List them with `git diff --name-only "$S^" "$S"`. For each one, `git ls-files --error-unmatch -- <path>` tells whether this branch tracks it:
+   - If it is a tracked `CONVENTIONS.md` or `REVIEW.md` marked skip-worktree (`git ls-files -v -- <path>` starts with `S`), run `git update-index --no-skip-worktree -- <path>` and then `git add -- <path>`.
+   - If it is any other path that this branch tracks, apply the setup's change to it: `git diff "$S^" "$S" -- <path> | git apply --index --3way`. This is how the imports reach a tracked `CLAUDE.md`, the entries a tracked `settings.json`, and the scratch line a tracked `.gitignore`.
+   - If it is untracked and in the working tree, `git add -f -- <path>`. That stages the file as it is now, including any edit made since the snapshot.
+   - If it is untracked and missing, which is `.gitignore` where init created it, `git checkout "$S" -- <path>`.
+
+   The clone-local files, `CLAUDE.local.md` and `.claude/settings.local.json`, are never staged. If any of these commands fails, unstage everything with `git reset -q`, restore each tracked path with `git restore -- <path>`, set skip-worktree again on any file it was cleared from, then stop and show the failure.
+2. **Commit**: `git commit -m 'Add gaffer setup files'`. Show `git show --stat HEAD`: it lists only the setup's paths, and `git status --porcelain` prints nothing.
+3. **Remind the user** to mention the setup in the pull request body. Suggest a line: "The last commit adds gaffer's setup, which `/gaffer:init` wrote from this repository's own files: `CONVENTIONS.md` and `REVIEW.md`, the imports in `CLAUDE.md`, the settings entries and the scratch line in `.gitignore`."
+4. **Offer the push.** If the branch has an upstream (`git rev-parse --abbrev-ref @{u}`), for example because `chain.sh` already pushed it, offer `git push` and push only after a yes. Otherwise leave the push to `/gaffer:raise-pr`.
+
+On this branch, `CLAUDE.local.md` and `settings.local.json` now repeat what the tracked files carry. That does no harm, and it is what lets Park find them still in place back on main.
+
+## Park
+
+Offer this when the current branch is main, or the user is about to start the next feature, while `S` exists and has not merged (see Retire), and any file the setup commit added is missing or any part of its excluded form is not in place.
+
+1. **Go to main.** If the current branch is not main, `git checkout main`. The working tree must be clean first. This deletes the files the branch tracked and main does not, and step 2 brings them back.
+2. **Restore the files the setup commit added**, without staging them. Restore only the missing ones, and leave out `.gitignore`, whose line lives in the exclude file:
+
+   ```bash
+   git diff --name-only --diff-filter=A "$S^" "$S"    # the files it added
+   git restore --source="$S" --worktree -- <each of them that is missing, except .gitignore>
+   ```
+
+   A file that is present but differs from `S`'s copy is left as it is. Name it, show the difference with `git show "$S:<path>" | diff -u - <path>`, and ask whether to keep it or take `S`'s copy.
+3. **Restore the headings in a tracked `CONVENTIONS.md` or `REVIEW.md`** that the setup commit changed, then hide them again:
+
+   ```bash
+   git diff "$S^" "$S" -- <path> | git apply && git update-index --skip-worktree -- <path>
+   ```
+
+   Skip a file that already holds those headings and is already marked skip-worktree.
+4. **Rebuild the clone-local parts if they are gone**, as they are after a cleanup or in a fresh clone:
+   - Add the exclude line for each file restored in step 2 (`/.claude/memory/` for the memory index), and `/.claude/scratch/`.
+   - Where the setup commit changed a tracked `CLAUDE.md`, append each import line it added to `CLAUDE.local.md` if that file lacks it, and exclude the file. The lines are `git diff "$S^" "$S" -- CLAUDE.md | sed -n 's/^+\(@.*\)$/\1/p'`.
+   - Where it changed a tracked `.claude/settings.json`, merge its entries into `.claude/settings.local.json` and exclude that file, using the command from Exclude with `old=$(git show "$S^:.claude/settings.json")` and `new=$(git show "$S:.claude/settings.json")`, and without the `git restore`.
+5. **Check**: `git status --porcelain` prints nothing, and the setup's files are in the working tree for the next `/gaffer:build` or `chain.sh` run to read.
+
+## Pull
+
+Offer this when the user wants main brought up to date while the setup is excluded, and before Retire. `git pull` and `git checkout` overwrite an ignored file without asking, and they refuse to pull over a file marked skip-worktree that upstream changed.
+
+1. **Fetch**: `git fetch origin`.
+2. **Warn before anything would be overwritten.** For each excluded file that `origin/main` tracks, `git pull` will replace it with `origin/main`'s copy. If the file differs from `S`'s copy, the user has edited it since the setup commit, and those edits would be lost. This lists each such file:
+
+   ```bash
+   git ls-tree -r --name-only origin/main | while read -r p; do
+     git ls-files --error-unmatch -- "$p" >/dev/null 2>&1 || [ ! -e "$p" ] || git show "$S:$p" 2>/dev/null | cmp -s - "$p" || echo "$p"
+   done
+   ```
+
+   For each one, show the difference (`git show "$S:<path>" | diff -u - <path>`, or say that `S` lacks the file) and say that the pull will overwrite it. Pull only after the user agrees.
+3. **Clear the way for a skip-worktree file that upstream changed** (`git diff --quiet HEAD origin/main -- <path>` fails). Run `git update-index --no-skip-worktree -- <path>` and `git stash push -- <path>`, pull, then `git stash pop`. If the pop conflicts, stop and show the conflict. Otherwise mark the file skip-worktree again, unless this pull is part of Retire.
+4. **Pull**: `git merge --ff-only origin/main`. Then `git status --porcelain` prints nothing.
+
+## Retire
+
+Offer this when the setup has merged: `git merge-base --is-ancestor "$S" origin/main` succeeds, or every file the setup commit added is tracked on `origin/main` (`git ls-tree -r --name-only origin/main`). After a squash merge, only the second test holds. Ask the user to confirm that the pull request merged.
+
+1. **Clear the skip-worktree flags.** For each tracked `CONVENTIONS.md` or `REVIEW.md` marked skip-worktree, run `git update-index --no-skip-worktree -- <path>`. Then take the setup's headings back out with `git diff "$S^" "$S" -- <path> | git apply -R`. If `git diff --quiet -- <path>` then succeeds, the file held nothing else: the merge carries those headings, so nothing is lost. If it fails, or the reverse apply fails, the file holds edits of the user's: put the headings back with `git diff "$S^" "$S" -- <path> | git apply` if they came out, show the remaining edits, and treat them as Pull step 2 does.
+2. **Pull**, as under Pull, including the warning.
+3. **Remove the exclusions the merge has made redundant.** An owned line is redundant once main tracks its path, or once a `.gitignore` ignores it, as it does `/.claude/scratch/`. The lines for `CLAUDE.local.md` and `settings.local.json` are left to step 4. This sorts the owned lines:
+
+   ```bash
+   grep -xE '/(CONVENTIONS\.md|REVIEW\.md|CLAUDE\.md|\.claude/settings\.json|\.claude/memory/|\.claude/scratch/)' "$EXCLUDE" | while read -r l; do
+     p=${l#/}; case "$p" in */) q=${p}probe ;; *) q=$p ;; esac
+     if [ -n "$(git ls-files -- "$p")" ] || git check-ignore -v --no-index "$q" | grep -q '^\.gitignore:'; then echo "redundant: $l"; else echo "keep: $l"; fi
+   done
+   grep -vxF -e '<redundant line>' -e '<redundant line>' "$EXCLUDE" > "$EXCLUDE.tmp"; mv "$EXCLUDE.tmp" "$EXCLUDE"
+   ```
+
+   Name each line that is kept, and say why.
+
+   Removing `/.claude/memory/` means a new memory file shows in `git status` again, ready to be committed.
+4. **Remove the local duplicates.** Delete each line of `CLAUDE.local.md` that is an import `CLAUDE.md` now has. Remove from `.claude/settings.local.json` each entry that `settings.json` now has with the same value:
+
+   ```bash
+   jq -n --argjson loc "$(cat .claude/settings.local.json)" --argjson t "$(cat .claude/settings.json)" "$DEFS"'$loc | minus($t)'
+   ```
+
+   Delete a file that is left empty, or holds only blank lines or `{}`, together with its exclude line. A file the user still has content in keeps its exclude line.
+5. **Delete the snapshot**: `git update-ref -d refs/gaffer/setup`.
+6. **Check**: `git status --porcelain` prints nothing, `git ls-files -v | grep '^S '` prints nothing, and no owned line remains for a path main tracks.
+7. **Name the open branches that still carry a setup commit.** List the open pull requests' branches with `gh pr list --state open --json headRefName --jq '.[].headRefName'`. If `gh` is unavailable, check every local branch except main and say that it was. For each branch `<b>`, the setup commit it carries is `C=$(git log --format='%H %s' origin/main..<b> | grep -m1 -E '^[0-9a-f]+ Add gaffer setup files$' | cut -d' ' -f1)`; use `origin/<b>` where there is no local branch. Name each branch with a `C`, and offer to drop it:
+
+   ```bash
+   git rebase --onto "$C^" "$C" <b> && git checkout main
+   ```
+
+   That rewrites the branch, so pushing it takes `git push --force-with-lease origin <b>`. Offer that separately. Without the drop, the branch's pull request still shows the setup files.
+
+## Status
+
+Status is read only. Run it when asked what state the clone is in, and before offering any step. It reads the remote-tracking refs as of the last fetch: give that time (the date of `$(git rev-parse --git-path FETCH_HEAD)`) and offer a fetch when the answer depends on it.
+
+Gather these:
+
+- the current branch, and `git status --porcelain --untracked-files=all`
+- the owned lines in the exclude file
+- the skip-worktree files: `git ls-files -v | sed -n 's/^S //p'`
+- `S`, and where it lives: `git branch -a --contains "$S"`, or the snapshot alone
+- whether the setup has merged, by the test under Retire
+- which of the setup's files are in the working tree
+
+Then name the first point that matches, and the step it offers:
+
+1. Init's output is uncommitted on main: **Exclude**.
+2. The setup has merged, and owned exclude lines for tracked paths, skip-worktree flags, local duplicates or the snapshot remain: **Retire**.
+3. The current branch is main, `S` has not merged, and its files or its excluded form are incomplete: **Park**.
+4. The current branch is a feature branch without a setup commit: **Commit**, once the feature is finished.
+5. The current branch carries a setup commit that its upstream lacks (`git log --format=%s @{u}..HEAD` lists it): offer the push from Commit step 4.
+6. Otherwise, report that everything is consistent, name the point the clone is at, and change nothing.
+
+Name anything that fits none of these, such as a setup file that shows in `git status` on a feature branch, and offer no step for it.

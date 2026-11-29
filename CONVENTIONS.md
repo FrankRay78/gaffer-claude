@@ -38,3 +38,7 @@ This repository is mostly prose: the commands, skills, defaults, templates and d
 ## Documentation
 
 - **Where an interface change is documented** — [`docs/contributing.md`](docs/contributing.md) → *What a change must keep to*: a heading, combination rule or assumed convention in [`docs/interfaces.md`](docs/interfaces.md); a verdict field in [`docs/verdict-schema.md`](docs/verdict-schema.md); a new command in the [`README.md`](README.md) table; an unattended command's outward-facing act or post-condition in [`docs/unattended.md`](docs/unattended.md).
+
+## Helpers
+
+- **`helpers/` holds the maintainer's own skills for using gaffer**, such as [`helpers/gaffer-init-state/SKILL.md`](helpers/gaffer-init-state/SKILL.md). The plugin does not load them, since it loads skills from `skills/` only. Each one is installed by symlinking its folder into `~/.claude/skills/`, for example `ln -s "$PWD/helpers/gaffer-init-state" ~/.claude/skills/gaffer-init-state` from a clone of this repository. A helper carries no support promise and needs no test and no documentation, and a review does not flag either as missing.
