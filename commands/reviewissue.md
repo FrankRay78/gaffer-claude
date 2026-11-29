@@ -5,7 +5,7 @@ argument-hint: "[issue reference]"
 
 # reviewissue
 
-Review an issue before building it — identify gaps, clarifications, and context the implementer will need, then post the review as a comment on the issue for inline answering. Re-runs of this command **edit the same comment in place** to expand any question where the author asked for more options or said "not sure" — substantive answers are left untouched for `/gaffer:confirmissue` to fold into the issue body, which deletes the comment once they are folded.
+Review an issue before building it — identify gaps, clarifications, and context the implementer will need, then post the review as a comment on the issue for inline answering. Re-runs **edit the same comment in place** to expand any question where the author asked for more options or said "not sure" — substantive answers are left untouched for `/gaffer:confirmissue` to fold into the issue body, which deletes the comment once they are folded.
 
 ---
 
@@ -25,7 +25,7 @@ You **MUST** resolve this before proceeding. If empty, ask the user which issue 
 
 ## Repository conventions
 
-The method in this file is generic. The conventions it runs on — the checks the repository's issues must answer beyond the generic categories, where it keeps scratch files — live in two files, read section by section: the plugin's defaults in `${CLAUDE_PLUGIN_ROOT}/defaults/CONVENTIONS.md`, and the repository's own `CONVENTIONS.md` at the root of the repository this command runs in, written as additions to the defaults. Read both with the issue; each step then applies its own rule together with the two sections under the matching heading — the default first, then the repository's, which wins where they conflict, and stands alone where its first line is `Replaces the default.`. Wherever this file says `CONVENTIONS.md` → *Heading*, it means those two sections read that way. The headings this command reads:
+The method in this file is generic. The conventions it runs on live in two files, read section by section: the plugin's defaults in `${CLAUDE_PLUGIN_ROOT}/defaults/CONVENTIONS.md`, and the repository's own `CONVENTIONS.md` at the root of the repository this command runs in, written as additions to the defaults. Read both with the issue; each step then applies its own rule together with the two sections under the matching heading — the default first, then the repository's, which wins where they conflict, and stands alone where its first line is `Replaces the default.`. Wherever this file says `CONVENTIONS.md` → *Heading*, it means those two sections read that way. The headings this command reads:
 
 | Heading | Supplies |
 |---|---|
@@ -71,11 +71,11 @@ It yields the issue's title, body, states and comments.
 
 Check two things, in this order.
 
-**First, is the issue already confirmed?** `/gaffer:confirmissue` deletes the review once it has folded the answers into the issue body, so the review's absence no longer means "never reviewed". The `ready` state is what says the issue has been through this gate.
+**First, is the issue already confirmed?** `/gaffer:confirmissue` deletes the review once it has folded the answers, so the review's absence does not mean "never reviewed"; the `ready` state is what says the issue has been through this gate.
 
-- **The issue is in the `ready` state** → **already confirmed**. **Stop.** Post nothing, edit nothing, and tell the user the issue has already been through the pre-build gate, pointing them at its `## Confirmed decisions` section — or, if there is no such section, say so plainly: the state was set by hand, and removing it is the fix. Say how to reopen it: take the issue out of `ready` (`/gaffer:tracker state-remove <ref> ready`) and request the review again — an issue whose scope has moved is by definition no longer ready, and with the marker gone this command treats it as a first run. Never post a second review over settled decisions: it buries the `## Confirmed decisions` section under exactly the deliberation that confirming it was meant to clear away.
+- **The issue is in the `ready` state** → **already confirmed**. **Stop.** Post nothing, edit nothing, and tell the user the issue has already been through the pre-build gate, pointing them at its `## Confirmed decisions` section — or, if there is no such section, say so plainly: the state was set by hand, and removing it is the fix. Say how to reopen it: take the issue out of `ready` (`/gaffer:tracker state-remove <ref> ready`) and request the review again — with the marker gone this command treats it as a first run. Never post a second review over settled decisions.
 
-**Otherwise, look for an existing review comment** marked with the review sentinel: `tracker: comment-find <ref> review` yields the most recent one by creation time, or none. Only an answer of none means there is no review: a lookup that failed is a **stop**, since posting a second review over one that could not be read is the failure this check exists to prevent.
+**Otherwise, look for an existing review comment** marked with the review sentinel: `tracker: comment-find <ref> review` yields the most recent one by creation time, or none. Only an answer of none means there is no review: a lookup that failed is a **stop**, since posting a second review over one that could not be read is what this check prevents.
 
 - **No existing review comment** → **first run**. Continue to step 2 (full gap analysis, post a new comment).
 - **Existing review comment found** → **refine run**. Skip to step 6 (re-frame hedging questions only; do not re-do gap analysis).
@@ -100,30 +100,30 @@ If the issue names a path (e.g. `src/Billing/`), check whether that path already
 
 Group findings into two gap sections — **Requirements gaps** and **Technical gaps** — plus a **Commentary** section.
 
-Each gap (in either group) must:
+Each gap must:
 
-- **open in plain words.** The first sentence of the framing says what the choice means for someone using or building on the project, and carries no backticked identifier. The first sentence of the **Recommendation:** does the same. Identifiers follow as the evidence, and the gap's title stays free to name one. An author who cannot tell what a gap asks answers "I don't understand", which stops `/gaffer:confirmissue` and costs a whole round trip.
+- **open in plain words.** The first sentence of the framing says what the choice means for someone using or building on the project, and carries no backticked identifier. The first sentence of the **Recommendation:** does the same. Identifiers follow as the evidence, and the gap's title stays free to name one. An author who cannot tell what a gap asks answers "I don't understand", which stops `/gaffer:confirmissue`.
 - be answerable with a short written response (not "go figure it out")
 - cite concrete evidence from the issue or codebase where relevant
-- end with a **Recommendation:** line — your best call with a one-sentence *Reason*. This is mandatory, not optional. The author should be able to read the recommendation and either accept it (record a short affirmative answer) or redirect it (record their chosen alternative). A gap without a recommendation forces the author to originate the answer from scratch, which is exactly the work this command is meant to front-load.
+- end with a **Recommendation:** line — your best call with a one-sentence *Reason*. This is mandatory. The author should be able to either accept it (record a short affirmative answer) or redirect it (record their chosen alternative).
 
-**Raise a gap only where the issue leaves something open.** A gap exists because the issue does not determine the answer — someone building this would have to invent it or guess. Test every candidate against the issue as it stands: if the body, its acceptance criteria, its out-of-scope list, or an existing non-review comment (step 1) already settles the point, there is no gap, however squarely a category below invites one. A category you considered and found settled produces **nothing** — no gap, no placeholder, and no commentary bullet announcing that it is fine.
+**Raise a gap only where the issue leaves something open** — where someone building this would have to invent the answer or guess. Test every candidate against the issue as it stands: if the body, its acceptance criteria, its out-of-scope list, or an existing non-review comment (step 1) already settles the point, there is no gap, however squarely a category below invites one. A category you considered and found settled produces **nothing** — no gap, no placeholder, and no commentary bullet announcing that it is fine.
 
-Do **not** additionally ask whether the author would contest your recommendation — that is a judgement about a person rather than about the issue, and a wrong call settles a real decision silently. Every open point stays a numbered gap with its own answer slot, however confident the recommendation is.
+Do **not** additionally ask whether the author would contest your recommendation — that is a judgement about a person, not the issue. Every open point stays a numbered gap with its own answer slot, however confident the recommendation is.
 
-**The review is sized by what the issue leaves open, not by the number of categories below.** The category lists are a checklist of what to *consider*, never a quota to fill. An issue that commits to little should attract a visibly shorter review than one that leaves much open — so if a tightly-scoped issue is producing a long review, the sweep is likely manufacturing gaps; re-test each against the issue and drop the ones nothing is actually open in.
+**The review is sized by what the issue leaves open, not by the number of categories below.** The category lists are a checklist of what to *consider*, never a quota to fill. If a tightly-scoped issue is producing a long review, the sweep is likely manufacturing gaps; re-test each against the issue and drop the ones nothing is actually open in.
 
 **Order the gaps, then number them.** Settle the order first; numbers are assigned to the ordered list, never the reverse:
 
-1. **By group** — all Requirements gaps, then all Technical gaps, because requirements are probed before any technical question. What is load-bearing here is the *grouping*, not the sequence: `/gaffer:confirmissue` routes each folded decision by the heading its gap sat under (its step 4), so a gap never moves across the two.
+1. **By group** — all Requirements gaps, then all Technical gaps. What is load-bearing here is the *grouping*, not the sequence: `/gaffer:confirmissue` routes each folded decision by the heading its gap sat under (its step 4), so a gap never moves across the two.
 2. **By the issue's own order within the group** — gaps follow the order in which the issue raises the points they concern.
-3. **Number contiguously across both groups** (1, 2, 3, … not 1a, 1b), following that order. Contiguous numbering lets the author refer to a gap by a single number in chat.
+3. **Number contiguously across both groups** (1, 2, 3, … not 1a, 1b), following that order, so the author can refer to a gap by a single number in chat.
 
 Numbers are assigned once, when the comment is first composed. A refine run never reorders and never renumbers — see step 6.
 
 Also consider each check `CONVENTIONS.md` → *Issue review checks* lists, under the same test — raise a gap only where the issue leaves the point open — and under whichever group fits: Requirements where it concerns what a user sees, Technical otherwise.
 
-**Requirements gaps** — probe these before any technical question. Consider each category below and raise a gap only where the issue leaves it open:
+**Requirements gaps** — probe these before any technical question, under the same test:
 
 - **User & persona** — who uses this, in what context. The issue may name a feature without naming the person.
 - **Job-to-be-done** — the user-visible outcome that means "done"; contradictions between the stated outcome and the proposed mechanism.
@@ -133,7 +133,7 @@ Also consider each check `CONVENTIONS.md` → *Issue review checks* lists, under
 - **Acceptance criteria from outside** — whether existing ACs are observable from outside the implementation by a user or external test; flag project-housekeeping items (project exists, sln updated, test scaffolding) — they are steps on the way, not acceptance criteria.
 - **User-visible failure modes** — what the user sees when a dependency is unreachable, slow, or rejects them; fail-open vs fail-closed *from the user's viewpoint*.
 
-**Technical gaps** — surface gaps suggested by Step 2 (codebase grounding) plus any tech shape the issue itself already commits to. Let the author set the depth: they may want extensive tech review or none. Same test as above — consider each category, raise a gap only where something is genuinely unsettled.
+**Technical gaps** — surface gaps suggested by Step 2 (codebase grounding) plus any tech shape the issue itself already commits to. Let the author set the depth: they may want extensive tech review or none. Same test as above.
 
 - **Where it lives** — existing module/command/flow extended vs. new; who calls whom.
 - **Integration** — interface contracts with existing components, event/data flow, ordering.
@@ -147,11 +147,11 @@ Where the project runs as deployed services, also consider:
 - **Operational** — ports, migrations, docker compose entries, deploy scripts.
 - **Data seeding** — how the new data is seeded in each environment.
 
-**Commentary** — remarks that inform the author reading this review and require no answer. That is the only kind of content the section carries. No downstream command parses it: `/gaffer:confirmissue` folds only the numbered gaps into the issue body, and deletes this comment — commentary included — once it has. Write it for the person who reads the review, not for someone arriving at the issue afterwards.
+**Commentary** — remarks that inform the author reading this review and require no answer; nothing else goes in it. No downstream command parses it: `/gaffer:confirmissue` folds only the numbered gaps, then deletes this comment, commentary included. Write it for the person who reads the review, not for someone arriving at the issue afterwards.
 
-**Commentary or gap?** The line is the *source* of the constraint, not its force. A fact already true of the codebase is commentary, however binding it turns out to be in practice. A choice only the author can make, or an obligation this issue would newly impose, is never commentary — record it as a numbered gap. A convention that already governs this area stays commentary even when this issue is the first work to trigger it; only an obligation with no prior basis in the codebase is a gap.
+**Commentary or gap?** The line is the *source* of the constraint, not its force. A fact already true of the codebase is commentary, however binding in practice. A choice only the author can make, or an obligation this issue would newly impose, is never commentary — record it as a numbered gap. A convention that already governs this area stays commentary even when this issue is the first work to trigger it; only an obligation with no prior basis in the codebase is a gap.
 
-**The bar a bullet must clear.** Commentary carries only what that reader would otherwise miss or get wrong. A bullet that restates a rule they already hold — `CLAUDE.md`, `CONVENTIONS.md`, or a guide they link — or whose content amounts to "nothing to do here", does not appear at all. A short section is the normal outcome.
+**The bar a bullet must clear.** Commentary carries only what that reader would otherwise miss or get wrong. A bullet that restates a rule they already hold — `CLAUDE.md`, `CONVENTIONS.md`, or a guide they link — or amounts to "nothing to do here", does not appear. A short section is the normal outcome.
 
 Write what survives as bullets, not questions:
 
@@ -162,7 +162,7 @@ Write what survives as bullets, not questions:
 
 ### 4. Draft the comment
 
-Structure the comment body as follows. A table lists every gap up front so the author can see how many there are and what each is about before reading into it, and each gap then gets an inline answer slot (`> _Answer:_`) so they can respond beneath it in a single edit.
+Structure the comment body as follows: a table lists every gap up front, and each gap then gets an inline answer slot (`> _Answer:_`) so the author can respond beneath it in a single edit.
 
 The sentinel line is exactly the text `tracker: marker review` yields, shown here as `<!-- speckit:review -->`.
 
@@ -224,27 +224,37 @@ Before building this, the following points need answers. The table lists every g
 - ...
 ```
 
-**The at-a-glance table.** One row per gap, in the same order as the gaps themselves, spanning both groups. Titles in the `Gap` column match each gap's own title verbatim, so a row and its gap are unmistakably the same thing. The `Type` cell is `Requirements` or `Technical`, read off the group heading the gap sits under — never judged separately. Write every `|` in a cell's content as `\|` — the column dividers stay bare — in the title cell, and inside inline code spans too, because GitHub splits a row into columns on an unescaped pipe before it renders code, so `` `A | B` `` in a cell breaks the row while `` `A \| B` `` renders as `A | B`. A gap title stays free to contain `|`: its title cell differs from the gap only by that escape and still counts as verbatim. Escape nothing outside the table — gap bodies, recommendations and commentary are prose where `|` is harmless. Always emit the table, even for a single gap: the author should never have to check whether it is there.
+**The at-a-glance table.** One row per gap, in the same order as the gaps themselves, spanning both groups. Titles in the `Gap` column match each gap's own title verbatim. The `Type` cell is `Requirements` or `Technical`, read off the group heading the gap sits under — never judged separately. Write every `|` in a cell's content as `\|` — the column dividers stay bare — in the title cell, and inside inline code spans too, because GitHub splits a row on an unescaped pipe before it renders code: `` `A | B` `` in a cell breaks the row while `` `A \| B` `` renders as `A | B`. A gap title stays free to contain `|`: its title cell differs from the gap only by that escape and still counts as verbatim. Escape nothing outside the table. Always emit the table, even for a single gap.
 
-**Never use the `**N. <title>**` form in the table, and never put a `> _Answer:_` line above the first group.** `/gaffer:confirmissue` parses every `**N. <title>**` block in the comment as a gap, ending at its `> _Answer:_` line (its step 2). A row imitating that shape carries no answer slot of its own, so it either hard-stops the fold — step 2 refuses to fold anything while a parsed gap looks unanswered — or takes the first real gap's answer slot as its own and corrupts the decisions that do land. Table cells carry a bare number and plain text, which matches nothing the parser looks for.
+**Never use the `**N. <title>**` form in the table, and never put a `> _Answer:_` line above the first group.** `/gaffer:confirmissue` parses every `**N. <title>**` block in the comment as a gap, ending at its `> _Answer:_` line (its step 2). A row imitating that shape has no answer slot of its own, so it either hard-stops the fold or takes the first real gap's answer slot and corrupts the decisions that do land. Table cells carry a bare number and plain text, which matches nothing the parser looks for.
 
-**Length bound — 120 words per gap.** The number was measured, not picked: the four gaps of a real review ran 184, 192, 196 and 223 words, so 120 bites on every one of them while still leaving room for framing, cited evidence, two or three sub-questions and a reasoned recommendation. Count everything from the `**N. <title>**` line through to its `> _Answer:_` slot: the framing, every sub-bullet, and the recommendation with its reason. Count whitespace-separated words of the prose, taking a markdown link as its link text rather than its URL. The bound applies to the gap as a whole rather than to any one part of it, and to the comment as first composed — a refine run's expansion (step 6) may exceed it, where keeping the re-framing tight is the goal rather than the ceiling.
+**Length bound — 120 words per gap.** Count everything from the `**N. <title>**` line through to its `> _Answer:_` slot: the framing, every sub-bullet, and the recommendation with its reason. Count whitespace-separated words of the prose, taking a markdown link as its link text rather than its URL. The bound applies to the gap as a whole rather than to any one part of it, and to the comment as first composed — a refine run's expansion (step 6) may exceed it, where keeping the re-framing tight is the goal rather than the ceiling.
 
-**Splitting is not how you meet the bound.** A 200-word gap broken into two 100-word gaps satisfies nothing — the reader faces the same prose and one more decision. Cut instead: drop the restatement of what the issue already says, keep the evidence that makes the gap specific, and let the recommendation carry the detail rather than the framing. Split only where the gap is genuinely two independent questions needing two separate answers — and then each half must meet the bound on its own.
+**Splitting is not how you meet the bound** — two 100-word gaps cut from one 200-word gap leave the reader the same prose and one more decision. Cut instead: drop the restatement of what the issue already says, keep the evidence that makes the gap specific, and let the recommendation carry the detail rather than the framing. Split only where the gap is genuinely two independent questions needing two separate answers — and then each half must meet the bound on its own.
 
-**Check the draft before posting.** This is a self-administered check rather than a gate, which is weaker than this repo's precedent: the invariant lives in an issue comment composed at runtime and posted straight to the tracker, so there is no committed artefact for a hook or a CI step to read. Composing to a bound is not the same as meeting one — count, do not estimate. Before step 5 posts, verify against the draft: one table row per gap, its title matching the gap verbatim and its type matching the group heading the gap sits under; no unescaped `|` anywhere in the table's content, inside inline code included, so every row renders as exactly three columns; every gap carrying a recommendation with its one-sentence reason, and an answer slot; the first sentence of every gap's framing and of every recommendation free of backticked identifiers, read rather than assumed; every factual claim in every Reason checked against what it names, a claim found false dropped, and a claim that cannot be checked kept only inside a judgement Reason (see *Every Reason survives being checked* below); every gap within the bound, counted rather than judged; and no line above the first group heading matching either `**N. <title>**` or `> _Answer:_`. Fix what fails and re-check. This applies again to a refine run's edit (step 6), minus the bound, with the pipe check limited to the row it changed and the plain-words and Reason checks limited to the gap it re-framed — every other row and gap passes through as posted.
+**Check the draft before posting.** Nothing else will catch a miss, and composing to a bound is not meeting one — count, do not estimate. Before step 5 posts, verify against the draft:
 
-**Recommendation quality bar:** the recommendation must be a concrete, actionable default (a value, a library, a field name, an HTTP status, an "in/out of scope" call) — not a meta-suggestion like "consider X". If you genuinely have no view, say so explicitly and list the options with their trade-offs; don't fake confidence. The *Reason* cites the evidence that led you there (existing convention in the codebase, framework behaviour, a stated project constraint, etc.), not a restatement of the recommendation.
+1. One table row per gap, its title matching the gap verbatim and its type matching the group heading the gap sits under (*The at-a-glance table*).
+2. No unescaped `|` anywhere in the table's content, inside inline code included, so every row renders as exactly three columns.
+3. Every gap carries a recommendation with its one-sentence reason, and an answer slot.
+4. The first sentence of every gap's framing and of every recommendation is free of backticked identifiers (step 3, *open in plain words*) — read rather than assumed.
+5. Every factual claim in every Reason is checked as *Every Reason survives being checked* below says.
+6. Every gap is within the length bound, counted rather than judged.
+7. No line above the first group heading matches either `**N. <title>**` or `> _Answer:_`.
 
-**Every Reason survives being checked.** A Reason either cites something checkable — a file or line, command output, the issue's own text — or says plainly that it is your judgement (`Reason: my judgement — <why>.`), so the author can tell an evidenced recommendation from an opinion. Before posting, check every factual claim in every Reason against the thing it names: re-open the file, re-run the search, re-read the issue text, rather than trusting what you remember reading. A claim about how the repository or harness behaves — "X is the standing default", "every sibling does Y" — is a factual claim even though it names no source: search the repository for where that behaviour would be set or shown, and finding nothing means the claim fails. A claim that fails is dropped, and the Reason rewritten as your judgement without it — a `my judgement` label never carries a claim already found false. A claim this run's tools cannot check (on an unattended run that sees only the checkout and the issue, another issue's text) may stay, but only inside a judgement Reason. Either way the Recommendation stays, and a failed check never blocks posting. On a refine run's edit (step 6) the check covers only the re-framed gap's Reason; every other gap passes through as posted. The check establishes only that the evidence is true — whether the recommendation is a good default stays the author's call when answering.
+Fix what fails and re-check. This applies again to a refine run's edit (step 6), minus the bound, with the pipe check limited to the row it changed and the plain-words and Reason checks limited to the gap it re-framed — every other row and gap passes through as posted.
 
-**Link rules** — the comment is rendered on `https://github.com/<owner>/<repo>/issues/<N>`, so GitHub resolves relative paths against the *issue URL*, not the repo root (`[foo](src/Foo.cs)` becomes `…/issues/src/Foo.cs` — broken). Every link to a file, directory, or line range **must** be an absolute GitHub URL:
+**Recommendation quality bar:** the recommendation must be a concrete, actionable default (a value, a library, a field name, an HTTP status, an "in/out of scope" call) — not a meta-suggestion like "consider X". If you genuinely have no view, say so explicitly and list the options with their trade-offs. The *Reason* cites the evidence that led you there (existing convention in the codebase, framework behaviour, a stated project constraint, etc.), not a restatement of the recommendation.
+
+**Every Reason survives being checked.** A Reason either cites something checkable — a file or line, command output, the issue's own text — or says plainly that it is your judgement (`Reason: my judgement — <why>.`). Before posting, check every factual claim in every Reason against the thing it names: re-open the file, re-run the search, re-read the issue text, rather than trusting memory. A claim about how the repository or harness behaves — "X is the standing default", "every sibling does Y" — is a factual claim even though it names no source: search the repository for where that behaviour would be set or shown, and finding nothing means the claim fails. A claim that fails is dropped, and the Reason rewritten as your judgement without it — a `my judgement` label never carries a claim already found false. A claim this run's tools cannot check (on an unattended run that sees only the checkout and the issue, another issue's text) may stay, but only inside a judgement Reason. Either way the Recommendation stays, and a failed check never blocks posting. On a refine run's edit (step 6) the check covers only the re-framed gap's Reason. The check establishes only that the evidence is true — whether the recommendation is a good default stays the author's call.
+
+**Link rules** — the comment is rendered on `https://github.com/<owner>/<repo>/issues/<N>`, so GitHub resolves relative paths against the *issue URL* (`[foo](src/Foo.cs)` becomes `…/issues/src/Foo.cs` — broken). Every link to a file, directory, or line range **must** be an absolute GitHub URL:
 
 - File: `https://github.com/<owner>/<repo>/blob/<default-branch>/<path>`
 - File with line: append `#L<line>` or `#L<start>-L<end>`
 - Directory: `https://github.com/<owner>/<repo>/tree/<default-branch>/<path>`
 
-Resolve `<owner>/<repo>` from `git remote get-url origin` and `<default-branch>` via `gh repo view <owner>/<repo> --json defaultBranchRef --jq .defaultBranchRef.name` once at the start of step 4 — reuse the result for every link in the body. The link *text* can stay short (e.g. `[Program.cs:232-233](https://github.com/owner/repo/blob/main/src/App/Program.cs#L232-L233)`) so readability is unaffected.
+Resolve `<owner>/<repo>` from `git remote get-url origin` and `<default-branch>` via `gh repo view <owner>/<repo> --json defaultBranchRef --jq .defaultBranchRef.name` once at the start of step 4 — reuse the result for every link in the body. The link *text* can stay short (e.g. `[Program.cs:232-233](https://github.com/owner/repo/blob/main/src/App/Program.cs#L232-L233)`).
 
 This rule applies equally to refine-run edits in step 6 — any new links added during re-framing must use the same absolute form.
 
@@ -262,9 +272,9 @@ It yields the new comment's id and URL. After posting, mark the issue as waiting
 
 ### 6. Refine an existing review comment (re-runs)
 
-When step 1 detects an existing comment carrying the review sentinel, **do not post a new comment** and **do not re-do gap analysis**. The downstream `/gaffer:confirmissue` command depends on every numbered gap (with its `**Recommendation:**` and `> _Answer:_` lines) staying in the comment until it folds them into the issue body. So this step is intentionally narrow: its only job is to expand questions where the author asked for help.
+When step 1 detects an existing comment carrying the review sentinel, **do not post a new comment** and **do not re-do gap analysis**. `/gaffer:confirmissue` depends on every numbered gap (with its `**Recommendation:**` and `> _Answer:_` lines) staying in the comment until it folds them, so this step's only job is to expand questions where the author asked for help.
 
-Fetch the comment body verbatim (the body step 1's `comment-find` yielded, or a fresh `comment-find`), **and the comments posted after it** (the comments in step 1's `view`, by time). An answer slot is one line in a quote block, so an author with more to say than fits writes it underneath as its own comment and points the answer at it — "see my comment below", "as per my next comment", a link to it, or just "see below". Where an answer points that way, read what it points at and treat it as part of that answer: it may settle the question outright, in which case the gap is Substantive and is left alone, or it may narrow what the author is asking for, in which case it is what the re-framing must respond to. A later comment that no answer points at is not part of any answer — it is ordinary discussion, and step 1's rule about it (do not raise a gap something already resolves) belongs to a first run, not here.
+Fetch the comment body verbatim (the body step 1's `comment-find` yielded, or a fresh `comment-find`), **and the comments posted after it** (the comments in step 1's `view`, by time). An author with more to say than fits the one-line answer slot writes it as its own comment and points the answer at it — "see my comment below", "as per my next comment", a link to it, or just "see below". Where an answer points that way, read what it points at and treat it as part of that answer: if it settles the question outright, the gap is Substantive and is left alone; if it narrows what the author is asking for, the re-framing must respond to it. A later comment that no answer points at is not part of any answer — it is ordinary discussion, and step 1's rule about it (do not raise a gap something already resolves) belongs to a first run, not here.
 
 Then walk each numbered gap. For each:
 
@@ -283,7 +293,7 @@ Re-framing rules (hedging case only):
 - **An answer that says they do not understand** (`don't understand`, `do not understand`, `what does this mean`) is asking what the question means, not which option to pick, so options alone re-frame nothing. For that answer only, open the re-framed body with a plain account of what the project does today in the area the gap concerns, then what the choice means, then the options — both opening sentences carrying no backticked identifier, which is the predicate the refine-run check applies. Every other hedge keeps the ordering above.
 - **Revise the `> _**Recommendation:**_` line** if the new framing changes your call. Keep the `Reason:` either tied to checkable evidence or marked as your judgement (see *Every Reason survives being checked*).
 - **After ~2 hedging iterations on the same question** with no commitment, add a final option *"This may be out of scope for the current issue — answer `out of scope: <reason>` to drop it"* and call it out in the recommendation. Do not edit the gap out yourself — leave that to the author + `/gaffer:confirmissue`.
-- **Keep the gap's table row in step with the re-framing.** If the new framing changes that gap's title, update its row's title cell to match — and nothing else in the table. Never add, remove, reorder or renumber rows: the table mirrors the posted gap order, fixed when the comment was first composed.
+- **Keep the gap's table row in step with the re-framing.** If the new framing changes that gap's title, update its row's title cell to match — and nothing else in the table. Never add, remove, reorder or renumber rows.
 - **A comment keeps the shape it was posted in.** A review posted by an earlier version of this command may have no table at all, or a table whose third column is not `Type` and an italic line between a gap's title and its framing. Leave all of that exactly as posted: never add a table to a comment that has none, never change a table's columns, and never remove or rewrite those italic lines. A refine run re-frames the hedging gap and nothing else.
 - **Do not touch any other gap.** Substantive, out-of-scope, and empty answers must come through byte-for-byte, and so must every table row but the one you changed. The Commentary section is also untouched.
 
@@ -291,19 +301,19 @@ If no gap qualifies for re-framing, **make no edit** and report that in chat (th
 
 **How to write the edit:**
 
-Write the full updated comment body to the git-ignored scratch file `CONVENTIONS.md` → *Scratch files* names with the **Write tool** (never via shell heredoc — it'll bite you on backticks). Then:
+Write the full updated comment body to the git-ignored scratch file `CONVENTIONS.md` → *Scratch files* names with the **Write tool** (never a shell heredoc). Then:
 
 - `tracker: comment-edit <ref> <id> <scratch file>`
 
 ### 7. Do not modify the issue body
 
-Your role is to comment, not edit. The issue author answers inline in the comment you posted (or in a follow-up), and then runs `/gaffer:confirmissue` when ready — that command is the one that touches the issue body.
+Your role is to comment, not edit. The author answers in the comment (or in a follow-up) and then runs `/gaffer:confirmissue`, the command that touches the issue body.
 
 ---
 
 ## Output to the user
 
-Keep your own chat response short. Tailor it to the run mode:
+Keep your chat response short, tailored to the run mode:
 
 **Already confirmed (stopped at step 1):**
 - say the issue has already been through the gate, and name the marker you saw (the `ready` state)
