@@ -136,9 +136,12 @@ split_body() {
   awk -v m="$MARKER" -v mode="$1" '
     {
       line[NR] = $0
-      if (match($0, /^ ? ? ?(```|~~~)/)) {
-        f = substr($0, RLENGTH - 2, 3)
-        if (fence == "") fence = f; else if (f == fence) fence = ""
+      if (match($0, /^ ? ? ?(```+|~~~+)/)) {
+        f = substr($0, 1, RLENGTH); sub(/^ +/, "", f); rest = substr($0, RLENGTH + 1)
+        # As CommonMark has it: a backtick run followed by another backtick is inline code, not a
+        # fence, and only a bare run of the same character, at least as long, closes one.
+        if (fence == "") { if (!(f ~ /^`/ && rest ~ /`/)) fence = f }
+        else if (substr(f, 1, 1) == substr(fence, 1, 1) && length(f) >= length(fence) && rest ~ /^[ \t]*$/) fence = ""
       }
       fenced[NR] = fence != ""
     }

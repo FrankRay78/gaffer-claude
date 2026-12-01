@@ -34,12 +34,12 @@ Every chain run reviews its own pull request with the repository's own review be
 
 Every stage's reply carries the tokens and API cost of its run, and the chain records them: the one thing it writes itself. Every stage that started gets a row — `Build`, `Verify`, `Raise PR`, `Pre-review` — with its figures, or `unknown` where its reply carried none, and a `Total` row sums them, saying `+ unknown` where a figure is missing.
 
-- **Printed on every run.** As the run ends, success or failure, the chain prints the table above its closing lines.
+- **Printed on every run that started a stage.** As the run ends, success or failure, the chain prints the table above its closing lines.
 - **Written to the pull request once it exists.** Where raise-pr opened a pull request, the chain adds the rows to the cost footer at the end of its description, once, after the last stage that ran: after the pre-review's own edits to the description, and on the open draft when the pre-review fails. No setting turns it off.
 - **Nothing is written to GitHub before then.** A chain that stops at build, verify or raise-pr prints the table and writes nothing.
 - **A failed write fails nothing.** The run's outcome and exit code are what the stages made them; the output says the costs went unrecorded, and the table printed above it is their record.
 
-The footer is a `<!-- pr-cost-footer -->` marker, a horizontal rule, then a `Round | Tokens | API cost` table ending in `Total`. Everything above it is the author's and is left as written; a description saved with CRLF line endings, or one that merely quotes the marker, keeps a single footer and all its text. The figures are read from the reply and totalled by a script, never by a model.
+The footer is a `<!-- pr-cost-footer -->` marker, a horizontal rule, then a `Round | Tokens | API cost` table ending in `Total`. Everything above it is the author's and is left as written, bar trailing blank lines and carriage returns; a description saved with CRLF line endings, or one that merely quotes the marker, keeps a single footer and all its text. The figures are read from the reply and totalled by a script, never by a model.
 
 ### Recording a review round from a workflow
 
@@ -51,11 +51,11 @@ bash /path/to/gaffer-claude/chain/pr-cost-footer.sh <pull-request-url> --series 
 ```
 
 - **`<pull-request-url>`** is the pull request's `https://github.com/<owner>/<repo>/pull/<N>` URL; the repository is read from it alone. `--print` in its place prints the table the rows make on their own and touches no pull request.
-- **`--row <name> <result-file>`** adds a row under that name. **`--series <prefix> <result-file>`** adds `<prefix> <n>`, one above the highest `<prefix> <n>` row already there, or `1`. Give either as often as there are rows to add. A row is always added, never replaced, and no name is derived from how many rows exist. A name may not hold `|` or a line break, start or end with whitespace, or be `Round` or `Total`.
+- **`--row <name> <result-file>`** adds a row under that name. **`--series <prefix> <result-file>`** adds `<prefix> <n>`, one above the highest `<prefix> <n>` row already there, or `1`. Give either as often as there are rows to add. A row is always added, never replaced, and no name is derived from how many rows exist. A name may not hold `|` or a line break, start or end with whitespace, be shaped like the table's separator, such as `---`, or be `Round` or `Total`.
 - **`<result-file>`** is a `claude` result: what `claude -p --output-format json` prints, or the claude-code-action's execution file. One that is missing, empty or carries no figures gives a row of `unknown`, and the script says so.
 - **It needs `jq`, and `gh` signed in with permission to edit the pull request.** It re-reads the description just before writing, which keeps the window small for another writer, such as a review's own footer step. A call it cannot make exits 1 with its usage and changes nothing; a failed read or write exits non-zero, leaving the description unchanged.
 
-Footers written by NetPace's earlier copy of this script are read and added to as they stand. Whether a round is worth a row — that a review actually posted — is the calling workflow's to check before it calls.
+Footers written by an earlier copy of this script are read and added to as they stand. Whether a round is worth a row — that a review actually posted — is the calling workflow's to check before it calls.
 
 ## `chain-local.sh` — one issue to a reviewed pull request, by hand
 

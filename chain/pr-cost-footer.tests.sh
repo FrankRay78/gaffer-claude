@@ -188,7 +188,7 @@ new_case
 body $'Closes #7.\n\n<!-- pr-cost-footer -->\n\n---\n\n| Round | Tokens | API cost |\n| --- | --- | --- |\n| PR Review | ~1,000 | $1.5 |\n| Total | 1,000 | $1.50 |\n'
 row Build
 ok "a figure in the footer it cannot read becomes unknown, and it says so" \
-  '[ "$RC" = 0 ] && [ "$(cell "PR Review" 1)" = unknown ] && grep -q "could not read PR Review" <<<"$OUTPUT"'
+  '[ "$RC" = 0 ] && [ "$(cell "PR Review" 1)" = unknown ] && [ "$(cell "PR Review" 2)" = unknown ] && grep -q "could not read PR Review" <<<"$OUTPUT"'
 
 echo "The author's description is left intact:"
 new_case
@@ -237,6 +237,18 @@ ok "a whole footer quoted in a fenced block is not the footer: the text below it
 row Verify
 ok "and a later write adds to the real footer below it, leaving the quotation as it was" \
   '[[ "$(now)" == "$quoted"* ]] && [ "$(cell Total 2 "$(below)")" = "\$24.68" ] && [ "$(grep -c "^| Example |" "$STUB_DIR/body.md")" = 1 ]'
+new_case
+printf '```foo``` is inline code.\n' > "$STUB_DIR/body.md"
+row Build
+row Verify
+ok "a line opening with inline code opens no fence, so a later write still finds the footer" \
+  '[ "$(footers)" = 1 ] && [ "$(names | paste -sd,)" = "Build,Verify,Total" ]'
+new_case
+printf '````\n```\n````\n\nAfter.\n' > "$STUB_DIR/body.md"
+row Build
+row Verify
+ok "a shorter fence inside a longer one closes nothing, so a later write still finds the footer" \
+  '[ "$(footers)" = 1 ] && [ "$(names | paste -sd,)" = "Build,Verify,Total" ]'
 
 echo "A row covers the whole run, including the subagents it started:"
 new_case
@@ -257,6 +269,10 @@ new_case
 result a.json '{"usage": {"input_tokens": 100}, "modelUsage": {"orchestrator": {"inputTokens": 100}, "specialist": {"inputTokens": 900}}}' '{"total_cost_usd": 1}'
 row Build
 ok "where the two token sources disagree, the per-model totals win" '[ "$(cell Build 1)" = "1,000" ]'
+new_case
+result a.json '{"modelUsage": {"a": {"inputTokens": 1, "costUSD": 0.25}, "b": {"inputTokens": 2, "costUSD": 0.5}}}' '{"total_cost_usd": 2}'
+row Build
+ok "where the two cost sources disagree, the run's own total wins" '[ "$(cell Build 2)" = "\$2.00" ] && [ "$(cell Total 2)" = "\$2.00" ]'
 
 echo "Big figures are grouped, and fractions of a cent are rounded, not dropped:"
 new_case
@@ -343,7 +359,7 @@ ok "an unreadable answer about the pull request exits non-zero, changing nothing
 new_case
 touch "$STUB_DIR/gh-fail-edit"
 row Build
-ok "a failed edit exits non-zero and says so" '[ "$RC" != 0 ] && [ "$(now)" = "Closes #7." ] && grep -qi "description" <<<"$OUTPUT"'
+ok "a failed edit exits non-zero and says so" '[ "$RC" != 0 ] && [ "$(now)" = "Closes #7." ] && grep -qi "unrecorded" <<<"$OUTPUT"'
 
 echo "Wrong invocation is refused, changing nothing:"
 for bad in "none" "url-only" "no-file" "bad-url" "pr-not-url" "issue-url" "unknown-option" "empty-name" "pipe-name" "total-name" "round-name" "rule-name" "newline-name" "padded-name" "pipe-prefix"; do
@@ -371,5 +387,5 @@ done
 echo ""
 echo "RESULT: $pass passed, $fail failed"
 # A floor: dropping a whole block lowers the count while reporting zero failures.
-[ "$pass" -ge 77 ] || { echo "FAIL: expected at least 77 assertions, ran $pass — did a block get dropped?" >&2; exit 1; }
+[ "$pass" -ge 80 ] || { echo "FAIL: expected at least 80 assertions, ran $pass — did a block get dropped?" >&2; exit 1; }
 [ "$fail" = 0 ]
