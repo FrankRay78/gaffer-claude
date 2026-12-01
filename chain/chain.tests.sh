@@ -1094,7 +1094,7 @@ ok "report mode lists the draft and the pre-review whatever the settings say" '[
 
 # gh_calls / gh_writes — how many gh calls the case made, and how many of them edited a pull request.
 gh_calls() { if [ -f "$STUB_DIR/gh-log" ]; then grep -c '' "$STUB_DIR/gh-log"; else echo 0; fi; }
-gh_writes() { local c; c=$(grep -cE '^pr\|edit\|' "$STUB_DIR/gh-log" 2>/dev/null); echo "${c:-0}"; }
+gh_writes() { if [ -f "$STUB_DIR/gh-log" ]; then grep -c '^pr|edit|' "$STUB_DIR/gh-log"; else echo 0; fi; }
 # row_names [text] — the cost table's row names, in order, from the text given or the pull
 # request's description; cost_cell <row> <1=tokens|2=cost> [text] — one cell of it.
 row_names() {
@@ -1140,7 +1140,7 @@ all_ok; all_costs
 touch "$STUB_DIR/gh-fail-edit"
 chain 270
 ok "exits 0, the closing line naming the pull request" '[ "$RC" = 0 ] && [ "$(last_line)" = "chain: done — https://github.com/o/r/pull/9" ]'
-ok "the output says the costs went unrecorded, and prints them" 'grep -qi "unrecorded" <<<"$OUTPUT" && [ "$(cost_cell Build 1 "$OUTPUT")" = "1,000" ] && [ "$(cost_cell Total 1 "$OUTPUT")" = "7,300" ]'
+ok "the output says the costs went unrecorded, and prints them" 'grep -q "^chain: .*unrecorded" <<<"$OUTPUT" && [ "$(cost_cell Build 1 "$OUTPUT")" = "1,000" ] && [ "$(cost_cell Total 1 "$OUTPUT")" = "7,300" ]'
 ok "and the description is unchanged" '[ "$(cat "$STUB_DIR/pr-body.md")" = "Closes #270." ]'
 
 # SCENARIO: Chain fails before a pull request exists

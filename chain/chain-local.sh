@@ -24,8 +24,8 @@
 # pull request and how to continue the review, and a usage-limit stop exits 75 as the chain's does.
 # Beyond the review stage's post, its one write is the review's cost: a row named `PR Review`,
 # added to the cost footer the chain wrote, through pr-cost-footer.sh beside this file, once the
-# review is confirmed posted. None under --review-dry-run, which posts nothing to cost; a write
-# that fails is said so and fails nothing.
+# review is confirmed posted. None under --review-dry-run; a write that fails is said so and
+# fails nothing.
 #
 # Prerequisites: those of chain.sh, which checks them before its first stage.
 #

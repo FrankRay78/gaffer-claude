@@ -6,29 +6,22 @@
 #
 # chain.sh records its stages here, chain-local.sh the review it runs, and a repository's review
 # workflows their rounds, so a merged pull request carries what its whole automated cycle cost. It
-# began as NetPace's scripts/pr-cost-footer.sh and reads and extends the footers that script wrote.
+# reads and extends footers an earlier copy of this script wrote in the same format.
 #
 # NAMES ARE THE CALLER'S. A row is added under the name it is given (`--row`), or as the next of a
 # numbered series (`--series Review` adds `Review 3` after `Review 2`), and a row is never replaced:
-# a repeated name is a second row. The script never names a row by counting what is already
-# written, because the chain's rows now come first: a count would call the first review round
-# after them `Review 4`.
+# a repeated name is a second row.
 #
 # WHAT IT NEVER TOUCHES. Everything above the footer is the author's, and is written back unchanged
 # bar trailing blank lines and carriage returns. Everything from the footer down belongs to this
-# script and is regenerated, which is what keeps a description from collecting two footers. That
-# rests on two things, both of which cost a description its contents when they were missing: the
-# body is stripped of CRs before it is split, because GitHub hands back a description saved in the
-# web UI with CRLF endings and the marker line would then match nothing; and the footer is found by
-# the structure this script writes, not by the marker line alone, so an author who quotes the
-# marker keeps the text below it.
+# script and is regenerated, which is what keeps a description from collecting two footers.
 #
-# UNKNOWN IS A REAL ANSWER. A result file whose shape this script does not control, that cannot be
+# UNKNOWN IS A REAL ANSWER. A result file whose shape this script does not recognise, that cannot be
 # read, that carries no result message or no figures, gives a row whose cells say `unknown`, and a
-# Total that says what it is missing. A plausible wrong number is worse than an admitted gap.
+# Total marked `+ unknown`.
 #
-# Prerequisites: jq on PATH, and gh signed in with permission to edit the pull request — except
-# under --print, which reads no pull request and writes nothing. The repository is read from the
+# Prerequisites: jq on PATH, and, except under --print, which reads no pull request and writes
+# nothing, gh signed in with permission to edit the pull request. The repository is read from the
 # pull request's URL alone, never from GH_REPO or the current directory. Tests:
 # pr-cost-footer.tests.sh beside this file.
 #
@@ -112,15 +105,14 @@ parse_cents() {
 
 # total_cell <formatter> <value…> — the Total row's cell for one column, formatted by <formatter>.
 #
-# A total that silently dropped an unknown row would read as the cost of the whole cycle, so it
-# carries what it could add and admits what it could not. The two columns are totalled
-# separately because their gaps are independent: a run can report its tokens and not its cost.
+# The two columns are totalled separately because their gaps are independent: a run can report its
+# tokens and not its cost.
 total_cell() {
   local fmt=$1 sum=0 known=0 missing=0 value
   shift
   for value in "$@"; do
-    # `10#` so a cell someone padded with a leading zero is read as decimal: bash reads `08` as
-    # octal and aborts the script mid-run with a bare arithmetic error and no footer written.
+    # `10#` so a cell padded with a leading zero is read as decimal: bash reads `08` as octal,
+    # errors inside the substitution, and the Total cell comes out blank.
     if [ "$value" = unknown ]; then missing=1; else sum=$((sum + 10#$value)); known=1; fi
   done
   if [ "$known" = 0 ]; then
@@ -136,17 +128,23 @@ total_cell() {
 # the footer down belongs to this script and is regenerated.
 #
 # The footer is identified by the shape this script writes it in — the marker line, a blank line,
-# then the horizontal rule — and the last such occurrence wins. Matching the bare marker line
-# instead meant a description that merely quoted the marker, in prose or inside a fenced block, was
-# split at the quotation: everything the author had written below it was replaced by the footer.
+# then the horizontal rule — outside any fenced code block, and the last such occurrence wins.
+# Matching the marker line alone would split a description that quotes it, and lose the text below.
 # Each comparison is an exact line match, not a pattern, so no metacharacter in a description can
 # stand in for any of the three lines.
 split_body() {
   awk -v m="$MARKER" -v mode="$1" '
-    { line[NR] = $0 }
+    {
+      line[NR] = $0
+      if (match($0, /^ ? ? ?(```|~~~)/)) {
+        f = substr($0, RLENGTH - 2, 3)
+        if (fence == "") fence = f; else if (f == fence) fence = ""
+      }
+      fenced[NR] = fence != ""
+    }
     END {
       for (i = 1; i <= NR; i++)
-        if (line[i] == m && line[i + 1] == "" && line[i + 2] == "---") s = i
+        if (!fenced[i] && line[i] == m && line[i + 1] == "" && line[i + 2] == "---") s = i
       if (mode == "before") { for (i = 1; i < (s ? s : NR + 1); i++) print line[i] }
       else { for (i = s + 1; s && i <= NR; i++) print line[i] }
     }'
@@ -161,12 +159,10 @@ split_body() {
 # is what makes a row cover the whole run. Every token the run was charged for counts, cache reads
 # and cache writes included. Cost takes the opposite precedence — the scalar `total_cost_usd`
 # first, the per-model `costUSD` sum only as a fallback — because that scalar is already the run's
-# own total. Cents are rounded, not truncated, so a run is never reported a penny cheaper than it
-# was.
+# own total. Cents are rounded, not truncated.
 #
 # `-s` so the filter runs exactly once whatever the file holds: without it an empty file gives jq
-# no input, so it printed nothing and exited 0, and the `read` at the call site hit EOF and killed
-# the script under `set -e`.
+# no input, it prints nothing, and the `read` at the call site hits EOF under `set -e`.
 read_usage() {
   local file=$1
   if [ ! -r "$file" ] || [ -d "$file" ]; then
@@ -199,20 +195,23 @@ row_cents=()
 
 # read_rows — the rows of the footer on stdin, appended to the arrays above.
 read_rows() {
-  local line name tok cost
+  local line name tok cost tokens cents
   while IFS= read -r line; do
     case "$line" in '|'*) ;; *) continue ;; esac
-    # The trailing `_` absorbs the row's closing pipe, so `cost` holds the cell alone.
+    # The trailing `_` takes any cells past the third, so `cost` holds its own cell alone.
     IFS='|' read -r _ name tok cost _ <<<"$line"
-    name=$(trim "${name:-}"); tok=$(trim "${tok:-}"); cost=$(trim "${cost:-}")
+    name=$(trim "$name"); tok=$(trim "$tok"); cost=$(trim "$cost")
     # The heading, the separator under it and the Total row are not rows.
     if [ -z "$name" ] || [ "$name" = Round ] || [ "$name" = Total ] \
       || [[ "$name" =~ ^:?-+:?$ ]]; then
       continue
     fi
-    row_name+=("$name")
-    row_tokens+=("$(parse_tokens "$tok")")
-    row_cents+=("$(parse_cents "$cost")")
+    tokens=$(parse_tokens "$tok"); cents=$(parse_cents "$cost")
+    row_name+=("$name"); row_tokens+=("$tokens"); row_cents+=("$cents")
+    if { [ "$tokens" = unknown ] && [ "$tok" != unknown ]; } \
+      || { [ "$cents" = unknown ] && [ "$cost" != unknown ]; }; then
+      say "could not read ${name}'s figures ('$tok', '$cost') from the footer — the row now says unknown."
+    fi
   done
 }
 
@@ -281,7 +280,6 @@ main() {
   for ((i = 0; i < ${#kinds[@]}; i++)); do
     if [ "${kinds[i]}" = --series ]; then name=$(next_in_series "${labels[i]}"); else name=${labels[i]}; fi
     IFS=$'\t' read -r tokens cents < <(read_usage "${files[i]}")
-    # Re-checked rather than trusted: anything that is not a plain whole number is `unknown`.
     [[ "$tokens" =~ ^[0-9]+$ ]] || tokens=unknown
     [[ "$cents" =~ ^[0-9]+$ ]] || cents=unknown
     # An `unknown` row is a real answer, but it is also what a moved result file or a changed

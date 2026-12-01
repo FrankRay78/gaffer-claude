@@ -112,9 +112,9 @@ rules() { grep -cE '^---$' "$STUB_DIR/body.md"; }
 calls() { local c; c=$(grep -c '' "$STUB_DIR/gh-log" 2>/dev/null); echo "${c:-0}"; }
 writes() { local c; c=$(grep -cE '^pr\|edit\|' "$STUB_DIR/gh-log" 2>/dev/null); echo "${c:-0}"; }
 
-# The footer NetPace's own script wrote before this one moved here: a first review and one
-# follow-up, in the format this script must keep reading.
-NETPACE_FOOTER=$'Closes #7.\n\n<!-- pr-cost-footer -->\n\n---\n\n| Round | Tokens | API cost |\n| --- | --- | --- |\n| PR Review | 1,000 | $1.00 |\n| Review 1 | 2,000 | $2.50 |\n| Total | 3,000 | $3.50 |\n'
+# A footer an earlier copy of this script wrote: a first review and one follow-up, in the format
+# this script must keep reading.
+EARLIER_FOOTER=$'Closes #7.\n\n<!-- pr-cost-footer -->\n\n---\n\n| Round | Tokens | API cost |\n| --- | --- | --- |\n| PR Review | 1,000 | $1.00 |\n| Review 1 | 2,000 | $2.50 |\n| Total | 3,000 | $3.50 |\n'
 
 echo "The first rows add the footer:"
 new_case
@@ -161,9 +161,9 @@ ok "the first of a series is 1" '[ "$RC" = 0 ] && [ "$(names | paste -sd,)" = "R
 series Review
 ok "the next is 2" '[ "$(names | paste -sd,)" = "Review 1,Review 2,Total" ]'
 new_case
-body "$NETPACE_FOOTER"
+body "$EARLIER_FOOTER"
 series Review
-ok "on a footer NetPace's script wrote, the next follow-up continues its numbering" '[ "$(names | paste -sd,)" = "PR Review,Review 1,Review 2,Total" ]'
+ok "on a footer an earlier copy wrote, the next follow-up continues its numbering" '[ "$(names | paste -sd,)" = "PR Review,Review 1,Review 2,Total" ]'
 new_case
 body $'<!-- pr-cost-footer -->\n\n---\n\n| Round | Tokens | API cost |\n| --- | --- | --- |\n| Review 1 | 1 | $0.01 |\n| Review 3 | 1 | $0.01 |\n| Reviewer 9 | 1 | $0.01 |\n| Review 7b | 1 | $0.01 |\n| Total | 4 | $0.04 |\n'
 series Review
@@ -172,13 +172,23 @@ new_case
 run_raw "$PR" --series Review "$STUB_DIR/a.json" --row Build "$STUB_DIR/a.json" --series Review "$STUB_DIR/a.json"
 ok "two series rows in one call number consecutively" '[ "$(names | paste -sd,)" = "Review 1,Build,Review 2,Total" ]'
 
-echo "A footer NetPace's script wrote is read and added to:"
+echo "A footer an earlier copy wrote is read and added to:"
 new_case
-body "$NETPACE_FOOTER"
+body "$EARLIER_FOOTER"
 row Build
 ok "its rows are kept, the new row follows them, and the Total covers all three" \
   '[ "$(names | paste -sd,)" = "PR Review,Review 1,Build,Total" ] && [ "$(cell "Review 1" 2)" = "\$2.50" ] && [ "$(cell Total 1)" = "1,237,567" ] && [ "$(cell Total 2)" = "\$15.84" ]'
 ok "and it is still one footer" '[ "$(footers)" = 1 ] && [ "$(rules)" = 1 ] && [ "$(above)" = "Closes #7." ]'
+new_case
+body $'Closes #7.\n\n<!-- pr-cost-footer -->\n\n---\n\n| Round | Tokens | API cost |\n| --- | --- | --- |\n| PR Review | 08 | $1.08 |\n| Total | 08 | $1.08 |\n'
+row Build
+ok "a figure with a leading zero is read as decimal, not octal" \
+  '[ "$RC" = 0 ] && [ "$(cell Total 1)" = "1,234,575" ] && [ "$(cell Total 2)" = "\$13.42" ]'
+new_case
+body $'Closes #7.\n\n<!-- pr-cost-footer -->\n\n---\n\n| Round | Tokens | API cost |\n| --- | --- | --- |\n| PR Review | ~1,000 | $1.5 |\n| Total | 1,000 | $1.50 |\n'
+row Build
+ok "a figure in the footer it cannot read becomes unknown, and it says so" \
+  '[ "$RC" = 0 ] && [ "$(cell "PR Review" 1)" = unknown ] && grep -q "could not read PR Review" <<<"$OUTPUT"'
 
 echo "The author's description is left intact:"
 new_case
@@ -217,6 +227,16 @@ ok "the quoted marker is not a split point" 'grep -qF "Outro that matters." "$ST
 row Verify
 ok "and a later write appends to the real footer, not to the quotation" \
   '[ "$(names | paste -sd,)" = "Build,Verify,Total" ] && grep -qF "Outro that matters." "$STUB_DIR/body.md"'
+new_case
+printf 'Intro.\n\n```\n<!-- pr-cost-footer -->\n\n---\n\n| Round | Tokens | API cost |\n| --- | --- | --- |\n| Example | 1 | $9.99 |\n| Total | 1 | $9.99 |\n```\n\nOutro that matters.\n' > "$STUB_DIR/body.md"
+quoted=$(cat "$STUB_DIR/body.md")
+below() { sed -n '/^Outro that matters\.$/,$p' "$STUB_DIR/body.md"; }
+row Build
+ok "a whole footer quoted in a fenced block is not the footer: the text below it survives, and its rows are not counted" \
+  '[ "$RC" = 0 ] && [[ "$(now)" == "$quoted"* ]] && [ "$(cell Total 2 "$(below)")" = "\$12.34" ]'
+row Verify
+ok "and a later write adds to the real footer below it, leaving the quotation as it was" \
+  '[[ "$(now)" == "$quoted"* ]] && [ "$(cell Total 2 "$(below)")" = "\$24.68" ] && [ "$(grep -c "^| Example |" "$STUB_DIR/body.md")" = 1 ]'
 
 echo "A row covers the whole run, including the subagents it started:"
 new_case
@@ -351,5 +371,5 @@ done
 echo ""
 echo "RESULT: $pass passed, $fail failed"
 # A floor: dropping a whole block lowers the count while reporting zero failures.
-[ "$pass" -ge 73 ] || { echo "FAIL: expected at least 73 assertions, ran $pass — did a block get dropped?" >&2; exit 1; }
+[ "$pass" -ge 77 ] || { echo "FAIL: expected at least 77 assertions, ran $pass — did a block get dropped?" >&2; exit 1; }
 [ "$fail" = 0 ]

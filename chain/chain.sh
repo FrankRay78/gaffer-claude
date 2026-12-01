@@ -32,10 +32,11 @@
 #
 # COSTS. Each stage's reply carries the tokens and API cost of its run. Every stage that started
 # gets a row — unknown where its reply carried no figures — and the chain prints the table before
-# it stops, success or failure. Where raise-pr opened a pull request, it also adds the rows to that
-# pull request's cost footer, through pr-cost-footer.sh beside this file, once, after the last
-# stage that ran: so the footer lands after the pre-review's own edits to the description, and on
-# the open draft when the pre-review fails. A failed write is reported and changes no outcome.
+# it stops, success or failure. Where raise-pr's verdict named the pull request it opened, it also
+# adds the rows to that pull request's cost footer, through pr-cost-footer.sh beside this file,
+# once, after the last stage that ran: so the footer lands after the pre-review's own edits to the
+# description, and on the open draft when the pre-review fails. A failed write is reported and
+# changes no outcome.
 #
 # PERMISSIONS. By default each stage runs under the repository's own permission rules, and a
 # headless session denies anything those rules do not allow — without prompting, so a stage can
@@ -592,21 +593,23 @@ record_cost() {
   local row
   case $2 in
     build) row=Build ;; verify) row=Verify ;; raise-pr) row='Raise PR' ;; pre-review) row=Pre-review ;;
+    *) row=$2 ;;
   esac
-  printf '%s' "$3" > "$COST_DIR/$1.json" 2>/dev/null
+  printf '%s' "$3" 2>/dev/null > "$COST_DIR/$1.json"
   COST_ROWS+=(--row "$row" "$COST_DIR/$1.json")
 }
 
-# report_costs — print the cost table, and add it to the pull request raise-pr opened where there is
-# one. Called once, as the run ends, before the closing lines, which must stay last. Never changes
-# the run's outcome: a footer that cannot be written is said so, the table above it being the record.
+# report_costs — print the cost table, and add it to the pull request raise-pr's verdict named,
+# where there is one. Called once, as the run ends, before the closing lines, which must stay last.
+# Never changes the run's outcome: a footer that cannot be written is said so, the table above it
+# being the record.
 report_costs() {
   [ "${#COST_ROWS[@]}" -gt 0 ] || return 0
   echo "chain: what each stage cost:"
   bash "$CHAIN_DIR/pr-cost-footer.sh" --print "${COST_ROWS[@]}" </dev/null \
     || echo "chain: the stage costs could not be read."
   if [ -z "$raised_pr" ]; then
-    echo "chain: no pull request was opened, so the stage costs were written nowhere else."
+    echo "chain: raise-pr handed over no pull request, so the stage costs were written nowhere else."
   elif ! bash "$CHAIN_DIR/pr-cost-footer.sh" "$raised_pr" "${COST_ROWS[@]}" </dev/null; then
     echo "chain: the stage costs went unrecorded on $raised_pr; the table above is their only record."
   fi
