@@ -91,6 +91,15 @@ STUB
 chmod +x "$SB/bin/claude" "$SB/bin/gh"
 
 pass=0; fail=0; cases=0
+# Every case's .gaffer/chain.json: a row for each chain stage and for the review, which have no
+# default. over_base <json> is those rows with <json> merged over them, key by key.
+BASE_SETTINGS='{"stages": {"build": {"model": "m-build", "effort": "high"}, "verify": {"model": "m-verify", "effort": "high"}, "raise-pr": {"model": "m-raise", "effort": "medium"}, "pre-review": {"model": "m-pre", "effort": "high"}, "review-pr": {"model": "m-review", "effort": "high"}}}'
+over_base() { jq -cn --argjson b "$BASE_SETTINGS" --argjson o "$1" '$b * $o'; }
+# repo_settings <text> — the case repo's .gaffer/chain.json, exactly <text>, committed.
+repo_settings() {
+  mkdir -p "$REPO/.gaffer"; printf '%s' "$1" > "$REPO/.gaffer/chain.json"
+  git -C "$REPO" add .gaffer && git -C "$REPO" commit -q -m settings
+}
 ok() { if eval "$2"; then echo "  ok   $1"; pass=$((pass+1)); else echo "  FAIL $1 -- rc=$RC output:[$OUTPUT]"; fail=$((fail+1)); fi; }
 
 new_case() {
@@ -110,6 +119,7 @@ new_case() {
   printf '%s\n' "$REPO_NAME" > "$STUB_DIR/repo"
   printf '%s\n' "$PR" > "$STUB_DIR/branch-pr"
   printf '%s\n' "$HEAD_SHA" > "$STUB_DIR/head"
+  repo_settings "$BASE_SETTINGS"
 }
 
 reply() {
@@ -156,7 +166,7 @@ ok "exits 0" '[ "$RC" = 0 ]'
 ok "the chain's four stages, then one review" '[ "$(calls)" = 5 ] && call 4 | grep -qF -- "-p|/gaffer:pre-review|"'
 ok "the review is review-pr on the pull request the chain raised, as the one positional after -p" 'call 5 | grep -qF -- "-p|/gaffer:review-pr $PR|"'
 ok "it loads the plugin from this checkout" 'call 5 | grep -qF -- "--plugin-dir|$PLUGIN_ROOT|"'
-ok "on sonnet at high effort by default" 'call 5 | grep -qF -- "--model|sonnet|" && call 5 | grep -qF -- "--effort|high|"'
+ok "on the settings file's review-pr row" 'call 5 | grep -qF -- "--model|m-review|" && call 5 | grep -qF -- "--effort|high|"'
 ok "it does not skip permissions unless asked" '! call 5 | grep -qF -- "--dangerously-skip-permissions"'
 ok "it waits for its own background agents" '[ "$(sed -n 5p "$STUB_DIR/bg-wait")" = 0 ]'
 ok "no stage can read the terminal" '[ ! -f "$STUB_DIR/stdin-leak" ]'
@@ -247,18 +257,21 @@ ok "--skip-permissions reaches every chain stage and the review" '[ "$(grep -cF 
 ok "the issue reaches the chain as typed, another tracker's key included" 'call 1 | grep -qF -- "-p|/gaffer:build PROJ-12|" && call 3 | grep -qF -- "-p|/gaffer:raise-pr --draft PROJ-12|"'
 ok "CHAIN_MODEL sets the review's model" 'call 5 | grep -qF -- "--model|m-test|"'
 new_case; chain_ok; reply 5 "Reviewed."; before_after "$(good)"
-printf '{"stages": {"build": {"model": "m-build"}}}' > "$SB/case$cases/settings.json"
+over_base '{"stages": {"build": {"model": "m-named-build"}, "review-pr": {"model": "m-named-review", "effort": "max"}}}' > "$SB/case$cases/settings.json"
 run --settings "$SB/case$cases/settings.json" 270
-ok "--settings reaches the chain, and a file with no review-pr row leaves the review on its default" '[ "$RC" = 0 ] && call 1 | grep -qF -- "--model|m-build|" && call 5 | grep -qF -- "--model|sonnet|" && call 5 | grep -qF -- "--effort|high|"'
+ok "--settings reaches the chain, and the review runs on that file's review-pr row" '[ "$RC" = 0 ] && call 1 | grep -qF -- "--model|m-named-build|" && call 5 | grep -qF -- "--model|m-named-review|" && call 5 | grep -qF -- "--effort|max|"'
 new_case; chain_ok; reply 5 "Reviewed."; before_after "$(good)"
-printf '{"stages": {"review-pr": {"model": "m-review", "effort": "max"}}}' > "$SB/case$cases/settings.json"
-run --settings "$SB/case$cases/settings.json" 270
-ok "the review runs on the settings file's review-pr row" '[ "$RC" = 0 ] && call 5 | grep -qF -- "--model|m-review|" && call 5 | grep -qF -- "--effort|max|"'
-new_case; chain_ok; reply 5 "Reviewed."; before_after "$(good)"
-printf '{"stages": {"review-pr": {"effort": "low"}}}' > "$SB/case$cases/settings.json"
+over_base '{"stages": {"review-pr": {"effort": "low"}}}' > "$SB/case$cases/settings.json"
 OUTPUT="$(cd "$REPO" && CHAIN_MODEL=m-test PATH="$SB/bin:$PATH" bash "$WRAPPER" --settings "$SB/case$cases/settings.json" 270 </dev/null 2>&1)"; RC=$?
-ok "CHAIN_MODEL wins over the row's model, and a field the row leaves out keeps its default" '[ "$RC" = 0 ] && call 5 | grep -qF -- "--model|m-test|" && call 5 | grep -qF -- "--effort|low|"'
-for bad in '{"stages": {"review-pr": {"effort": "hgih"}}}' '{"stages": {"review-pr": {"model": ""}}}' '{"stages": {"review-pr": {"model": 7}}}'; do
+ok "CHAIN_MODEL wins over the row's model, and the effort stays the row's" '[ "$RC" = 0 ] && call 5 | grep -qF -- "--model|m-test|" && call 5 | grep -qF -- "--effort|low|"'
+for bad in \
+  "$(over_base '{"stages": {"review-pr": {"effort": "hgih"}}}')" \
+  "$(over_base '{"stages": {"review-pr": {"model": ""}}}')" \
+  "$(over_base '{"stages": {"review-pr": {"model": 7}}}')" \
+  "$(over_base '{"stages": {"review-pr": {"model": null}}}')" \
+  "$(over_base '{"stages": {"review-pr": {"effort": null}}}')" \
+  "$(over_base '{"stages": {"review-pr": null}}')" \
+  "$(jq -c 'del(.stages["review-pr"])' <<<"$BASE_SETTINGS")"; do
   new_case; chain_ok; reply 5 "Reviewed."; before_after "$(good)"
   printf '%s' "$bad" > "$SB/case$cases/settings.json"
   run --settings "$SB/case$cases/settings.json" 270
@@ -267,20 +280,23 @@ for bad in '{"stages": {"review-pr": {"effort": "hgih"}}}' '{"stages": {"review-
   ok "… and the dry run refuses it too" '[ "$RC" = 78 ] && [ "$(calls)" = 0 ]'
 done
 new_case; chain_ok; reply 5 "Reviewed."; before_after "$(good)"
-mkdir -p "$REPO/.gaffer"; printf '{"skip_permissions": true}' > "$REPO/.gaffer/chain.json"
-git -C "$REPO" add .gaffer && git -C "$REPO" commit -q -m settings
+repo_settings "$(over_base '{"skip_permissions": true}')"
 run 270
 ok "skip_permissions true in .gaffer/chain.json reaches every chain stage and the review" '[ "$RC" = 0 ] && [ "$(grep -cF -- "--dangerously-skip-permissions|" "$STUB_DIR/log")" = 5 ]'
 new_case; chain_ok; reply 5 "Reviewed."; before_after "$(good)"
-printf '{"skip_permissions": true}' > "$SB/case$cases/settings.json"
+over_base '{"skip_permissions": true}' > "$SB/case$cases/settings.json"
 run --settings "$SB/case$cases/settings.json" 270
 ok "skip_permissions true in a file named by --settings reaches every chain stage and the review" '[ "$RC" = 0 ] && [ "$(grep -cF -- "--dangerously-skip-permissions|" "$STUB_DIR/log")" = 5 ]'
 new_case; chain_ok; reply 5 "Reviewed."; before_after "$(good)"
-mkdir -p "$REPO/.gaffer"; printf '{"skip_permissions": true}' > "$REPO/.gaffer/chain.json"
-git -C "$REPO" add .gaffer && git -C "$REPO" commit -q -m settings
-printf '{"skip_permissions": false}' > "$SB/case$cases/settings.json"
+repo_settings "$(over_base '{"skip_permissions": true}')"
+over_base '{"skip_permissions": false}' > "$SB/case$cases/settings.json"
 run --settings "$SB/case$cases/settings.json" 270
 ok "a file named by --settings is read instead of .gaffer/chain.json, by the review too" '[ "$RC" = 0 ] && [ "$(calls)" = 5 ] && ! grep -qF -- "--dangerously-skip-permissions|" "$STUB_DIR/log"'
+
+new_case; chain_ok; reply 5 "Reviewed."; before_after "$(good)"
+git -C "$REPO" rm -q -r .gaffer && git -C "$REPO" commit -q -m "no settings"
+run 270
+ok "with no settings file nothing starts, as a configuration fault, since the review has no default model" '[ "$RC" = 78 ] && [ "$(calls)" = 0 ] && [ "$(gh_calls)" = 0 ]'
 
 echo "A chain that fails is the chain's failure, and no review runs:"
 new_case
