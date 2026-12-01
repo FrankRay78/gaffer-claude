@@ -25,9 +25,17 @@
 # WHAT IT COSTS. A full run spends substantial model time — the better part of an hour — and its
 # raise-pr stage opens a real pull request as a draft; the pre-review stage pushes a fix to it
 # and marks it ready. The deliberate human act is starting the chain against
-# one named issue. The chain itself never resets, cleans, stashes, checks out, pushes or writes
-# a file; the branch and working tree are always exactly as the last stage left them, unless a
-# stalled stage left background work of its own still running (see the time-limit note below).
+# one named issue. The chain itself never resets, cleans, stashes, checks out or pushes, and
+# writes no file in the repository; the branch and working tree are always exactly as the last
+# stage left them, unless a stalled stage left background work of its own still running (see the
+# time-limit note below). Its one write of its own is the cost footer (see COSTS).
+#
+# COSTS. Each stage's reply carries the tokens and API cost of its run. Every stage that started
+# gets a row — unknown where its reply carried no figures — and the chain prints the table before
+# it stops, success or failure. Where raise-pr opened a pull request, it also adds the rows to that
+# pull request's cost footer, through pr-cost-footer.sh beside this file, once, after the last
+# stage that ran: so the footer lands after the pre-review's own edits to the description, and on
+# the open draft when the pre-review fails. A failed write is reported and changes no outcome.
 #
 # PERMISSIONS. By default each stage runs under the repository's own permission rules, and a
 # headless session denies anything those rules do not allow — without prompting, so a stage can
@@ -462,6 +470,7 @@ branch_state() {
 # leave commits or uncommitted edits behind — so the closing output has to say whether there is
 # work on the branch before anyone continues it by hand.
 fail() {
+  report_costs
   branch_state
   echo "chain: FAILED at [$1/$STAGE_COUNT] $2 — $3"
   if [ -n "${STAGE_SESSION:-}" ]; then
@@ -503,6 +512,7 @@ run_stage() {
   reply=$(CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 timeout --kill-after=60 "$limit" "${cmd[@]}" </dev/null)
   rc=$?
   elapsed=$((SECONDS - started))
+  record_cost "$pos" "$name" "$reply"
   # 124 is timeout's own report that the limit was reached. 137 is the stage killed by SIGKILL,
   # which `timeout --kill-after` also produces once its TERM has gone unheeded — so the elapsed
   # time, not the exit code, is what tells a stall from a kill that arrived from outside (an
@@ -569,6 +579,40 @@ run_stage() {
   echo "chain: [$pos/$STAGE_COUNT] $name — ok"
 }
 
+# The stages that started and the files their replies were kept in, for the cost table: rows of
+# pr-cost-footer.sh arguments, appended by run_stage and read by report_costs.
+COST_ROWS=()
+COST_DIR=
+raised_pr=
+
+# record_cost <position> <name> <reply> — keep a started stage's reply as its cost row. A reply
+# that could not be kept is a row of unknowns, which is what pr-cost-footer.sh makes of a missing
+# file.
+record_cost() {
+  local row
+  case $2 in
+    build) row=Build ;; verify) row=Verify ;; raise-pr) row='Raise PR' ;; pre-review) row=Pre-review ;;
+  esac
+  printf '%s' "$3" > "$COST_DIR/$1.json" 2>/dev/null
+  COST_ROWS+=(--row "$row" "$COST_DIR/$1.json")
+}
+
+# report_costs — print the cost table, and add it to the pull request raise-pr opened where there is
+# one. Called once, as the run ends, before the closing lines, which must stay last. Never changes
+# the run's outcome: a footer that cannot be written is said so, the table above it being the record.
+report_costs() {
+  [ "${#COST_ROWS[@]}" -gt 0 ] || return 0
+  echo "chain: what each stage cost:"
+  bash "$CHAIN_DIR/pr-cost-footer.sh" --print "${COST_ROWS[@]}" </dev/null \
+    || echo "chain: the stage costs could not be read."
+  if [ -z "$raised_pr" ]; then
+    echo "chain: no pull request was opened, so the stage costs were written nowhere else."
+  elif ! bash "$CHAIN_DIR/pr-cost-footer.sh" "$raised_pr" "${COST_ROWS[@]}" </dev/null; then
+    echo "chain: the stage costs went unrecorded on $raised_pr; the table above is their only record."
+  fi
+  COST_ROWS=()
+}
+
 # Only the starting point is checked here: /build checks the fetch, unpushed commits and the
 # issue itself. git's own exit code is tested, so an unreadable repository says so rather than
 # passing the clean-tree test on empty output and refusing on a blank branch name.
@@ -588,6 +632,9 @@ if [ "$branch" != main ]; then
   echo "chain: refused — $branch is checked out, not main; no stage was started."
   exit 1
 fi
+# Outside the repository, so the working tree stays exactly as the stages leave it.
+COST_DIR=$(mktemp -d) || { echo "chain: refused — mktemp failed; no stage was started."; exit 1; }
+trap 'rm -rf "$COST_DIR"' EXIT
 
 run_stage 1 build "/gaffer:build $issue" ready "$BUILD_LIMIT" "$BUILD_MODEL_EFFORT"
 run_stage 2 verify /gaffer:verify verified "$VERIFY_LIMIT" "$VERIFY_MODEL_EFFORT"
@@ -602,6 +649,7 @@ run_stage 4 pre-review /gaffer:pre-review pre-reviewed "$PRE_REVIEW_LIMIT" "$PRE
 [ "$STAGE_PAYLOAD" = "$raised_pr" ] \
   || fail 4 pre-review "the pre-review verdict names $STAGE_PAYLOAD, not the pull request raise-pr opened ($raised_pr)"
 
+report_costs
 # The payload the last stage's verdict was accepted on, so the URL reported is demonstrably the
 # one this script just checked against the pull request shape.
 echo "chain: done — $STAGE_PAYLOAD"

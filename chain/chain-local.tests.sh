@@ -50,6 +50,9 @@ STUB
 #   pr view <number> --repo <R> …     → `head` as headRefOid, and the k-th reviews read's fixture,
 #                                       reviews-<k>.json, as reviews
 #   pr view <branch> --repo <R> …     → `branch-pr` as url (the checked-out branch's pull request)
+#   pr view <number> --repo <R> --json body, and pr edit <number> --repo <R> --body-file <file>
+#                                     → the cost footer's read and write of `pr-body.md`; a
+#                                       gh-fail-edit file fails the write
 cat > "$SB/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 { for a in "$@"; do printf '%s|' "$a"; done; printf '\n'; } >> "$STUB_DIR/gh-log"
@@ -83,8 +86,12 @@ case "$1 $2" in
           reviews=$(cat "$STUB_DIR/reviews-$k.json") ;;
         esac
         [ -f "$STUB_DIR/head" ] || exit 1
-        jq -n --rawfile h "$STUB_DIR/head" --argjson r "$reviews" '{headRefOid: ($h | rtrimstr("\n")), reviews: $r}' | answer ;;
+        jq -n --rawfile h "$STUB_DIR/head" --rawfile b "$STUB_DIR/pr-body.md" --argjson r "$reviews" \
+          '{headRefOid: ($h | rtrimstr("\n")), body: $b, reviews: $r}' | answer ;;
     esac ;;
+  "pr edit")
+    [ -n "$repo" ] && [ ! -f "$STUB_DIR/gh-fail-edit" ] || exit 1
+    prev=; for a in "$@"; do [ "$prev" = --body-file ] && cp "$a" "$STUB_DIR/pr-body.md"; prev=$a; done ;;
   *) exit 1 ;;
 esac
 STUB
@@ -110,6 +117,7 @@ new_case() {
   printf '%s\n' "$REPO_NAME" > "$STUB_DIR/repo"
   printf '%s\n' "$PR" > "$STUB_DIR/branch-pr"
   printf '%s\n' "$HEAD_SHA" > "$STUB_DIR/head"
+  printf 'Closes #270.\n' > "$STUB_DIR/pr-body.md"
 }
 
 reply() {
@@ -123,6 +131,12 @@ chain_ok() {
   reply 2 '{"schema": 1, "outcome": "verified", "branch": "feature/270-x"}'
   reply 3 "{\"schema\": 1, \"outcome\": \"raised\", \"pr\": \"$pr\"}"
   reply 4 "{\"schema\": 1, \"outcome\": \"pre-reviewed\", \"pr\": \"$pr\"}"
+}
+
+# costs <n> <tokens> <usd> — call n's reply also carries the run's figures, as a real reply does.
+costs() {
+  local f="$STUB_DIR/reply-$1.json"
+  jq --argjson t "$2" --argjson c "$3" '. + {total_cost_usd: $c, modelUsage: {"claude-opus": {inputTokens: $t, costUSD: $c}}}' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
 }
 
 # A review as `gh pr view --json reviews` shapes it. review <login> <state> <commit> <body>
@@ -142,6 +156,22 @@ run() { OUTPUT="$(cd "$REPO" && PATH="$SB/bin:$PATH" bash "$WRAPPER" "$@" <<<'ne
 calls() { if [ -f "$STUB_DIR/log" ]; then grep -c '' "$STUB_DIR/log"; else echo 0; fi; }
 gh_calls() { if [ -f "$STUB_DIR/gh-log" ]; then grep -c '' "$STUB_DIR/gh-log"; else echo 0; fi; }
 pr_calls() { if [ -f "$STUB_DIR/gh-log" ]; then grep -c '^pr|' "$STUB_DIR/gh-log"; else echo 0; fi; }
+# not_footer — the gh calls other than the cost footer's description read and write, which
+# pr-cost-footer.tests.sh specifies; own_gh_calls and own_pr_calls count them.
+not_footer() { [ -f "$STUB_DIR/gh-log" ] && grep -vE '^pr\|(view\|[^|]+\|--repo\|[^|]+\|--json\|body\||edit\|)' "$STUB_DIR/gh-log"; }
+own_gh_calls() { not_footer | grep -c ''; }
+own_pr_calls() { not_footer | grep -c '^pr|'; }
+# every_pr_call_names <repo> — no pull request call names any other repository, or none.
+every_pr_call_names() { ! grep '^pr|' "$STUB_DIR/gh-log" | grep -qvF -- "--repo|$1|"; }
+# row_names / cost_cell <row> <1=tokens|2=cost> — the pull request's cost table, as chain.tests.sh reads it.
+row_names() {
+  awk -F'|' 'function t(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+    /^\| / && NF > 3 && t($2) != "Round" && t($2) !~ /^-+$/ { print t($2) }' "$STUB_DIR/pr-body.md" | paste -sd, -
+}
+cost_cell() {
+  awk -F'|' -v r="$1" -v c="$2" 'function t(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+    NF > 3 && t($2) == r { print t($(2 + c)); exit }' "$STUB_DIR/pr-body.md"
+}
 review_reads() { if [ -f "$STUB_DIR/gh-log" ]; then grep -c "^pr|view|9|.*--json|reviews|" "$STUB_DIR/gh-log"; else echo 0; fi; }
 call() { sed -n "$1p" "$STUB_DIR/log"; }
 last_line() { printf '%s\n' "$OUTPUT" | tail -n 1; }
@@ -163,7 +193,7 @@ ok "no stage can read the terminal" '[ ! -f "$STUB_DIR/stdin-leak" ]'
 ok "the chain's own output is shown" 'grep -qF "chain: done — $PR" <<<"$OUTPUT"'
 ok "the review's report is shown" 'grep -qx "Reviewed." <<<"$OUTPUT"'
 ok "the reviews are read either side of the review" '[ "$(review_reads)" = 2 ]'
-ok "every pull request call names origin's repository" '[ "$(pr_calls)" = 4 ] && [ "$(grep -c "^pr|.*--repo|$REPO_NAME|" "$STUB_DIR/gh-log")" = 4 ]'
+ok "every pull request call names origin's repository" '[ "$(own_pr_calls)" = 4 ] && every_pr_call_names "$REPO_NAME"'
 ok "the branch's pull request is looked up by the checked-out branch's name" 'grep -q "^pr|view|main|--repo|$REPO_NAME|--json|url|" "$STUB_DIR/gh-log"'
 ok "the closing line names the reviewed pull request" 'last_line | grep -qxF "chain-local: done — $PR reviewed"'
 
@@ -215,11 +245,11 @@ ok "a branch gh finds no pull request for runs no review" 'refused "gh found no 
 new_case; chain_ok https://github.com/other/repo/pull/9; printf '%s\n' https://github.com/other/repo/pull/9 > "$STUB_DIR/branch-pr"
 run 270
 ok "a chain naming a pull request on another repository than origin's runs no review" 'refused "https://github.com/other/repo/pull/9, which is not on origin'"'"'s repository, $REPO_NAME"'
-ok "and no pull request call is made for it" '[ "$(pr_calls)" = 0 ]'
+ok "and no pull request call is made for it" '[ "$(own_pr_calls)" = 0 ]'
 new_case; chain_ok; reply 5 "Reviewed."; before_after "$(good)"
 git -C "$REPO" remote set-url origin git@github.com:old-owner/old-name.git
 run 270
-ok "an origin URL from before a rename is followed to the repository's current name" '[ "$RC" = 0 ] && grep -q "^repo|view|old-owner/old-name|" "$STUB_DIR/gh-log" && [ "$(grep -c "^pr|.*--repo|$REPO_NAME|" "$STUB_DIR/gh-log")" = 4 ]'
+ok "an origin URL from before a rename is followed to the repository's current name" '[ "$RC" = 0 ] && grep -q "^repo|view|old-owner/old-name|" "$STUB_DIR/gh-log" && every_pr_call_names "$REPO_NAME"'
 for url in https://github.com/o/r/ ssh://git@ssh.github.com:443/o/r.git; do
   new_case; chain_ok; reply 5 "Reviewed."; before_after "$(good)"
   git -C "$REPO" remote set-url origin "$url"
@@ -234,10 +264,10 @@ run 270
 ok "an origin gh cannot look up runs no review" 'refused "gh could not look up origin'"'"'s repository, $REPO_NAME"'
 new_case; chain_ok; git -C "$REPO" remote set-url origin https://example.invalid/o/r.git
 run 270
-ok "an origin that is not on GitHub runs no review" 'refused "is not a GitHub repository" && [ "$(gh_calls)" = 0 ]'
+ok "an origin that is not on GitHub runs no review" 'refused "is not a GitHub repository" && [ "$(own_gh_calls)" = 0 ]'
 new_case; chain_ok; git -C "$REPO" remote remove origin
 run 270
-ok "a checkout with no origin runs no review" 'refused "no origin remote" && [ "$(gh_calls)" = 0 ]'
+ok "a checkout with no origin runs no review" 'refused "no origin remote" && [ "$(own_gh_calls)" = 0 ]'
 
 echo "The chain's options reach it, and the review's model follows CHAIN_MODEL:"
 new_case; chain_ok; reply 5 "Reviewed."; before_after "$(good)"
@@ -276,7 +306,7 @@ ok "the chain's own resume line closes the output" 'last_line | grep -qF "claude
 new_case; chain_ok
 reply 4 '{"schema": 1, "outcome": "failed", "reason": "the fix pass could not fix a finding"}'
 run 270
-ok "a failed pre-review, with the draft open, runs no review" '[ "$RC" = 1 ] && [ "$(calls)" = 4 ] && [ "$(gh_calls)" = 0 ] && grep -qF "chain: FAILED at [4/4] pre-review" <<<"$OUTPUT"'
+ok "a failed pre-review, with the draft open, runs no review" '[ "$RC" = 1 ] && [ "$(calls)" = 4 ] && [ "$(own_gh_calls)" = 0 ] && grep -qF "chain: FAILED at [4/4] pre-review" <<<"$OUTPUT"'
 new_case
 jq -n '{type:"result",subtype:"success",is_error:true,api_error:"usage_limit_reached",result:"You have hit your limit · resets 3pm",session_id:"s"}' > "$STUB_DIR/reply-1.json"
 echo 1 > "$STUB_DIR/rc-1"
@@ -375,7 +405,7 @@ run --review-dry-run 270
 ok "exits 0" '[ "$RC" = 0 ]'
 ok "the review runs with --dry-run" 'call 5 | grep -qF -- "-p|/gaffer:review-pr $PR --dry-run|"'
 ok "the chain runs its own stages, not told about it" '[ "$(calls)" = 5 ] && call 1 | grep -qF -- "-p|/gaffer:build 270|"'
-ok "the branch's pull request is still checked, and no review is read" '[ "$(pr_calls)" = 1 ] && [ "$(review_reads)" = 0 ]'
+ok "the branch's pull request is still checked, and no review is read" '[ "$(own_pr_calls)" = 1 ] && [ "$(review_reads)" = 0 ]'
 ok "the closing line says nothing was posted" 'last_line | grep -qF "$PR reviewed as a dry run; nothing was posted"'
 new_case; chain_ok; reply 5 "Would post: …"; echo 3 > "$STUB_DIR/rc-5"
 run --review-dry-run 270
@@ -409,6 +439,24 @@ ok "-h shows the usage and runs nothing" '[ "$RC" = 0 ] && [ "$(calls)" = 0 ] &&
 new_case
 run --help
 ok "--help does too" '[ "$RC" = 0 ] && [ "$(calls)" = 0 ] && grep -qF "usage: chain-local.sh" <<<"$OUTPUT"'
+
+echo "The review's cost is added to the chain's footer when the review posts:"
+new_case; chain_ok; reply 5 "Reviewed."; costs 5 5000 5.00; before_after "$(good)"
+run 270
+ok "exits 0, the closing line naming the reviewed pull request" '[ "$RC" = 0 ] && last_line | grep -qxF "chain-local: done — $PR reviewed"'
+ok "the footer holds the chain's rows, then the review's, named PR Review, then the Total" '[ "$(row_names)" = "Build,Verify,Raise PR,Pre-review,PR Review,Total" ]'
+ok "the review's row carries its figures, and the Total counts them" '[ "$(cost_cell "PR Review" 1)" = "5,000" ] && [ "$(cost_cell "PR Review" 2)" = "\$5.00" ] && [ "$(cost_cell Total 2)" = "\$5.00 + unknown" ]'
+ok "on the pull request reviewed, on origin's repository" 'grep -q "^pr|edit|9|--repo|$REPO_NAME|" "$STUB_DIR/gh-log" && [ "$(grep -c "^pr|edit|" "$STUB_DIR/gh-log")" = 2 ]'
+new_case; chain_ok; reply 5 "Would post: …"; costs 5 5000 5.00
+run --review-dry-run 270
+ok "a review dry run adds no row" '[ "$RC" = 0 ] && [ "$(row_names)" = "Build,Verify,Raise PR,Pre-review,Total" ]'
+new_case; chain_ok; reply 5 "Reviewed."; costs 5 5000 5.00; reviews 1 "$(good)"; reviews 2 "$(good)"
+run 270
+ok "a review that posted nothing adds no row" 'not_counted && [ "$(row_names)" = "Build,Verify,Raise PR,Pre-review,Total" ]'
+new_case; chain_ok; reply 5 "Reviewed."; costs 5 5000 5.00; before_after "$(good)"; touch "$STUB_DIR/gh-fail-edit"
+run 270
+ok "a failed write fails nothing: the review is still reported done" '[ "$RC" = 0 ] && last_line | grep -qxF "chain-local: done — $PR reviewed"'
+ok "and the output says the review's cost went unrecorded, and prints it" 'grep -qi "^chain-local: .*unrecorded" <<<"$OUTPUT" && grep -qE "^\| PR Review \| 5,000 \| \\\$5.00 \|$" <<<"$OUTPUT"'
 
 echo
 echo "$pass passed, $fail failed"

@@ -61,7 +61,23 @@ if [ -f "$STUB_DIR/kill-$n" ]; then kill -KILL $$; fi
 cat "$STUB_DIR/reply-$n.json"
 if [ -f "$STUB_DIR/rc-$n" ]; then exit "$(cat "$STUB_DIR/rc-$n")"; fi
 STUB
-chmod +x "$SB/bin/claude"
+# The stub gh: the one pull request a case's chain raises, its description in pr-body.md, read by
+# `gh pr view` and replaced by `gh pr edit --body-file`. One log line per call to gh-log, so a case
+# can show that nothing reached GitHub. A gh-fail-edit file fails the write; any other call fails.
+cat > "$SB/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+{ for a in "$@"; do printf '%s|' "$a"; done; printf '\n'; } >> "$STUB_DIR/gh-log"
+args=("$@")
+opt() { local i; for ((i = 0; i < ${#args[@]}; i++)); do [ "${args[i]}" = "$1" ] && printf '%s\n' "${args[i+1]}"; done; }
+case "$1 $2" in
+  "pr view") jq -n --rawfile b "$STUB_DIR/pr-body.md" '{body: $b}' ;;
+  "pr edit")
+    [ -f "$STUB_DIR/gh-fail-edit" ] && { echo "gh: could not edit pull request" >&2; exit 1; }
+    cp "$(opt --body-file)" "$STUB_DIR/pr-body.md" ;;
+  *) echo "stub gh: unexpected call: $*" >&2; exit 1 ;;
+esac
+STUB
+chmod +x "$SB/bin/claude" "$SB/bin/gh"
 
 pass=0; fail=0; cases=0
 ok() { if eval "$2"; then echo "  ok   $1"; pass=$((pass+1)); else echo "  FAIL $1 -- rc=$RC output:[$OUTPUT]"; fail=$((fail+1)); fi; }
@@ -77,12 +93,19 @@ new_case() {
   git -C "$REPO" config user.email chain-tests@example.invalid
   git -C "$REPO" config commit.gpgsign false
   git -C "$REPO" commit -q --allow-empty -m init
+  printf 'Closes #270.\n' > "$STUB_DIR/pr-body.md"
 }
 
 # reply <n> <result text> — the JSON reply for call n.
 reply() {
   jq -n --arg r "$2" --arg s "sess-$1" \
     '{type:"result",subtype:"success",is_error:false,result:$r,session_id:$s}' > "$STUB_DIR/reply-$1.json"
+}
+# costs <n> <tokens> <usd> — call n's reply also carries the run's figures, as a real reply does:
+# the total cost, and the tokens under the one model it ran on.
+costs() {
+  local f="$STUB_DIR/reply-$1.json"
+  jq --argjson t "$2" --argjson c "$3" '. + {total_cost_usd: $c, modelUsage: {"claude-opus": {inputTokens: $t, costUSD: $c}}}' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
 }
 
 # The verdicts the stage prompts write, as gaffer's docs/verdict-schema.md states them: one JSON object,
@@ -1068,6 +1091,106 @@ settings '{"stages": {"verify": {"effort": "max"}}}'
 before="$(repo_state)"
 chain --dry-run 270
 ok "report mode lists the draft and the pre-review whatever the settings say" '[ "$RC" = 0 ] && [ "$(calls)" = 0 ] && grep -qF "3. raise-pr: /gaffer:raise-pr --draft 270" <<<"$OUTPUT" && grep -qF "4. pre-review: /gaffer:pre-review" <<<"$OUTPUT" && [ "$(repo_state)" = "$before" ]'
+
+# gh_calls / gh_writes — how many gh calls the case made, and how many of them edited a pull request.
+gh_calls() { if [ -f "$STUB_DIR/gh-log" ]; then grep -c '' "$STUB_DIR/gh-log"; else echo 0; fi; }
+gh_writes() { local c; c=$(grep -cE '^pr\|edit\|' "$STUB_DIR/gh-log" 2>/dev/null); echo "${c:-0}"; }
+# row_names [text] — the cost table's row names, in order, from the text given or the pull
+# request's description; cost_cell <row> <1=tokens|2=cost> [text] — one cell of it.
+row_names() {
+  awk -F'|' 'function t(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+    /^\| / && NF > 3 && t($2) != "Round" && t($2) !~ /^-+$/ { print t($2) }' <<<"${1-$(cat "$STUB_DIR/pr-body.md")}" | paste -sd, -
+}
+cost_cell() {
+  awk -F'|' -v r="$1" -v c="$2" 'function t(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+    NF > 3 && t($2) == r { print t($(2 + c)); exit }' <<<"${3-$(cat "$STUB_DIR/pr-body.md")}"
+}
+above_footer() { sed -n '/^<!-- pr-cost-footer -->$/q;p' "$STUB_DIR/pr-body.md"; }
+all_ok() { reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"; }
+all_costs() { costs 1 1000 1.00; costs 2 2000 2.50; costs 3 300 0.25; costs 4 4000 4.00; }
+
+# SCENARIO: Chain-built pull request carries its stage costs
+echo "The pull request the chain opened carries what each stage cost:"
+new_case
+all_ok; all_costs
+chain 270
+ok "exits 0, the closing line still naming the pull request" '[ "$RC" = 0 ] && [ "$(last_line)" = "chain: done — https://github.com/o/r/pull/9" ]'
+ok "the description is written once, on the pull request raise-pr opened" '[ "$(gh_writes)" = 1 ] && grep -q "^pr|edit|9|--repo|o/r|" "$STUB_DIR/gh-log"'
+ok "it ends in the footer: a row per stage, in order, then the Total" '[ "$(row_names)" = "Build,Verify,Raise PR,Pre-review,Total" ] && tail -n 1 "$STUB_DIR/pr-body.md" | grep -q "^| Total |"'
+ok "each row carries its own stage's tokens and cost" '[ "$(cost_cell Build 1)" = "1,000" ] && [ "$(cost_cell Verify 2)" = "\$2.50" ] && [ "$(cost_cell "Raise PR" 1)" = 300 ] && [ "$(cost_cell Pre-review 2)" = "\$4.00" ]'
+ok "and the Total sums them" '[ "$(cost_cell Total 1)" = "7,300" ] && [ "$(cost_cell Total 2)" = "\$7.75" ]'
+ok "the description above the footer is as raise-pr left it" '[ "$(above_footer)" = "Closes #270." ]'
+ok "the costs are in the output too" '[ "$(cost_cell Build 1 "$OUTPUT")" = "1,000" ] && [ "$(cost_cell Total 2 "$OUTPUT")" = "\$7.75" ]'
+new_case
+all_ok; all_costs
+# The pre-review rewrites the description while it runs, as its fix pass may.
+printf 'printf "Rewritten by the pre-review.\\n" > "$STUB_DIR/pr-body.md"\n' > "$STUB_DIR/act-4"
+chain 270
+ok "the footer survives the pre-review's own edit of the description, every stage present" \
+  '[ "$RC" = 0 ] && [ "$(above_footer)" = "Rewritten by the pre-review." ] && [ "$(row_names)" = "Build,Verify,Raise PR,Pre-review,Total" ]'
+new_case
+all_ok; costs 1 1000 1.00; costs 3 300 0.25; costs 4 4000 4.00
+chain 270
+ok "a stage whose reply carried no figures still gets its row, unknown, and the Total says so" \
+  '[ "$RC" = 0 ] && [ "$(cost_cell Verify 1)" = unknown ] && [ "$(cost_cell Verify 2)" = unknown ] && [ "$(cost_cell Total 1)" = "5,300 + unknown" ] && [ "$(cost_cell Total 2)" = "\$5.25 + unknown" ]'
+
+echo "Failing to write the footer does not fail the chain:"
+new_case
+all_ok; all_costs
+touch "$STUB_DIR/gh-fail-edit"
+chain 270
+ok "exits 0, the closing line naming the pull request" '[ "$RC" = 0 ] && [ "$(last_line)" = "chain: done — https://github.com/o/r/pull/9" ]'
+ok "the output says the costs went unrecorded, and prints them" 'grep -qi "unrecorded" <<<"$OUTPUT" && [ "$(cost_cell Build 1 "$OUTPUT")" = "1,000" ] && [ "$(cost_cell Total 1 "$OUTPUT")" = "7,300" ]'
+ok "and the description is unchanged" '[ "$(cat "$STUB_DIR/pr-body.md")" = "Closes #270." ]'
+
+# SCENARIO: Chain fails before a pull request exists
+echo "A chain that stops before a pull request exists prints the costs and writes nothing:"
+new_case
+reply 1 "$(ready)"; costs 1 1000 1.00
+reply 2 $'Suite red.\n'"$(failed 'suite red')"; costs 2 2000 2.50
+chain 270
+ok "the closing lines are unchanged and still last" '[ "$RC" = 1 ] && closing | head -n 1 | grep -qxF "chain: FAILED at [2/4] verify — suite red" && last_line | grep -qF "claude --resume sess-2"'
+ok "nothing reached GitHub" '[ "$(gh_calls)" = 0 ]'
+ok "the output carries each stage that ran, with its figures, and their Total" \
+  '[ "$(row_names "$OUTPUT")" = "Build,Verify,Total" ] && [ "$(cost_cell Build 1 "$OUTPUT")" = "1,000" ] && [ "$(cost_cell Verify 2 "$OUTPUT")" = "\$2.50" ] && [ "$(cost_cell Total 1 "$OUTPUT")" = "3,000" ]'
+new_case
+reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(failed 'gh pr create failed')"; costs 1 1000 1.00; costs 2 2000 2.50; costs 3 300 0.25
+chain 270
+ok "a raise-pr failure is treated the same: costs printed, nothing written to GitHub" \
+  '[ "$RC" = 1 ] && [ "$(gh_calls)" = 0 ] && [ "$(row_names "$OUTPUT")" = "Build,Verify,Raise PR,Total" ] && closing | head -n 1 | grep -qF "FAILED at [3/4] raise-pr"'
+new_case
+echo 30 > "$STUB_DIR/sleep-1"
+CHAIN_STAGE_TIMEOUT=1 chain 270
+ok "a stage that stalled has a row of unknowns" '[ "$RC" = 1 ] && [ "$(gh_calls)" = 0 ] && [ "$(row_names "$OUTPUT")" = "Build,Total" ] && [ "$(cost_cell Build 1 "$OUTPUT")" = unknown ] && closing | grep -q stalled'
+new_case
+reply 1 "$(failed 'issue unbuildable as written')"; costs 1 500 0.50
+chain 270
+ok "a first stage that fails prints its own row" '[ "$RC" = 1 ] && [ "$(gh_calls)" = 0 ] && [ "$(cost_cell Build 1 "$OUTPUT")" = 500 ]'
+new_case
+printf 'dirty\n' > "$REPO/x"
+chain 270
+ok "a run refused before any stage prints no costs and makes no gh call" '[ "$RC" = 1 ] && [ "$(calls)" = 0 ] && [ "$(gh_calls)" = 0 ] && [ -z "$(row_names "$OUTPUT")" ]'
+
+# SCENARIO: Pre-review fails on an open draft
+echo "A chain that fails at the pre-review still records the costs on the draft:"
+new_case
+all_ok; all_costs
+reply 4 $'Suite red after the fix.\n'"$(failed 'suite red after fixing finding 2')"; costs 4 4000 4.00
+chain 270
+ok "the run still fails at the pre-review, its closing lines last" '[ "$RC" = 1 ] && closing | head -n 1 | grep -qxF "chain: FAILED at [4/4] pre-review — suite red after fixing finding 2" && last_line | grep -qF "claude --resume sess-4"'
+ok "the draft's description gets the footer, with a row for every stage that ran" \
+  '[ "$(gh_writes)" = 1 ] && grep -q "^pr|edit|9|--repo|o/r|" "$STUB_DIR/gh-log" && [ "$(row_names)" = "Build,Verify,Raise PR,Pre-review,Total" ] && [ "$(cost_cell Total 2)" = "\$7.75" ]'
+new_case
+all_ok; all_costs
+reply 4 '{"schema": 1, "outcome": "pre-reviewed", "pr": "https://github.com/o/r/pull/10"}'; costs 4 4000 4.00
+chain 270
+ok "a pre-review naming another pull request fails, and the footer goes on the one raise-pr opened" \
+  '[ "$RC" = 1 ] && [ "$(gh_writes)" = 1 ] && grep -q "^pr|edit|9|" "$STUB_DIR/gh-log" && ! grep -q "|10|" "$STUB_DIR/gh-log"'
+
+echo "A dry run touches nothing on GitHub:"
+new_case
+chain --dry-run 270
+ok "no gh call is made" '[ "$RC" = 0 ] && [ "$(gh_calls)" = 0 ]'
 
 echo ""
 echo "RESULT: $pass passed, $fail failed"

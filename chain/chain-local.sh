@@ -22,7 +22,10 @@
 # code — 75 for the usage limit, 78 for a configuration fault — pass through, and no review runs.
 # A review failure leaves the pull request open, as the chain raised it; the closing line names the
 # pull request and how to continue the review, and a usage-limit stop exits 75 as the chain's does.
-# This script writes nothing itself; only the review stage posts.
+# Beyond the review stage's post, its one write is the review's cost: a row named `PR Review`,
+# added to the cost footer the chain wrote, through pr-cost-footer.sh beside this file, once the
+# review is confirmed posted. None under --review-dry-run, which posts nothing to cost; a write
+# that fails is said so and fails nothing.
 #
 # Prerequisites: those of chain.sh, which checks them before its first stage.
 #
@@ -99,7 +102,8 @@ fi
 # Checked before the chain starts: without the log, a chain that opened a pull request would be
 # reported as having named none.
 log=$(mktemp) || { echo "chain-local: refused — mktemp failed; no stage was started."; exit 1; }
-trap 'rm -f "$log"' EXIT
+review_reply=$(mktemp) || { rm -f "$log"; echo "chain-local: refused — mktemp failed; no stage was started."; exit 1; }
+trap 'rm -f "$log" "$review_reply"' EXIT
 bash "$CHAIN" ${chain_args[@]+"${chain_args[@]}"} | tee "$log"
 rc=${PIPESTATUS[0]}
 [ "$rc" = 0 ] || exit "$rc"
@@ -217,5 +221,11 @@ fi
 after=$(review_count "$head") || review_fail "gh could not read the pull request's reviews after the review"
 [ "$after" -gt "$before" ] \
   || review_fail "the review finished but no new review by $me, submitted on commit ${head:0:7} and carrying the $MARKER marker and the Risk tier line, is on the pull request"
+printf '%s' "$reply" > "$review_reply"
+if ! bash "$CHAIN_DIR/pr-cost-footer.sh" "$pr" --row "PR Review" "$review_reply" </dev/null; then
+  echo "chain-local: the review's cost went unrecorded on $pr; it was:"
+  bash "$CHAIN_DIR/pr-cost-footer.sh" --print --row "PR Review" "$review_reply" </dev/null \
+    || echo "chain-local: the review's cost could not be read either."
+fi
 echo "chain-local: done — $pr reviewed"
 exit 0
