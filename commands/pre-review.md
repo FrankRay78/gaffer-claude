@@ -85,7 +85,7 @@ Report, in this order:
 
 - The pull request, and whether it was a draft and is now ready.
 - What the review found: the counts of findings by severity, of Minor notes and of mechanical notes, and the risk tier and human-review level it gave.
-- What was fixed: each finding and mechanical note fixed, by `file:line` and claim; the fix commit, and that the suite passed against it; and whether the body was corrected. Or that there was nothing to fix and no commit was added.
+- What was fixed: each finding and mechanical note fixed, by `file:line` and claim; the fix commit, and the suite's result against it: green, or carried on past as the next bullet records; and whether the body was corrected. Or that there was nothing to fix and no commit was added.
 - For any suite run that was not green, stop or carry-on, what *When a suite run is not green* says the report must: each failing test, its count, and whether the branch or the fix touched it or the link was not determined. This report is the only place a failure carried on past is recorded — not the pull request body, a comment, a review or the commit message.
 - What was left: each Minor note, each Pre-existing item, each mechanical note whose fix would fail the no-added-complexity test (step 2), and each mechanical note whose claim did not hold, by `file:line` and claim. This report is the only place they are recorded — do not raise an issue for one, write it to a file, or put it in the pull request.
 - Whether the branch edits `REVIEW.md` (step 1).
