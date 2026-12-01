@@ -10,7 +10,7 @@ bash /path/to/gaffer-claude/chain/chain.sh [--dry-run] [--skip-permissions] [--s
 
 From the root of the repository, on a clean `main`. `<issue>` is the issue as the repository's tracker names it — on GitHub `270` or `#270`, an issue of this repository — and the chain reads nothing from it: it is handed to the stages as typed, and a reference the tracker does not recognise is stopped by the build stage's first read of the issue, before anything changes ([`tracker.md`](tracker.md)). It runs `/gaffer:build <issue>`, `/gaffer:verify`, `/gaffer:raise-pr --draft <issue>` and `/gaffer:pre-review` (below) as four headless `claude -p` sessions, starting each only on the previous one's success verdict, read by position as [`verdict-schema.md`](verdict-schema.md) describes. The first stage that fails — a failure verdict, a verdict it cannot read, an agent error, a non-zero exit or a stall past its time limit — stops the run, and the closing line names the stage, its position and the reason: `chain: FAILED at [2/4] verify — suite red`, followed by the `claude --resume <id>` that reopens that stage. Before that it prints what the branch holds over `main` and whether the tree is dirty, which is the state to read before continuing by hand. A stage the account's Claude usage limit cut off exits 75 and quotes the limit's own reset wording; a settings file, checkout or `CHAIN_STAGE_TIMEOUT` the chain cannot use exits 78, so a runner does not blame the issue for either.
 
-The chain never resets, cleans, checks out, pushes or writes a file: the branch and tree are exactly as the last stage left them. `--dry-run` lists what would run and touches nothing, git included; it still reads the settings file, and refuses one it cannot read as a real run would. Time limits are 2h for build, verify and pre-review and 30m for raise-pr; `CHAIN_STAGE_TIMEOUT=<seconds>` overrides them all and `CHAIN_MODEL=<model>` overrides every stage's model, for a one-off run.
+The chain never resets, cleans, checks out or pushes, and writes no file in the repository: the branch and tree are exactly as the last stage left them. Its one write of its own is the exception: the cost footer on the pull request raise-pr opened (*The cost footer*, below). `--dry-run` lists what would run and touches nothing, GitHub and git included; it still reads the settings file, and refuses one it cannot read as a real run would. Time limits are 2h for build, verify and pre-review and 30m for raise-pr; `CHAIN_STAGE_TIMEOUT=<seconds>` overrides them all and `CHAIN_MODEL=<model>` overrides every stage's model, for a one-off run.
 
 The chain passes its stages no permission rule for the tracker: under the repository's own permissions, a stage needs whatever the tracker skill's calls need allowed, by the repository or the user ([`tracker.md`](tracker.md) → *What a headless stage needs allowed*).
 
@@ -30,6 +30,33 @@ Every chain run reviews its own pull request with the repository's own review be
 
 **The repository's own review must wait for the draft.** The pre-review only helps where the posted review runs when a pull request is marked ready, not when it is opened: a workflow that skips drafts and runs on `ready_for_review`. That is the repository's to configure; the plugin ships no workflow. A branch that edits `REVIEW.md` is pre-reviewed by the branch's copy, where a review in CI uses `main`'s.
 
+## The cost footer
+
+Every stage's reply carries the tokens and API cost of its run, and the chain records them: the one thing it writes itself. Every stage that started gets a row — `Build`, `Verify`, `Raise PR`, `Pre-review` — with its figures, or `unknown` where its reply carried none, and a `Total` row sums them, saying `+ unknown` where a figure is missing.
+
+- **Printed on every run.** As the run ends, success or failure, the chain prints the table above its closing lines.
+- **Written to the pull request once it exists.** Where raise-pr opened a pull request, the chain adds the rows to the cost footer at the end of its description, once, after the last stage that ran: after the pre-review's own edits to the description, and on the open draft when the pre-review fails. No setting turns it off.
+- **Nothing is written to GitHub before then.** A chain that stops at build, verify or raise-pr prints the table and writes nothing.
+- **A failed write fails nothing.** The run's outcome and exit code are what the stages made them; the output says the costs went unrecorded, and the table printed above it is their record.
+
+The footer is a `<!-- pr-cost-footer -->` marker, a horizontal rule, then a `Round | Tokens | API cost` table ending in `Total`. Everything above it is the author's and is left as written; a description saved with CRLF line endings, or one that merely quotes the marker, keeps a single footer and all its text. The figures are read from the reply and totalled by a script, never by a model.
+
+### Recording a review round from a workflow
+
+[`chain/pr-cost-footer.sh`](../chain/pr-cost-footer.sh) writes the footer, and a repository's review workflows can call it to add their own rows to the same table:
+
+```bash
+bash /path/to/gaffer-claude/chain/pr-cost-footer.sh <pull-request-url> --row "PR Review" <result-file>
+bash /path/to/gaffer-claude/chain/pr-cost-footer.sh <pull-request-url> --series Review <result-file>
+```
+
+- **`<pull-request-url>`** is the pull request's `https://github.com/<owner>/<repo>/pull/<N>` URL; the repository is read from it alone. `--print` in its place prints the table the rows make on their own and touches no pull request.
+- **`--row <name> <result-file>`** adds a row under that name. **`--series <prefix> <result-file>`** adds `<prefix> <n>`, one above the highest `<prefix> <n>` row already there, or `1`. Give either as often as there are rows to add. A row is always added, never replaced, and no name is derived from how many rows exist. A name may not hold `|` or a line break, start or end with whitespace, or be `Round` or `Total`.
+- **`<result-file>`** is a `claude` result: what `claude -p --output-format json` prints, or the claude-code-action's execution file. One that is missing, empty or carries no figures gives a row of `unknown`, and the script says so.
+- **It needs `jq`, and `gh` signed in with permission to edit the pull request.** It re-reads the description just before writing, which keeps the window small for another writer, such as a review's own footer step. A call it cannot make exits 1 with its usage and changes nothing; a failed read or write exits non-zero, leaving the description unchanged.
+
+Footers written by NetPace's earlier copy of this script are read and added to as they stand. Whether a round is worth a row — that a review actually posted — is the calling workflow's to check before it calls.
+
 ## `chain-local.sh` — one issue to a reviewed pull request, by hand
 
 ```bash
@@ -41,6 +68,7 @@ For a repository with no CI review and no runner: started by hand against one co
 - **A chain failure is the chain's.** Its output, closing lines and exit code pass through, 75 and 78 included, and no review runs.
 - **Only this branch's pull request, on origin's repository, is reviewed.** The pull request the chain names must be on origin's repository under its current name, where `raise-pr` opens it, and must be the one `gh` finds there for the checked-out branch. Otherwise no review runs, the closing line says which check refused it, and the exit code is 1, as it is when the chain's closing line names no pull request. The name comes from a model's verdict, and the review posts under your account. Every pull request call names origin's repository, so a fork clone is not sent to its upstream.
 - **The review is checked on GitHub.** `review-pr` writes no verdict, so the stage succeeds only on one more review than before it started that meets the post-condition [`unattended.md`](unattended.md) states for review-pr — marked `<!-- review-pr -->`, carrying the `Risk tier:` line — and is also by the account `gh` is signed in as, submitted rather than pending, and on the head commit as read before the review started. A review someone else posts meanwhile does not count. A review that exits cleanly having posted nothing fails, as does one claude reports as an error, a reply that is not JSON, or a stall; the usage limit exits 75, quoting the limit's reset wording where the reply gives one. A failure leaves the pull request open as the chain raised it, and the closing line names it and the `claude --resume <id>` or `/gaffer:review-pr <pull request>` that continues the review — with `--dry-run` after a `--review-dry-run`, so copying it posts nothing either.
+- **The review's cost joins the chain's.** Once the review is confirmed posted, a `PR Review` row with its figures is added to the cost footer the chain wrote. A `--review-dry-run` adds none, and a write that fails is said so and fails nothing.
 - **It posts under your `gh` account**, as `review-pr` run by hand does. `--review-dry-run` has the review print what it would post and post nothing, and the closing line says so; `--dry-run` prints the chain's dry run, then the review it would run, and starts nothing.
 - **The review stage runs as the chain's stages do**: on `CHAIN_MODEL`, else `opus`, at high effort, within `CHAIN_STAGE_TIMEOUT` seconds, else 2h. The settings file's `stages` has no row for it. `--skip-permissions`, or `skip_permissions: true` in the settings file, applies to it too; without either, the review needs its `gh` calls allowed as any headless stage does ([`unattended.md`](unattended.md)).
 - **Where CI also reviews, the pull request is reviewed twice.** The pre-review marks the pull request ready, which starts the repository's own review in CI, and this script then posts a second one from your machine: two posted reviews of the same commit, and a second review's model time, on top of the pre-review's dry run. Nothing here detects a CI review and skips its own. In such a repository `chain.sh` alone ends in a reviewed pull request.
@@ -143,4 +171,4 @@ To retry a parked issue, remove the label. To finish a parked attempt instead of
 
 ## Tests
 
-`bash chain/chain.tests.sh`, `bash chain/chain-next.tests.sh` and `bash chain/chain-local.tests.sh`, all run by CI. They use a stub `claude`, a stub `gh` and throwaway repositories under a temp directory, so no model is called, nothing reaches GitHub and your checkout is untouched. The chain matrix is the specification of how a verdict is read; the runner matrix, of what is selected and what a failure leaves behind; the local matrix, of when the hand-run wrapper reviews and which reviews count as posted.
+`bash chain/chain.tests.sh`, `bash chain/chain-next.tests.sh`, `bash chain/chain-local.tests.sh` and `bash chain/pr-cost-footer.tests.sh`, all run by CI. They use a stub `claude`, a stub `gh` and throwaway repositories under a temp directory, so no model is called, nothing reaches GitHub and your checkout is untouched. The chain matrix is the specification of how a verdict is read; the runner matrix, of what is selected and what a failure leaves behind; the local matrix, of when the hand-run wrapper reviews and which reviews count as posted; the footer matrix, of what a pull request's cost footer says once rows are added to it.
