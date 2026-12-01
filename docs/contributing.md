@@ -73,7 +73,6 @@ skills/           tracker/SKILL.md, the one skill: how each tracker operation is
 hooks/            hooks.json, no-chmod.sh and its test matrix
 chain/            chain.sh, chain-next.sh, chain-local.sh and their test matrices
 init/             setup.sh and its test matrix
-helpers/          the maintainer's own skills for using gaffer, which the plugin does not load (CONVENTIONS.md → Helpers)
 defaults/         the CONVENTIONS.md and REVIEW.md the commands run on when a repository says nothing
 templates/        copyable starting points for a repository's own two files
 docs/             the guides

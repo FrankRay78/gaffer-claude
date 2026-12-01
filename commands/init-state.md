@@ -1,11 +1,11 @@
 ---
-name: gaffer-init-state
-description: Carry /gaffer:init's output in a repository whose owners have not yet agreed to gaffer's files. Keeps that output excluded on main so /gaffer:build and chain.sh start from a clean tree, adds it as the last commit of a finished feature branch, puts it back in its excluded state when the next feature starts, retires that state once a pull request carrying it has merged, and says which of these points the clone is at. Use only when a person asks for one of these in their own words, or invokes /gaffer-init-state; never inside a gaffer command or chain stage.
+description: Carry /gaffer:init's output in a repository whose owners have not yet agreed to gaffer's files. Keeps that output excluded on main so /gaffer:build and chain.sh start from a clean tree, adds it as the last commit of a finished feature branch, puts it back in its excluded state when the next feature starts, retires that state once a pull request carrying it has merged, and says which of these points the clone is at. Use only when a person asks for one of these in their own words, or invokes /gaffer:init-state; never inside another gaffer command or a chain stage.
+argument-hint: "[exclude | commit | park | pull | retire | status]"
 ---
 
-# gaffer-init-state
+# init-state
 
-`/gaffer:init` writes gaffer's setup into a repository's working tree. Where the repository's owners have not yet agreed to carry it, this skill keeps that output out of the way of the chain until a pull request carrying it merges. It has five steps, and each one is offered at one point in the lifecycle:
+`/gaffer:init` writes gaffer's setup into a repository's working tree. Where the repository's owners have not yet agreed to carry it, this command keeps that output out of the way of the chain until a pull request carrying it merges. It has five steps, and each one is offered at one point in the lifecycle:
 
 | Point | Step |
 |---|---|
@@ -15,12 +15,20 @@ description: Carry /gaffer:init's output in a repository whose owners have not y
 | A pull request carrying the setup has merged | **Retire** |
 | Main needs updating while the setup is excluded | **Pull** |
 
-Asked anything else, such as "what state am I in?", run **Status**.
+Given a step's name, run **Status**, then offer that step if the clone is at its point; if it is not, say so and name the step that fits instead.
+
+Given no argument, or asked anything else, such as "what state am I in?", run **Status** and answer in this order, briefly:
+
+1. **What this command is for**, in one sentence: it carries `/gaffer:init`'s output in a repository that has not yet agreed to it, until a pull request carrying that output merges.
+2. **Where the clone is now**, as Status found it, and the step that comes next. Offer to run that step, under the ground rules below. If nothing is due, say so.
+3. **The steps**, as the table above, with how to run one directly: `/gaffer:init-state <step>`, for example `/gaffer:init-state park`, and `/gaffer:init-state status` for this report alone.
+
+If there is no sign that init has run in this clone, meaning no init output in `git status`, no owned exclude lines, no snapshot and no setup commit, say that and stop: run `/gaffer:init`, without `--git-ignore`, on main first, then `/gaffer:init-state` again.
 
 ## Ground rules
 
-- **Never inside a chain stage.** This skill never runs inside `/gaffer:build`, `/gaffer:verify`, `/gaffer:raise-pr`, `/gaffer:pre-review`, any other gaffer command, or a `claude -p` stage that `chain.sh` starts. If it was loaded in one, stop at once and change nothing.
-- **Nobody to ask, no change.** In any other session where no person can answer a question, such as a `claude -p` run, only Status may run, because it changes nothing. Any other step stops before its first change, and says that this skill makes each change only after a person confirms it.
+- **Never inside a chain stage.** This command never runs inside `/gaffer:build`, `/gaffer:verify`, `/gaffer:raise-pr`, `/gaffer:pre-review`, any other gaffer command, or a `claude -p` stage that `chain.sh` starts. If it was started in one, stop at once and change nothing.
+- **Nobody to ask, no change.** In any other session where no person can answer a question, such as a `claude -p` run, only Status may run, because it changes nothing. Any other step stops before its first change, and says that this command makes each change only after a person confirms it.
 - **Ask before every change.** Before a step changes anything, show the exact commands it will run and the files each touches, then ask. Run them only after a yes. Reads need no confirmation: `git status`, `log`, `diff`, `show`, `ls-files`, `check-ignore`, `rev-parse`, `for-each-ref`, and `gh pr list`. `git fetch` updates the clone's refs, so it counts as a change and is asked for.
 - **Never paste a name from command output into a command.** A branch name or path read from `gh`, `git log` or any other output can hold `$(...)` or backticks, which the shell expands before the command runs. Read such names into a variable in a `while IFS= read -r` loop and use only the quoted variable, as Retire step 8 does.
 - **Stop on failure.** If a command fails, stop. Show what it printed, say what state it left the clone in, and run nothing after it.
@@ -39,7 +47,7 @@ Asked anything else, such as "what state am I in?", run **Status**.
 
 These names are used throughout:
 
-- **The exclude file**: `EXCLUDE=$(git rev-parse --git-path info/exclude)`. The skill owns exactly these lines in it, which are the ones `setup.sh files --git-ignore` writes: `/CONVENTIONS.md`, `/REVIEW.md`, `/CLAUDE.md`, `/CLAUDE.local.md`, `/.claude/settings.json`, `/.claude/settings.local.json`, `/.claude/memory/` and `/.claude/scratch/`. It never touches any other line. Add a line only if it is missing:
+- **The exclude file**: `EXCLUDE=$(git rev-parse --git-path info/exclude)`. The command owns exactly these lines in it, which are the ones `setup.sh files --git-ignore` writes: `/CONVENTIONS.md`, `/REVIEW.md`, `/CLAUDE.md`, `/CLAUDE.local.md`, `/.claude/settings.json`, `/.claude/settings.local.json`, `/.claude/memory/` and `/.claude/scratch/`. It never touches any other line. Add a line only if it is missing:
 
   ```bash
   mkdir -p "$(dirname "$EXCLUDE")"; touch "$EXCLUDE"
@@ -48,9 +56,9 @@ These names are used throughout:
   done
   ```
 
-  Claude Code replaces a `$` followed by a digit in a skill file with a word of the request that loaded it, so no command in this file uses shell or awk positional fields. Keep it that way when editing them.
+  Claude Code replaces a `$` followed by a digit in a command file with a word of the arguments it was invoked with, so no command in this file uses shell or awk positional fields. Keep it that way when editing them.
 
-- **The setup commit** has the subject `Add gaffer setup files`, exactly. It is found by that subject, never by the files it adds: a repository that already tracks `CONVENTIONS.md` has no commit adding it. A colleague who uses this skill pushes commits with the same subject, so `S` is the newest one the user authored, looked for first in the snapshot below and the local branches, and only then, as in a fresh clone, in the remote-tracking refs:
+- **The setup commit** has the subject `Add gaffer setup files`, exactly. It is found by that subject, never by the files it adds: a repository that already tracks `CONVENTIONS.md` has no commit adding it. A colleague who uses this command pushes commits with the same subject, so `S` is the newest one the user authored, looked for first in the snapshot below and the local branches, and only then, as in a fresh clone, in the remote-tracking refs:
 
   ```bash
   me="<$(git config user.email)>"
@@ -85,7 +93,7 @@ These names are used throughout:
 
 ## Exclude
 
-Offer this when the current branch is main, init's output shows in `git status`, and none of the skill's exclude lines are in place yet. This skill expects init to have run without `--git-ignore`. A clone that init set up with `--git-ignore` is already excluded but has no record of its setup in committed form, so say that and stop.
+Offer this when the current branch is main, init's output shows in `git status`, and none of the command's exclude lines are in place yet. This command expects init to have run without `--git-ignore`. A clone that init set up with `--git-ignore` is already excluded but has no record of its setup in committed form, so say that and stop.
 
 1. **Check that every change is init's.** First, the index must be empty: if `git diff --cached --quiet` fails, name the staged paths (`git diff --cached --name-only`), say to unstage them with `git restore --staged -- <paths>`, and change nothing. Then list the changes with `git status --porcelain --untracked-files=all`. Each entry must be one of the following, or the step changes nothing: name the entry, show it (`git diff HEAD -- <path>`, or its content if it is untracked), and say to commit or discard it first.
    - An untracked `CONVENTIONS.md`, `REVIEW.md` or `.claude/memory/MEMORY.md`, or an untracked `.gitignore` whose only line is `.claude/scratch/`.
