@@ -336,7 +336,7 @@ park() {
     if [ "$rc" = "$CHAIN_USAGE_LIMIT_EXIT" ]; then
       body+=$'\n'"The chain stopped because the Claude usage limit was reached, not because anything is wrong with the issue or the pull request."
     fi
-    body+=$'\n'"The runner never builds an issue that has an open pull request, so removing the \`$PARKED_LABEL\` label alone will not rebuild it. Either finish the pull request by hand — check out its branch, fix what stopped the run, and run \`/gaffer:pre-review\`, which marks a draft ready — or close it, delete its branch, and remove the label to have the runner build this issue again from scratch."
+    body+=$'\n'"The runner never builds an issue that has an open pull request, so removing the \`$PARKED_LABEL\` label alone will not rebuild it. Either finish the pull request by hand — check out its branch, fix what stopped the run, commit and push any fix you make to its branch, then run \`/gaffer:pre-review\`, which marks a draft ready — or close it, delete its branch, and remove the label to have the runner build this issue again from scratch."
   elif [ "$rc" = "$CHAIN_USAGE_LIMIT_EXIT" ]; then
     # Nothing to diagnose, so the comment says so first: a usage-limit stop and a genuine failure
     # would otherwise park identically, and the maintainer would read the transcript to tell them
