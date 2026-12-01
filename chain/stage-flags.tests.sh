@@ -64,6 +64,7 @@ main_has '{"stages": {"review-pr": {"model": "m-main", "effort": "high"}}}'
 printf '{"stages": {"review-pr": {"model": "m-head", "effort": "max"}}}' > "$REPO/.gaffer/chain.json"
 git -C "$REPO" commit -q -am "a pull request's edit"
 lookup review-pr
+# SCENARIO: a pull request cannot change its own review model
 ok "a committed edit on the checked-out branch changes nothing" '[ "$RC" = 0 ] && [ "$STDOUT" = "--model m-main --effort high" ]'
 printf '{"stages": {"review-pr": {"model": "m-tree", "effort": "low"}}}' > "$REPO/.gaffer/chain.json"
 lookup review-pr
@@ -73,6 +74,7 @@ echo "A stage with no row, or one claude could not run on, stops the workflow:"
 new_case
 main_has '{"stages": {"review-pr": {"model": "sonnet", "effort": "high"}}}'
 lookup review-followup
+# SCENARIO: an unconfigured workflow stage stops
 ok "a stage the file has no row for fails, naming the stage and the file" 'refused "review-followup" && grep -qF ".gaffer/chain.json" <<<"$OUTPUT"'
 lookup
 ok "no stage named at all fails" '[ "$RC" != 0 ] && [ -z "$STDOUT" ]'
@@ -117,8 +119,10 @@ for stage in $looked_up; do
   jq -e --arg s "$stage" '.stages[$s] | (.model | type == "string" and length > 0) and (.effort | IN("low", "medium", "high", "xhigh", "max"))' "$ROOT/.gaffer/chain.json" >/dev/null 2>&1 || missing="$missing $stage"
 done
 OUTPUT=$missing; RC=
+# SCENARIO: one change moves every stage
 ok "every stage a workflow looks up has a full row in .gaffer/chain.json" '[ -z "$missing" ]'
 OUTPUT=$(grep -nE -- '--model|--effort' "$ROOT"/.github/workflows/*.yml)
+# SCENARIO: one change moves every stage
 ok "no workflow names a model or an effort of its own" '[ -z "$OUTPUT" ]'
 
 echo
