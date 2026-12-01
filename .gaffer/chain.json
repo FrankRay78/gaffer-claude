@@ -1,5 +1,14 @@
 {
   "clone": "~/Repos/gaffer-claude-runner",
   "writers": ["User:FrankRay78"],
+  "stages": {
+    "build": { "model": "sonnet", "effort": "high" },
+    "verify": { "model": "sonnet", "effort": "high" },
+    "raise-pr": { "model": "sonnet", "effort": "high" },
+    "pre-review": { "model": "sonnet", "effort": "high" },
+    "review-pr": { "model": "sonnet", "effort": "high" },
+    "review-followup": { "model": "sonnet", "effort": "high" },
+    "claude-mention": { "model": "sonnet", "effort": "high" }
+  },
   "skip_permissions": true
 }

@@ -28,7 +28,7 @@ unset CHAIN_MODEL CHAIN_STAGE_TIMEOUT CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS
 PLUGIN_ROOT="$(cd "$HERE/.." && pwd)"
 # The models and efforts the chain uses when no settings say otherwise, pinned here as the
 # literals chain.sh defines so that changing them in one place alone fails here.
-DEFAULT_BUILD='opus high'; DEFAULT_VERIFY='opus high'; DEFAULT_RAISE_PR='opus medium'; DEFAULT_PRE_REVIEW='opus high'
+DEFAULT_BUILD='sonnet high'; DEFAULT_VERIFY='sonnet high'; DEFAULT_RAISE_PR='sonnet high'; DEFAULT_PRE_REVIEW='sonnet high'
 
 # Anything on the chain's stdin that reaches the stub proves the stage's own `</dev/null` is
 # gone — the omission chain.sh records as making an unattended call stall on the terminal.
@@ -162,7 +162,7 @@ ok "no stage is a study pass" '! grep -qF -- "/study" "$STUB_DIR/log"'
 ok "every stage counts itself out of four" '[ "$(grep -c "chain: \\[[0-9]*/4\\]" <<<"$OUTPUT")" = 8 ] && ! grep -q "chain: \\[[0-9]*/5\\]" <<<"$OUTPUT"'
 ok "every stage starts a fresh session" '! grep -qF -- "--resume|" "$STUB_DIR/log"'
 ok "every stage uses the one chosen model" '[ "$(grep -cF -- "--model|test-model|" "$STUB_DIR/log" 2>/dev/null)" = 4 ]'
-ok "and still its own default effort" 'flags_are 1 test-model high && flags_are 2 test-model high && flags_are 3 test-model medium && flags_are 4 test-model high'
+ok "and still its own default effort" 'flags_are 1 test-model high && flags_are 2 test-model high && flags_are 3 test-model high && flags_are 4 test-model high'
 ok "no stage skips permissions unless asked to" '! grep -qF -- "--dangerously-skip-permissions|" "$STUB_DIR/log"'
 ok "every stage waits for its own background agents however long they run" '[ "$(grep -cx 0 "$STUB_DIR/bg-wait" 2>/dev/null)" = 4 ]'
 ok "no stage can read the terminal" '[ ! -f "$STUB_DIR/stdin-leak" ]'
@@ -242,7 +242,7 @@ new_case
 reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"
 settings '{"stages": {"verify": {"effort": "max"}}}'
 chain 270
-ok "a stage, or a field, the file leaves out keeps its default" '[ "$RC" = 0 ] && default_flags 1 "$DEFAULT_BUILD" && flags_are 2 opus max && default_flags 3 "$DEFAULT_RAISE_PR"'
+ok "a stage, or a field, the file leaves out keeps its default" '[ "$RC" = 0 ] && default_flags 1 "$DEFAULT_BUILD" && flags_are 2 sonnet max && default_flags 3 "$DEFAULT_RAISE_PR"'
 new_case
 reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"
 settings '{"clone": "~/x", "writers": ["User:someone"], "stages": {"build": {"model": "m-build"}}}'
@@ -259,6 +259,11 @@ reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_r
 settings '{"stages": {"build": {"model": "m-build", "effort": "low"}}}'
 CHAIN_MODEL=test-model chain 270
 ok "a model override wins over the file, and the effort stays the file's" '[ "$RC" = 0 ] && flags_are 1 test-model low && flags_are 2 test-model high'
+new_case
+reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"
+settings '{"stages": {"build": {"model": "m-build", "effort": "low"}, "review-pr": {"model": "m-w", "effort": "max"}, "review-followup": {"model": "m-w", "effort": "max"}, "claude-mention": {"model": "m-w", "effort": "max"}, "reviewissue": {"model": "m-w", "effort": "max"}, "reviewissue-refine": {"model": "m-w", "effort": "max"}, "confirmissue": {"model": "m-w", "effort": "max"}}}'
+chain 270
+ok "the rows for stages a workflow starts sit in the same file, and change no stage the chain runs" '[ "$RC" = 0 ] && flags_are 1 m-build low && default_flags 2 "$DEFAULT_VERIFY" && ! grep -qF -- "--model|m-w|" "$STUB_DIR/log"'
 echo "A settings file the chain cannot read stops the run before any stage:"
 for bad in \
   '{"stages": {"deploy": {"model": "m", "effort": "low"}}}' \

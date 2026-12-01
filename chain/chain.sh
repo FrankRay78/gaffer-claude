@@ -43,7 +43,8 @@
 #
 # SETTINGS. The target repository may carry .gaffer/chain.json (docs/chain.md); `--settings
 # <file>` names another. The chain reads two keys of it: `stages`, each stage's `model` and `effort`,
-# defaulting to the plugin's own choice below where the file or the key is absent, and
+# defaulting to the plugin's own choice below where the file or the key is absent — rows for the
+# stages a workflow starts sit there too, for stage-flags.sh, and change nothing here — and
 # `skip_permissions` (see PERMISSIONS). It refuses a file that still names `pre_review`, the opt-in
 # that made the pre-review stage optional: every run now includes it, and a file that says
 # otherwise is one whose author expects something else.
@@ -73,13 +74,18 @@ RAISE_PR_LIMIT=${CHAIN_STAGE_TIMEOUT:-1800}
 # limit until a measured run says otherwise.
 PRE_REVIEW_LIMIT=${CHAIN_STAGE_TIMEOUT:-7200}
 
-# Each stage's model and reasoning effort when the settings file says nothing. `opus` is the
-# alias claude resolves to the current Opus model, so the default follows the model line rather
-# than naming one release.
-DEFAULT_BUILD_MODEL_EFFORT='opus high'
-DEFAULT_VERIFY_MODEL_EFFORT='opus high'
-DEFAULT_RAISE_PR_MODEL_EFFORT='opus medium'
-DEFAULT_PRE_REVIEW_MODEL_EFFORT='opus high'
+# Each stage's model and reasoning effort when the settings file says nothing. `sonnet` is the
+# alias claude resolves to the current Sonnet model, so the default follows the model line rather
+# than naming one release. chain-local.sh's review stage has the same default.
+DEFAULT_BUILD_MODEL_EFFORT='sonnet high'
+DEFAULT_VERIFY_MODEL_EFFORT='sonnet high'
+DEFAULT_RAISE_PR_MODEL_EFFORT='sonnet high'
+DEFAULT_PRE_REVIEW_MODEL_EFFORT='sonnet high'
+# The stages a settings file's `stages` may name: the four this script runs, then those it does
+# not. chain-local.sh runs review-pr; the rest are started by a repository's workflows, which read
+# their row with stage-flags.sh. Any other name is a typo, refused, since a misspelt stage would
+# otherwise leave a stage on its default without a word.
+KNOWN_STAGES='["build", "verify", "raise-pr", "pre-review", "review-pr", "review-followup", "claude-mention", "reviewissue", "reviewissue-refine", "confirmissue"]'
 
 # The chain's own exit code for a stage the account's usage limit cut off, so a runner can tell
 # that stop from every other failure without parsing the closing line's prose. 75 is sysexits'
@@ -195,7 +201,7 @@ if [ -n "$settings_file" ]; then
     || config_refused "the settings file $settings_file is not a JSON object"
   SETTINGS_STAGES=$(jq -e 'if .stages == null then {} elif (.stages | type) == "object" then .stages else error("x") end' <<<"$SETTINGS" 2>/dev/null) \
     || config_refused "in $settings_file, \"stages\" is not an object"
-  unknown=$(jq -r 'keys - ["build", "verify", "raise-pr", "pre-review"] | .[]' <<<"$SETTINGS_STAGES" | paste -sd' ')
+  unknown=$(jq -r --argjson known "$KNOWN_STAGES" 'keys - $known | .[]' <<<"$SETTINGS_STAGES" | paste -sd' ')
   [ -z "$unknown" ] || config_refused "in $settings_file, \"stages\" names no such stage: $unknown"
 fi
 

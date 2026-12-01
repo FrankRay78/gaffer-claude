@@ -121,6 +121,17 @@ jobs:
           chmod -R a-w "$RUNNER_TEMP/gaffer"
           echo "dir=$RUNNER_TEMP/gaffer" >> "$GITHUB_OUTPUT"
 
+      # The model and effort come from main's .gaffer/chain.json, through gaffer's lookup, loaded
+      # from its main above: main's copy, not the pull request's, so a change to either takes
+      # effect on merge, not on its own pull request. A stage the file has no row for fails here,
+      # before claude starts on whatever the default is (docs/chain.md → *Workflow stages*).
+      - name: Look up this stage's model
+        id: model
+        run: |
+          set -euo pipefail
+          args=$(bash "${{ steps.gaffer.outputs.dir }}/chain/stage-flags.sh" review-pr)
+          echo "args=$args" >> "$GITHUB_OUTPUT"
+
       # Counted before the action runs: the marked reviews standing against the commit this run
       # checked out. The check afterwards requires that count to rise, which ties the new review to
       # this run's commit. On `opened` it is always 0; on a re-run at an unchanged head it is not,
@@ -198,7 +209,7 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
-          claude_args: '--model opus --effort high --permission-mode default --plugin-dir ${{ steps.gaffer.outputs.dir }} --add-dir ${{ steps.gaffer.outputs.dir }} --allowedTools "Read,Glob,Grep,Edit(./ci-scratch/*.json),Agent,Bash(mkdir:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git rev-parse:*),Bash(git remote get-url:*),Bash(gh repo view:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh issue view:*),Bash(gh api:*)" --disallowedTools "Bash(git *--output*),Read(//proc/**)"'
+          claude_args: '${{ steps.model.outputs.args }} --permission-mode default --plugin-dir ${{ steps.gaffer.outputs.dir }} --add-dir ${{ steps.gaffer.outputs.dir }} --allowedTools "Read,Glob,Grep,Edit(./ci-scratch/*.json),Agent,Bash(mkdir:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git rev-parse:*),Bash(git remote get-url:*),Bash(gh repo view:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh issue view:*),Bash(gh api:*)" --disallowedTools "Bash(git *--output*),Read(//proc/**)"'
           prompt: |
             Review pull request #${{ env.PR_NUMBER }} in repository ${{ github.repository }}. The default branch is `main`.
 

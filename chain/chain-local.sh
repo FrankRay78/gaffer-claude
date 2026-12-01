@@ -30,8 +30,9 @@
 #   Every listed option but --review-dry-run is chain.sh's and is passed to it, as is the issue, as
 #   typed. --review-dry-run runs the review with --dry-run, so it prints what it would post and
 #   posts nothing. --skip-permissions, or skip_permissions true in the settings file, applies to
-#   the review stage too. The review runs on
-#   CHAIN_MODEL, else opus, at high effort, within CHAIN_STAGE_TIMEOUT seconds, else 2h.
+#   the review stage too. The review runs on the settings file's stages.review-pr row, each field
+#   defaulting to sonnet and high, CHAIN_MODEL over the model, within CHAIN_STAGE_TIMEOUT seconds,
+#   else 2h.
 #   Tests: chain-local.tests.sh beside this file.
 
 set -uo pipefail
@@ -41,8 +42,12 @@ PLUGIN_ROOT="$(cd "$CHAIN_DIR/.." && pwd)"
 CHAIN="$CHAIN_DIR/chain.sh"
 
 REVIEW_LIMIT=${CHAIN_STAGE_TIMEOUT:-7200}
-REVIEW_MODEL=${CHAIN_MODEL:-opus}
+# The review's model and effort when the settings file has no review-pr row: chain.sh's default
+# for its own stages.
+REVIEW_MODEL=sonnet
 REVIEW_EFFORT=high
+# chain.sh's code for a fault in the chain's configuration, so a runner does not park the issue.
+CONFIG_EXIT=78
 # chain.sh's code for the usage limit, so a caller reads one meaning for it from either stage.
 USAGE_LIMIT_EXIT=75
 MARKER='<!-- review-pr -->'
@@ -80,6 +85,23 @@ if [ -z "$settings_file" ] && [ -f .gaffer/chain.json ]; then settings_file=.gaf
 if [ -n "$settings_file" ] && jq -e '.skip_permissions == true' "$settings_file" >/dev/null 2>&1; then
   skip_permissions=1
 fi
+# The review's row, read with the rest and checked as chain.sh checks its own stages', so a row the
+# review could not run on stops everything before the chain spends an hour. A file jq cannot read
+# as an object with an object `stages` is left to chain.sh, which refuses it first.
+if [ -n "$settings_file" ] && row=$(jq -ce 'if type == "object" and ((.stages // {}) | type) == "object" then (.stages["review-pr"] // {}) else error("x") end' "$settings_file" 2>/dev/null); then
+  review_refused() {
+    echo "chain-local: refused — in $settings_file, stages.review-pr.$1; no stage was started." >&2
+    exit "$CONFIG_EXIT"
+  }
+  REVIEW_MODEL=$(jq -r --arg d "$REVIEW_MODEL" 'if type == "object" then (.model // $d) else error("x") end | if type == "string" and length > 0 then . else error("x") end' <<<"$row" 2>/dev/null) \
+    || review_refused "model is not a non-empty string"
+  REVIEW_EFFORT=$(jq -r --arg d "$REVIEW_EFFORT" '.effort // $d | if type == "string" then . else error("x") end' <<<"$row" 2>/dev/null) \
+    || review_refused "effort is not a string"
+  case "$REVIEW_EFFORT" in low|medium|high|xhigh|max) ;; *)
+    review_refused "effort is '$REVIEW_EFFORT', not one of low, medium, high, xhigh, max" ;;
+  esac
+fi
+REVIEW_MODEL=${CHAIN_MODEL:-$REVIEW_MODEL}
 
 review_prompt() {
   if [ "$review_dry_run" = 1 ]; then echo "/gaffer:review-pr $1 --dry-run"; else echo "/gaffer:review-pr $1"; fi

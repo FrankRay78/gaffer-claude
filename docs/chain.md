@@ -42,7 +42,7 @@ For a repository with no CI review and no runner: started by hand against one co
 - **Only this branch's pull request, on origin's repository, is reviewed.** The pull request the chain names must be on origin's repository under its current name, where `raise-pr` opens it, and must be the one `gh` finds there for the checked-out branch. Otherwise no review runs, the closing line says which check refused it, and the exit code is 1, as it is when the chain's closing line names no pull request. The name comes from a model's verdict, and the review posts under your account. Every pull request call names origin's repository, so a fork clone is not sent to its upstream.
 - **The review is checked on GitHub.** `review-pr` writes no verdict, so the stage succeeds only on one more review than before it started that meets the post-condition [`unattended.md`](unattended.md) states for review-pr — marked `<!-- review-pr -->`, carrying the `Risk tier:` line — and is also by the account `gh` is signed in as, submitted rather than pending, and on the head commit as read before the review started. A review someone else posts meanwhile does not count. A review that exits cleanly having posted nothing fails, as does one claude reports as an error, a reply that is not JSON, or a stall; the usage limit exits 75, quoting the limit's reset wording where the reply gives one. A failure leaves the pull request open as the chain raised it, and the closing line names it and the `claude --resume <id>` or `/gaffer:review-pr <pull request>` that continues the review — with `--dry-run` after a `--review-dry-run`, so copying it posts nothing either.
 - **It posts under your `gh` account**, as `review-pr` run by hand does. `--review-dry-run` has the review print what it would post and post nothing, and the closing line says so; `--dry-run` prints the chain's dry run, then the review it would run, and starts nothing.
-- **The review stage runs as the chain's stages do**: on `CHAIN_MODEL`, else `opus`, at high effort, within `CHAIN_STAGE_TIMEOUT` seconds, else 2h. The settings file's `stages` has no row for it. `--skip-permissions`, or `skip_permissions: true` in the settings file, applies to it too; without either, the review needs its `gh` calls allowed as any headless stage does ([`unattended.md`](unattended.md)).
+- **The review stage runs as the chain's stages do**: on the settings file's `stages.review-pr` row, each field defaulting to `sonnet` and `high`, `CHAIN_MODEL` over the model, within `CHAIN_STAGE_TIMEOUT` seconds, else 2h. A `review-pr` row the review could not run on — an empty or non-string model, an effort claude does not accept — is refused before the chain starts, with exit 78, as the chain refuses its own. `--skip-permissions`, or `skip_permissions: true` in the settings file, applies to it too; without either, the review needs its `gh` calls allowed as any headless stage does ([`unattended.md`](unattended.md)).
 - **Where CI also reviews, the pull request is reviewed twice.** The pre-review marks the pull request ready, which starts the repository's own review in CI, and this script then posts a second one from your machine: two posted reviews of the same commit, and a second review's model time, on top of the pre-review's dry run. Nothing here detects a CI review and skips its own. In such a repository `chain.sh` alone ends in a reviewed pull request.
 
 ## The settings file
@@ -55,10 +55,12 @@ For a repository with no CI review and no runner: started by hand against one co
   "writers": ["User:octocat"],
   "labels": { "ready": "ready", "parked": "parked" },
   "stages": {
-    "build": { "model": "opus", "effort": "high" },
-    "verify": { "model": "opus", "effort": "high" },
-    "raise-pr": { "model": "opus", "effort": "medium" },
-    "pre-review": { "model": "opus", "effort": "high" }
+    "build": { "model": "sonnet", "effort": "high" },
+    "verify": { "model": "sonnet", "effort": "high" },
+    "raise-pr": { "model": "sonnet", "effort": "high" },
+    "pre-review": { "model": "sonnet", "effort": "high" },
+    "review-pr": { "model": "sonnet", "effort": "high" },
+    "review-followup": { "model": "sonnet", "effort": "high" }
   },
   "skip_permissions": false,
   "state_dir": "~/.local/state/gaffer-chain/my-repo-runner"
@@ -70,13 +72,27 @@ For a repository with no CI review and no runner: started by hand against one co
 | `clone` | runner | none — required | The runner's dedicated clone of the repository, where the destructive reset runs. `~/` is the user's home. |
 | `writers` | runner | none — required | The accounts whose issues may be built, as `<Type>:<login>` the way GitHub's GraphQL names them. An issue that anyone else raised, edited, retitled, last labelled ready, or commented on is skipped; the runner's own comments, such as a park comment, do not count, so its account need not be listed. List no account an agent acts as when it reads text other people can write — the Claude app's `Bot:claude`, which `@claude` runs as, is one, and so is the bot a CI workflow posts as — because an issue it writes or labels would be built unread. So an issue `@claude` has commented on, edited or labelled, or one a workflow confirmed, is skipped: confirm issues meant for the chain by hand, keep `@claude` off them, or raise a fresh issue. The runner reads its own login with `gh api user`, so `gh` must be signed in as a user account; an app or Actions token is refused. With none named, no issue is ever built, which is what keeps a runner on a public repository from building a stranger's issue. |
 | `labels.ready`, `labels.parked` | runner | `ready`, `parked` | The opt-in label the runner selects on, and the one it applies when a run fails. `ready` is what `/gaffer:confirmissue` applies, so the default queues every confirmed issue; name another to confirm and queue separately. |
-| `stages.<stage>.model`, `.effort` | chain | `opus` and `high` for build, verify and pre-review, `opus` and `medium` for raise-pr | Each stage's model and reasoning effort. A command run by hand keeps the session's model; these bind only the chain. |
+| `stages.<stage>.model`, `.effort` | chain, `chain-local.sh`, workflows | `sonnet` and `high` for build, verify, raise-pr, pre-review and the review `chain-local.sh` runs; none for a workflow stage | Each stage's model and reasoning effort. The stages are the chain's four, `review-pr`, and the stages a workflow starts: `review-followup`, `claude-mention`, `reviewissue`, `reviewissue-refine` and `confirmissue`. Any other name is refused as a typo. A workflow reads its row with `stage-flags.sh`, and a row it needs and does not find stops it (*Workflow stages*). A command run by hand keeps the session's model; these bind only unattended runs. |
 | `skip_permissions` | chain, runner | `false` | Whether every stage runs with permissions skipped, as `--skip-permissions` does; the option can switch the skip on but not off. See *Permissions*. |
 | `state_dir` | runner | `$XDG_STATE_HOME/gaffer-chain/<clone name>`, or `~/.local/state/…` | Where the runner keeps its lock and `logs/`, outside the clone. Per clone, so two repositories on one machine never share a lock or mix logs. |
 
-`chain.sh` reads only `stages` and `skip_permissions`, from `.gaffer/chain.json` in the current directory when it exists or from `--settings <file>`; without either it runs on the defaults. Both scripts refuse a file that names `pre_review`, a key that no longer exists, and say so. `chain-next.sh` is handed the file and refuses it when a required key is missing, a value has the wrong shape, or a key is one it does not know — a misspelt key would otherwise be a silently applied default.
+`chain.sh` reads only `stages` and `skip_permissions`, and of `stages` only the rows of its four stages, though it refuses a name it does not know; from `.gaffer/chain.json` in the current directory when it exists or from `--settings <file>`; without either it runs on the defaults. Both scripts refuse a file that names `pre_review`, a key that no longer exists, and say so. `chain-next.sh` is handed the file and refuses it when a required key is missing, a value has the wrong shape, or a key is one it does not know — a misspelt key would otherwise be a silently applied default.
 
 Where the file `chain-next.sh` is handed sits inside a git checkout — as the clone's own `.gaffer/chain.json` does — it fetches that checkout's `origin` and reads the file as `origin/main` holds it at the same path, never the copy on disk: a branch an earlier firing left checked out, or an edit left uncommitted, decides nothing, and a broken one stops nothing. It refuses, before anything is selected, when the fetch fails, when `main` has no file at that path, when `main`'s copy is invalid, and when `main`'s `clone` names another checkout than the one the file sits in. A file outside any checkout is read as it stands.
+
+## Workflow stages
+
+A repository's own workflows — a pull request review, a follow-up round, an answer to an `@claude` mention — set their model and effort in the same `stages`, so one file says what every unattended stage runs on. A workflow runs the plugin's lookup from its checkout, with `origin/main` fetched:
+
+```bash
+args=$(bash "$GAFFER/chain/stage-flags.sh" review-pr)   # prints --model sonnet --effort high
+```
+
+and passes what it prints to claude ahead of its other flags. `$GAFFER` is the clone of the plugin's `main` the workflow already loads its commands from.
+
+- **Main's copy is read**, never the checkout's: `.gaffer/chain.json` as `origin/main` holds it. A pull request that edits the file does not change the model its own review runs on; the change takes effect on merge.
+- **A workflow stage has no default.** A stage with no row, a row without a non-empty `model` and an `effort` of `low`, `medium`, `high`, `xhigh` or `max`, a `main` with no settings file and a checkout with no `origin/main` each fail with nothing on stdout and a message naming the stage and the file, so the workflow stops before claude starts rather than run on whatever claude's default is.
+- **The stage names** are the ones *The settings file* lists. A workflow may look up any of them; `chain.sh` refuses a file naming any other.
 
 ## `chain-next.sh` — the runner
 

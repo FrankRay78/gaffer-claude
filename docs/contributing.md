@@ -71,7 +71,7 @@ The three that run Claude pin `anthropics/claude-code-action` to a full commit, 
 commands/         the slash commands, one markdown file each
 skills/           tracker/SKILL.md, the one skill: how each tracker operation is carried out, and the matrix that keeps its calls there
 hooks/            hooks.json, no-chmod.sh and its test matrix
-chain/            chain.sh, chain-next.sh, chain-local.sh and their test matrices
+chain/            chain.sh, chain-next.sh, chain-local.sh, stage-flags.sh and their test matrices
 init/             setup.sh and its test matrix
 helpers/          the maintainer's own skills for using gaffer, which the plugin does not load (CONVENTIONS.md → Helpers)
 defaults/         the CONVENTIONS.md and REVIEW.md the commands run on when a repository says nothing

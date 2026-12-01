@@ -156,7 +156,7 @@ ok "exits 0" '[ "$RC" = 0 ]'
 ok "the chain's four stages, then one review" '[ "$(calls)" = 5 ] && call 4 | grep -qF -- "-p|/gaffer:pre-review|"'
 ok "the review is review-pr on the pull request the chain raised, as the one positional after -p" 'call 5 | grep -qF -- "-p|/gaffer:review-pr $PR|"'
 ok "it loads the plugin from this checkout" 'call 5 | grep -qF -- "--plugin-dir|$PLUGIN_ROOT|"'
-ok "on opus at high effort by default" 'call 5 | grep -qF -- "--model|opus|" && call 5 | grep -qF -- "--effort|high|"'
+ok "on sonnet at high effort by default" 'call 5 | grep -qF -- "--model|sonnet|" && call 5 | grep -qF -- "--effort|high|"'
 ok "it does not skip permissions unless asked" '! call 5 | grep -qF -- "--dangerously-skip-permissions"'
 ok "it waits for its own background agents" '[ "$(sed -n 5p "$STUB_DIR/bg-wait")" = 0 ]'
 ok "no stage can read the terminal" '[ ! -f "$STUB_DIR/stdin-leak" ]'
@@ -249,7 +249,23 @@ ok "CHAIN_MODEL sets the review's model" 'call 5 | grep -qF -- "--model|m-test|"
 new_case; chain_ok; reply 5 "Reviewed."; before_after "$(good)"
 printf '{"stages": {"build": {"model": "m-build"}}}' > "$SB/case$cases/settings.json"
 run --settings "$SB/case$cases/settings.json" 270
-ok "--settings reaches the chain, and sets nothing for the review" '[ "$RC" = 0 ] && call 1 | grep -qF -- "--model|m-build|" && call 5 | grep -qF -- "--model|opus|"'
+ok "--settings reaches the chain, and a file with no review-pr row leaves the review on its default" '[ "$RC" = 0 ] && call 1 | grep -qF -- "--model|m-build|" && call 5 | grep -qF -- "--model|sonnet|" && call 5 | grep -qF -- "--effort|high|"'
+new_case; chain_ok; reply 5 "Reviewed."; before_after "$(good)"
+printf '{"stages": {"review-pr": {"model": "m-review", "effort": "max"}}}' > "$SB/case$cases/settings.json"
+run --settings "$SB/case$cases/settings.json" 270
+ok "the review runs on the settings file's review-pr row" '[ "$RC" = 0 ] && call 5 | grep -qF -- "--model|m-review|" && call 5 | grep -qF -- "--effort|max|"'
+new_case; chain_ok; reply 5 "Reviewed."; before_after "$(good)"
+printf '{"stages": {"review-pr": {"effort": "low"}}}' > "$SB/case$cases/settings.json"
+OUTPUT="$(cd "$REPO" && CHAIN_MODEL=m-test PATH="$SB/bin:$PATH" bash "$WRAPPER" --settings "$SB/case$cases/settings.json" 270 </dev/null 2>&1)"; RC=$?
+ok "CHAIN_MODEL wins over the row's model, and a field the row leaves out keeps its default" '[ "$RC" = 0 ] && call 5 | grep -qF -- "--model|m-test|" && call 5 | grep -qF -- "--effort|low|"'
+for bad in '{"stages": {"review-pr": {"effort": "hgih"}}}' '{"stages": {"review-pr": {"model": ""}}}' '{"stages": {"review-pr": {"model": 7}}}'; do
+  new_case; chain_ok; reply 5 "Reviewed."; before_after "$(good)"
+  printf '%s' "$bad" > "$SB/case$cases/settings.json"
+  run --settings "$SB/case$cases/settings.json" 270
+  ok "a review-pr row the review cannot run on starts nothing, as a configuration fault: $bad" '[ "$RC" = 78 ] && [ "$(calls)" = 0 ] && grep -qF "stages.review-pr" <<<"$OUTPUT"'
+  run --dry-run --settings "$SB/case$cases/settings.json" 270
+  ok "… and the dry run refuses it too" '[ "$RC" = 78 ] && [ "$(calls)" = 0 ]'
+done
 new_case; chain_ok; reply 5 "Reviewed."; before_after "$(good)"
 mkdir -p "$REPO/.gaffer"; printf '{"skip_permissions": true}' > "$REPO/.gaffer/chain.json"
 git -C "$REPO" add .gaffer && git -C "$REPO" commit -q -m settings
