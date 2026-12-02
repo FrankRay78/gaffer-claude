@@ -161,6 +161,10 @@ pr_calls() { if [ -f "$STUB_DIR/gh-log" ]; then grep -c '^pr|' "$STUB_DIR/gh-log
 not_footer() { [ -f "$STUB_DIR/gh-log" ] && grep -vE '^pr\|(view\|[^|]+\|--repo\|[^|]+\|--json\|body\||edit\|)' "$STUB_DIR/gh-log"; }
 own_gh_calls() { not_footer | grep -c ''; }
 own_pr_calls() { not_footer | grep -c '^pr|'; }
+# not_chain — the gh calls other than the footer's and chain.sh's confirmation of the pull request
+# before it writes it (origin's repository looked up, then the checked-out branch's pull request):
+# the ones this wrapper makes for a review, which chain.sh never makes.
+not_chain() { not_footer | grep -vE "^(repo\|view\||pr\|view\|main\|--repo\|[^|]+\|--json\|url\|)"; }
 # every_pr_call_names <repo> — no pull request call names any other repository, or none.
 every_pr_call_names() { ! grep '^pr|' "$STUB_DIR/gh-log" | grep -qvF -- "--repo|$1|"; }
 # row_names / cost_cell <row> <1=tokens|2=cost> — the pull request's cost table, as chain.tests.sh reads it.
@@ -193,7 +197,9 @@ ok "no stage can read the terminal" '[ ! -f "$STUB_DIR/stdin-leak" ]'
 ok "the chain's own output is shown" 'grep -qF "chain: done — $PR" <<<"$OUTPUT"'
 ok "the review's report is shown" 'grep -qx "Reviewed." <<<"$OUTPUT"'
 ok "the reviews are read either side of the review" '[ "$(review_reads)" = 2 ]'
-ok "every pull request call names origin's repository" '[ "$(own_pr_calls)" = 4 ] && every_pr_call_names "$REPO_NAME"'
+# Five: chain.sh's lookup of the branch's pull request before its footer write, then this wrapper's
+# own lookup, the head read and the two reviews reads.
+ok "every pull request call names origin's repository" '[ "$(own_pr_calls)" = 5 ] && every_pr_call_names "$REPO_NAME"'
 ok "the branch's pull request is looked up by the checked-out branch's name" 'grep -q "^pr|view|main|--repo|$REPO_NAME|--json|url|" "$STUB_DIR/gh-log"'
 ok "the closing line names the reviewed pull request" 'last_line | grep -qxF "chain-local: done — $PR reviewed"'
 
@@ -245,7 +251,7 @@ ok "a branch gh finds no pull request for runs no review" 'refused "gh found no 
 new_case; chain_ok https://github.com/other/repo/pull/9; printf '%s\n' https://github.com/other/repo/pull/9 > "$STUB_DIR/branch-pr"
 run 270
 ok "a chain naming a pull request on another repository than origin's runs no review" 'refused "https://github.com/other/repo/pull/9, which is not on origin'"'"'s repository, $REPO_NAME"'
-ok "and no pull request call is made for it" '[ "$(own_pr_calls)" = 0 ]'
+ok "and no pull request call is made for it, by the chain's footer or the review" '[ "$(pr_calls)" = 0 ]'
 new_case; chain_ok; reply 5 "Reviewed."; before_after "$(good)"
 git -C "$REPO" remote set-url origin git@github.com:old-owner/old-name.git
 run 270
@@ -264,10 +270,10 @@ run 270
 ok "an origin gh cannot look up runs no review" 'refused "gh could not look up origin'"'"'s repository, $REPO_NAME"'
 new_case; chain_ok; git -C "$REPO" remote set-url origin https://example.invalid/o/r.git
 run 270
-ok "an origin that is not on GitHub runs no review" 'refused "is not a GitHub repository" && [ "$(own_gh_calls)" = 0 ]'
+ok "an origin that is not on GitHub runs no review" 'refused "is not a GitHub repository" && [ "$(gh_calls)" = 0 ]'
 new_case; chain_ok; git -C "$REPO" remote remove origin
 run 270
-ok "a checkout with no origin runs no review" 'refused "no origin remote" && [ "$(own_gh_calls)" = 0 ]'
+ok "a checkout with no origin runs no review" 'refused "no origin remote" && [ "$(gh_calls)" = 0 ]'
 
 echo "The chain's options reach it, and the review's model follows CHAIN_MODEL:"
 new_case; chain_ok; reply 5 "Reviewed."; before_after "$(good)"
@@ -306,7 +312,7 @@ ok "the chain's own resume line closes the output" 'last_line | grep -qF "claude
 new_case; chain_ok
 reply 4 '{"schema": 1, "outcome": "failed", "reason": "the fix pass could not fix a finding"}'
 run 270
-ok "a failed pre-review, with the draft open, runs no review" '[ "$RC" = 1 ] && [ "$(calls)" = 4 ] && [ "$(own_gh_calls)" = 0 ] && grep -qF "chain: FAILED at [4/4] pre-review" <<<"$OUTPUT"'
+ok "a failed pre-review, with the draft open, runs no review" '[ "$RC" = 1 ] && [ "$(calls)" = 4 ] && [ -z "$(not_chain)" ] && grep -qF "chain: FAILED at [4/4] pre-review" <<<"$OUTPUT"'
 new_case
 jq -n '{type:"result",subtype:"success",is_error:true,api_error:"usage_limit_reached",result:"You have hit your limit · resets 3pm",session_id:"s"}' > "$STUB_DIR/reply-1.json"
 echo 1 > "$STUB_DIR/rc-1"
@@ -405,7 +411,7 @@ run --review-dry-run 270
 ok "exits 0" '[ "$RC" = 0 ]'
 ok "the review runs with --dry-run" 'call 5 | grep -qF -- "-p|/gaffer:review-pr $PR --dry-run|"'
 ok "the chain runs its own stages, not told about it" '[ "$(calls)" = 5 ] && call 1 | grep -qF -- "-p|/gaffer:build 270|"'
-ok "the branch's pull request is still checked, and no review is read" '[ "$(own_pr_calls)" = 1 ] && [ "$(review_reads)" = 0 ]'
+ok "the branch's pull request is still checked, and no review is read" '[ "$(own_pr_calls)" = 2 ] && [ "$(grep -c "^pr|view|main|" "$STUB_DIR/gh-log")" = 2 ] && [ "$(review_reads)" = 0 ]'
 ok "the closing line says nothing was posted" 'last_line | grep -qF "$PR reviewed as a dry run; nothing was posted"'
 new_case; chain_ok; reply 5 "Would post: …"; echo 3 > "$STUB_DIR/rc-5"
 run --review-dry-run 270

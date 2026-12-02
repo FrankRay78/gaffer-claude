@@ -61,16 +61,21 @@ if [ -f "$STUB_DIR/kill-$n" ]; then kill -KILL $$; fi
 cat "$STUB_DIR/reply-$n.json"
 if [ -f "$STUB_DIR/rc-$n" ]; then exit "$(cat "$STUB_DIR/rc-$n")"; fi
 STUB
-# The stub gh: the one pull request a case's chain raises, its description in pr-body.md, read by
-# `gh pr view` and replaced by `gh pr edit --body-file`. One log line per call to gh-log, so a case
-# can show that nothing reached GitHub. A gh-fail-edit file fails the write; any other call fails.
+# The stub gh: origin's repository as it is now named, in `repo`; the checked-out branch's pull
+# request, in `branch-pr`; and the one pull request a case's chain raises, its description in
+# pr-body.md, read by `gh pr view` and replaced by `gh pr edit --body-file`. A lookup the case gave
+# no file for fails. One log line per call to gh-log, so a case can show that nothing reached
+# GitHub. A gh-fail-edit file fails the write; any other call fails.
 cat > "$SB/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 { for a in "$@"; do printf '%s|' "$a"; done; printf '\n'; } >> "$STUB_DIR/gh-log"
 args=("$@")
 opt() { local i; for ((i = 0; i < ${#args[@]}; i++)); do [ "${args[i]}" = "$1" ] && printf '%s\n' "${args[i+1]}"; done; }
 case "$1 $2" in
-  "pr view") jq -n --rawfile b "$STUB_DIR/pr-body.md" '{body: $b}' ;;
+  "repo view") cat "$STUB_DIR/repo" 2>/dev/null ;;
+  "pr view")
+    if [ "$(opt --json)" = url ]; then cat "$STUB_DIR/branch-pr" 2>/dev/null
+    else jq -n --rawfile b "$STUB_DIR/pr-body.md" '{body: $b}'; fi ;;
   "pr edit")
     [ -f "$STUB_DIR/gh-fail-edit" ] && { echo "gh: could not edit pull request" >&2; exit 1; }
     cp "$(opt --body-file)" "$STUB_DIR/pr-body.md" ;;
@@ -93,6 +98,10 @@ new_case() {
   git -C "$REPO" config user.email chain-tests@example.invalid
   git -C "$REPO" config commit.gpgsign false
   git -C "$REPO" commit -q --allow-empty -m init
+  # A clone of o/r, on the branch whose pull request is the one raised() names.
+  git -C "$REPO" remote add origin https://github.com/o/r.git
+  printf 'o/r\n' > "$STUB_DIR/repo"
+  printf 'https://github.com/o/r/pull/9\n' > "$STUB_DIR/branch-pr"
   printf 'Closes #270.\n' > "$STUB_DIR/pr-body.md"
 }
 
@@ -1184,8 +1193,54 @@ new_case
 all_ok; all_costs
 reply 4 '{"schema": 1, "outcome": "pre-reviewed", "pr": "https://github.com/o/r/pull/10"}'; costs 4 4000 4.00
 chain 270
-ok "a pre-review naming another pull request fails, and the footer goes on the one raise-pr opened" \
-  '[ "$RC" = 1 ] && [ "$(gh_writes)" = 1 ] && grep -q "^pr|edit|9|" "$STUB_DIR/gh-log" && ! grep -q "|10|" "$STUB_DIR/gh-log"'
+ok "a pre-review naming another pull request fails, and the footer is written to neither" \
+  '[ "$RC" = 1 ] && [ "$(gh_writes)" = 0 ] && [ "$(cat "$STUB_DIR/pr-body.md")" = "Closes #270." ] && closing | head -n 1 | grep -qF "FAILED at [4/4] pre-review"'
+ok "and the output says the costs went unrecorded, and prints them" 'grep -q "^chain: .*unrecorded" <<<"$OUTPUT" && [ "$(cost_cell Total 2 "$OUTPUT")" = "\$7.75" ]'
+
+# The URL is a model's, and the write goes out under the user's account, so it is made only to the
+# pull request confirmed as this run's: on origin's repository, and the checked-out branch's there.
+echo "The footer is written only to the pull request confirmed as the checked-out branch's on origin:"
+foreign() {
+  reply 3 '{"schema": 1, "outcome": "raised", "pr": "https://github.com/other/repo/pull/9"}'; costs 3 300 0.25
+  reply 4 '{"schema": 1, "outcome": "pre-reviewed", "pr": "https://github.com/other/repo/pull/9"}'; costs 4 4000 4.00
+}
+new_case
+all_ok; all_costs; foreign
+chain 270
+ok "a pull request on another repository than origin's gets no write, and no pull request call at all" \
+  '[ "$RC" = 0 ] && [ "$(gh_writes)" = 0 ] && ! grep -q "^pr|" "$STUB_DIR/gh-log" && [ "$(last_line)" = "chain: done — https://github.com/other/repo/pull/9" ]'
+ok "and the output says why the costs went unrecorded, and prints them" \
+  'grep -q "^chain: .*unrecorded.*not on origin.s repository, o/r" <<<"$OUTPUT" && [ "$(cost_cell Total 2 "$OUTPUT")" = "\$7.75" ]'
+new_case
+all_ok; all_costs; printf 'https://github.com/o/r/pull/8\n' > "$STUB_DIR/branch-pr"
+chain 270
+ok "a pull request that is not the checked-out branch's gets no write" \
+  '[ "$RC" = 0 ] && [ "$(gh_writes)" = 0 ] && grep -q "^pr|view|main|--repo|o/r|--json|url|" "$STUB_DIR/gh-log" && grep -q "^chain: .*unrecorded.*https://github.com/o/r/pull/8" <<<"$OUTPUT"'
+new_case
+all_ok; all_costs; rm "$STUB_DIR/branch-pr"
+chain 270
+ok "a branch gh finds no pull request for gets no write" '[ "$RC" = 0 ] && [ "$(gh_writes)" = 0 ] && grep -q "^chain: .*unrecorded.*found no pull request" <<<"$OUTPUT"'
+new_case
+all_ok; all_costs; git -C "$REPO" remote remove origin
+chain 270
+ok "a checkout with no origin gets no write, and no gh call" '[ "$RC" = 0 ] && [ "$(gh_calls)" = 0 ] && grep -q "^chain: .*unrecorded.*no origin remote" <<<"$OUTPUT"'
+new_case
+all_ok; all_costs; git -C "$REPO" remote set-url origin https://example.invalid/o/r.git
+chain 270
+ok "an origin that is not on GitHub gets no write, and no gh call" '[ "$RC" = 0 ] && [ "$(gh_calls)" = 0 ] && grep -q "^chain: .*unrecorded.*not a GitHub repository" <<<"$OUTPUT"'
+new_case
+all_ok; all_costs; rm "$STUB_DIR/repo"
+chain 270
+ok "an origin gh cannot look up gets no write" '[ "$RC" = 0 ] && [ "$(gh_writes)" = 0 ] && grep -q "^chain: .*unrecorded.*could not look up origin" <<<"$OUTPUT"'
+new_case
+all_ok; all_costs; git -C "$REPO" remote set-url origin git@github.com:old-owner/old-name.git
+chain 270
+ok "an origin URL from before a rename is followed to the repository's current name" \
+  '[ "$RC" = 0 ] && grep -q "^repo|view|old-owner/old-name|" "$STUB_DIR/gh-log" && [ "$(gh_writes)" = 1 ] && grep -q "^pr|edit|9|--repo|o/r|" "$STUB_DIR/gh-log"'
+new_case
+all_ok; all_costs; printf 'O/R\n' > "$STUB_DIR/repo"
+chain 270
+ok "the repository's name is compared without regard to case" '[ "$RC" = 0 ] && [ "$(gh_writes)" = 1 ]'
 
 echo "A dry run touches nothing on GitHub:"
 new_case

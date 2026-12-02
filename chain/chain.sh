@@ -35,8 +35,10 @@
 # it stops, success or failure. Where raise-pr's verdict named the pull request it opened, it also
 # adds the rows to that pull request's cost footer, through pr-cost-footer.sh beside this file,
 # once, after the last stage that ran: so the footer lands after the pre-review's own edits to the
-# description, and on the open draft when the pre-review fails. A failed write is reported and
-# changes no outcome.
+# description, and on the open draft when the pre-review fails. The verdict's URL is a model's, so
+# the write is made only to a pull request confirmed as the checked-out branch's on origin's
+# repository, and not at all when the pre-review names another one. A write not made, or one that
+# fails, is reported and changes no outcome.
 #
 # PERMISSIONS. By default each stage runs under the repository's own permission rules, and a
 # headless session denies anything those rules do not allow — without prompting, so a stage can
@@ -599,17 +601,60 @@ record_cost() {
   COST_ROWS+=(--row "$row" "$COST_DIR/$1.json")
 }
 
+# Set to why the footer must not be written, where the run itself has found a reason: the
+# pre-review naming another pull request than raise-pr's leaves neither one trusted.
+cost_refusal=
+
+# unconfirmed_pr <url> — prints why <url> is not confirmed as this run's pull request and returns 1,
+# or prints nothing and returns 0 when it is. The URL arrives through a model's verdict and the
+# footer is written under the user's account, so it is written only to a pull request on origin's
+# repository, under its current name, that gh finds there for the checked-out branch — the rule
+# chain-local.sh applies to its review, held here too because the footer is written before that
+# check runs. Origin is looked up rather than read from its URL, which still works after a rename
+# or transfer but names the old repository; every pull request call names it, because `gh`, left
+# to choose, looks on the upstream of a fork clone.
+unconfirmed_pr() {
+  local url=$1 pr_repo origin named repo head_branch branch_pr
+  [[ $url =~ ^https://github\.com/([^[:space:]/]+/[^[:space:]/]+)/pull/[0-9]+$ ]] \
+    || { echo "$url is not a pull request on a GitHub repository"; return 1; }
+  pr_repo=${BASH_REMATCH[1]}
+  origin=$(git remote get-url origin 2>/dev/null) \
+    || { echo "this checkout has no origin remote, so $url could not be confirmed as this branch's"; return 1; }
+  origin=${origin%/}
+  [[ $origin =~ github\.com(:[0-9]+)?[:/]([^/]+)/([^/]+)$ ]] \
+    || { echo "origin ($origin) is not a GitHub repository, so $url could not be confirmed as this branch's"; return 1; }
+  named="${BASH_REMATCH[2]}/${BASH_REMATCH[3]%.git}"
+  repo=$(gh repo view "$named" --json nameWithOwner --jq .nameWithOwner </dev/null 2>/dev/null)
+  [ -n "$repo" ] \
+    || { echo "gh could not look up origin's repository, $named, so $url could not be confirmed as this branch's"; return 1; }
+  [ "$(tr '[:upper:]' '[:lower:]' <<<"$pr_repo")" = "$(tr '[:upper:]' '[:lower:]' <<<"$repo")" ] \
+    || { echo "$url is not on origin's repository, $repo"; return 1; }
+  head_branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
+  [ -n "$head_branch" ] \
+    || { echo "git could not name the checked-out branch, so $url could not be confirmed as this branch's"; return 1; }
+  branch_pr=$(gh pr view "$head_branch" --repo "$repo" --json url --jq .url </dev/null 2>/dev/null)
+  [ -n "$branch_pr" ] \
+    || { echo "gh found no pull request on $repo for the checked-out branch, $head_branch, so $url could not be confirmed as this branch's"; return 1; }
+  [ "$(tr '[:upper:]' '[:lower:]' <<<"$branch_pr")" = "$(tr '[:upper:]' '[:lower:]' <<<"$url")" ] \
+    || { echo "the checked-out branch's pull request is $branch_pr, not $url"; return 1; }
+}
+
 # report_costs — print the cost table, and add it to the pull request raise-pr's verdict named,
-# where there is one. Called once, as the run ends, before the closing lines, which must stay last.
-# Never changes the run's outcome: a footer that cannot be written is said so, the table above it
-# being the record.
+# where there is one and it is confirmed as this run's (unconfirmed_pr). Called once, as the run
+# ends, before the closing lines, which must stay last. Never changes the run's outcome: a footer
+# that is not written is said so, with why, the table above it being the record.
 report_costs() {
+  local why
   [ "${#COST_ROWS[@]}" -gt 0 ] || return 0
   echo "chain: what each stage cost:"
   bash "$CHAIN_DIR/pr-cost-footer.sh" --print "${COST_ROWS[@]}" </dev/null \
     || echo "chain: the stage costs could not be read."
   if [ -z "$raised_pr" ]; then
     echo "chain: raise-pr handed over no pull request, so the stage costs were written nowhere else."
+  elif [ -n "$cost_refusal" ]; then
+    echo "chain: the stage costs went unrecorded — $cost_refusal; the table above is their only record."
+  elif ! why=$(unconfirmed_pr "$raised_pr"); then
+    echo "chain: the stage costs went unrecorded — $why; the table above is their only record."
   elif ! bash "$CHAIN_DIR/pr-cost-footer.sh" "$raised_pr" "${COST_ROWS[@]}" </dev/null; then
     echo "chain: the stage costs went unrecorded on $raised_pr; the table above is their only record."
   fi
@@ -649,8 +694,10 @@ raised_pr=$STAGE_PAYLOAD
 run_stage 4 pre-review /gaffer:pre-review pre-reviewed "$PRE_REVIEW_LIMIT" "$PRE_REVIEW_MODEL_EFFORT"
 # The pre-review works on the pull request raise-pr opened, found from the branch; a verdict
 # naming another one means it worked on something else.
-[ "$STAGE_PAYLOAD" = "$raised_pr" ] \
-  || fail 4 pre-review "the pre-review verdict names $STAGE_PAYLOAD, not the pull request raise-pr opened ($raised_pr)"
+if [ "$STAGE_PAYLOAD" != "$raised_pr" ]; then
+  cost_refusal="the pre-review named $STAGE_PAYLOAD and raise-pr $raised_pr, so neither is trusted with them"
+  fail 4 pre-review "the pre-review verdict names $STAGE_PAYLOAD, not the pull request raise-pr opened ($raised_pr)"
+fi
 
 report_costs
 # The payload the last stage's verdict was accepted on, so the URL reported is demonstrably the

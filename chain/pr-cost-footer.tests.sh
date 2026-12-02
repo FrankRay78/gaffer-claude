@@ -250,6 +250,22 @@ row Verify
 ok "a shorter fence inside a longer one closes nothing, so a later write still finds the footer" \
   '[ "$(footers)" = 1 ] && [ "$(names | paste -sd,)" = "Build,Verify,Total" ]'
 
+echo "A description that leaves a fence open gets it closed above the footer:"
+new_case
+printf 'Intro.\n```\nlog\n' > "$STUB_DIR/body.md"
+row Build
+closed=$'Intro.\n```\nlog\n```\n\n<!-- pr-cost-footer -->\n'
+ok "the author's text is kept, a closing fence after it, then the footer" '[ "$RC" = 0 ] && [[ "$(now)" == "$closed"* ]]'
+row Verify
+ok "so a later write finds the footer: one footer, every row, and a Total that counts them all" \
+  '[ "$(footers)" = 1 ] && [ "$(rules)" = 1 ] && [ "$(names | paste -sd,)" = "Build,Verify,Total" ] && [ "$(cell Total 2)" = "\$24.68" ] && [[ "$(now)" == "$closed"* ]]'
+new_case
+printf 'Intro.\n  ~~~~ text\n```\nlog\n' > "$STUB_DIR/body.md"
+row Build
+row Verify
+ok "a fence is closed with its own character and length, whatever it holds" \
+  '[ "$(footers)" = 1 ] && [[ "$(now)" == $'"'"'Intro.\n  ~~~~ text\n```\nlog\n~~~~\n\n'"'"'* ]] && [ "$(names | paste -sd,)" = "Build,Verify,Total" ]'
+
 echo "A row covers the whole run, including the subagents it started:"
 new_case
 result a.json '{"modelUsage": {"claude-opus-4-5": {"inputTokens": 100, "outputTokens": 200, "cacheReadInputTokens": 300, "cacheCreationInputTokens": 400, "costUSD": 1.00},

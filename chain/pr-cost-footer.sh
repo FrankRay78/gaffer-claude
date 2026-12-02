@@ -13,7 +13,7 @@
 # a repeated name is a second row.
 #
 # WHAT IT NEVER TOUCHES. Everything above the footer is the author's, and is written back unchanged
-# bar trailing blank lines and carriage returns. Everything from the footer down belongs to this
+# bar trailing blank lines and carriage returns, and a closing line for a code fence it left open. Everything from the footer down belongs to this
 # script and is regenerated, which is what keeps a description from collecting two footers.
 #
 # UNKNOWN IS A REAL ANSWER. A result file whose shape this script does not recognise, that cannot be
@@ -128,7 +128,9 @@ total_cell() {
 # the footer down belongs to this script and is regenerated.
 #
 # The footer is identified by the shape this script writes it in — the marker line, a blank line,
-# then the horizontal rule — outside any fenced code block, and the last such occurrence wins.
+# then the horizontal rule — outside any fenced code block, and the last such occurrence wins. A
+# description that ends inside an open fence has the fence closed after its last line, so the
+# footer written below it is outside the fence, where the next write finds it.
 # Matching the marker line alone would split a description that quotes it, and lose the text below.
 # Each comparison is an exact line match, not a pattern, so no metacharacter in a description can
 # stand in for any of the three lines.
@@ -148,7 +150,13 @@ split_body() {
     END {
       for (i = 1; i <= NR; i++)
         if (!fenced[i] && line[i] == m && line[i + 1] == "" && line[i + 2] == "---") s = i
-      if (mode == "before") { for (i = 1; i < (s ? s : NR + 1); i++) print line[i] }
+      if (mode == "before") {
+        for (i = 1; i < (s ? s : NR + 1); i++) print line[i]
+        # A fence the author left open would swallow the footer written below it: no later write
+        # would find it, and each would add another. It is closed here with its own run, which
+        # only happens where no footer was found, since a footer is found outside any fence.
+        if (!s && fence != "") print fence
+      }
       else { for (i = s + 1; s && i <= NR; i++) print line[i] }
     }'
 }

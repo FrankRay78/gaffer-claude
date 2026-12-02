@@ -36,10 +36,11 @@ Every stage's reply carries the tokens and API cost of its run, and the chain re
 
 - **Printed on every run that started a stage.** As the run ends, success or failure, the chain prints the table above its closing lines.
 - **Written to the pull request once it exists.** Where raise-pr opened a pull request, the chain adds the rows to the cost footer at the end of its description, once, after the last stage that ran: after the pre-review's own edits to the description, and on the open draft when the pre-review fails. No setting turns it off.
+- **Written only to a pull request confirmed as this run's.** raise-pr's verdict names the pull request, and a model wrote it, so the chain writes the footer only when that pull request is on origin's repository, under its current name, and is the one `gh` finds there for the checked-out branch, the rule `chain-local.sh` applies before it reviews. If the pre-review's verdict names a different pull request, the footer goes on neither. Where no write is made, the output says why, and the printed table is the only record.
 - **Nothing is written to GitHub before then.** A chain that stops at build, verify or raise-pr prints the table and writes nothing.
 - **A failed write fails nothing.** The run's outcome and exit code are what the stages made them; the output says the costs went unrecorded, and the table printed above it is their record.
 
-The footer is a `<!-- pr-cost-footer -->` marker, a horizontal rule, then a `Round | Tokens | API cost` table ending in `Total`. Everything above it is the author's and is left as written, bar trailing blank lines and carriage returns; a description saved with CRLF line endings, or one that merely quotes the marker, keeps a single footer and all its text. The figures are read from the reply and totalled by a script, never by a model.
+The footer is a `<!-- pr-cost-footer -->` marker, a horizontal rule, then a `Round | Tokens | API cost` table ending in `Total`. Everything above it is the author's and is left as written, bar trailing blank lines and carriage returns, and a closing line for a code fence the author left open, which would otherwise swallow the footer; a description saved with CRLF line endings, one that merely quotes the marker, or one that ends inside an open fence, keeps a single footer and all its text. The figures are read from the reply and totalled by a script, never by a model.
 
 ### Recording a review round from a workflow
 
