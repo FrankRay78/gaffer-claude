@@ -2,12 +2,13 @@
 #
 # stage-flags.tests.sh — standalone test matrix for stage-flags.sh.
 #
-# The script turns a stage name into the --model and --effort flags a workflow passes to claude,
-# read from the repository's .gaffer/chain.json as origin/main holds it. Every case runs it inside a
-# throwaway git repository whose origin/main is a local ref, so nothing reaches a remote. The last
-# group checks this repository's own workflows against its own settings file: every stage a
-# workflow looks up has a row, and no workflow names a model or an effort of its own. Exits
-# non-zero on any failure.
+# The script turns a stage name into the --model and --effort flags a workflow passes to claude:
+# the stage's row in the plugin's defaults/chain.json, with the repository's .gaffer/chain.json as
+# origin/main holds it read over it. Every case runs a copy of the script inside a sandbox plugin
+# whose defaults/chain.json the case controls, from a throwaway git repository whose origin/main is
+# a local ref, so nothing reaches a remote. The last group checks this repository's own plugin
+# file and workflows: every stage a workflow looks up resolves, the plugin's file gives every stage
+# a model and an effort, and nothing else names a model or an effort. Exits non-zero on any failure.
 #
 #   Usage:  bash chain/stage-flags.tests.sh
 
@@ -15,15 +16,23 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
-LOOKUP="$HERE/stage-flags.sh"
 
 SB="$(mktemp -d)"
 trap 'rm -rf "$SB"' EXIT
 
+# The sandbox plugin: this script's copy, beside a defaults/chain.json each case can rewrite.
+PLUGIN="$SB/plugin"
+mkdir -p "$PLUGIN/chain" "$PLUGIN/defaults"
+cp "$HERE/stage-flags.sh" "$PLUGIN/chain/stage-flags.sh"
+LOOKUP="$PLUGIN/chain/stage-flags.sh"
+PLUGIN_DEFAULTS='{"stages": {"review-pr": {"model": "p-review", "effort": "high"}, "review-followup": {"model": "p-followup", "effort": "medium"}, "confirmissue": {"model": "p-confirm", "effort": "low"}}}'
+# plugin_has <text> — the sandbox plugin's defaults/chain.json, exactly <text>.
+plugin_has() { printf '%s' "$1" > "$PLUGIN/defaults/chain.json"; }
+
 pass=0; fail=0; cases=0; OUTPUT=; RC=
 ok() { if eval "$2"; then echo "  ok   $1"; pass=$((pass+1)); else echo "  FAIL $1 -- rc=$RC output:[$OUTPUT]"; fail=$((fail+1)); fi; }
 
-# new_case — a fresh repository with one commit and no origin/main yet.
+# new_case — a fresh repository with one commit and no origin/main yet, and the plugin's own rows.
 new_case() {
   cases=$((cases+1))
   REPO="$SB/case$cases"
@@ -33,12 +42,15 @@ new_case() {
   git -C "$REPO" config user.email stage-flags-tests@example.invalid
   git -C "$REPO" config commit.gpgsign false
   git -C "$REPO" commit -q --allow-empty -m init
+  plugin_has "$PLUGIN_DEFAULTS"
 }
+# main_bare — make the current commit origin/main, with no settings file on it.
+main_bare() { git -C "$REPO" update-ref refs/remotes/origin/main HEAD; }
 # main_has <json> — commit <json> as .gaffer/chain.json and make that commit origin/main.
 main_has() {
   mkdir -p "$REPO/.gaffer"; printf '%s' "$1" > "$REPO/.gaffer/chain.json"
   git -C "$REPO" add .gaffer && git -C "$REPO" commit -q -m settings
-  git -C "$REPO" update-ref refs/remotes/origin/main HEAD
+  main_bare
 }
 # lookup <stage> — run the script in the case repository. OUTPUT is stdout and stderr together;
 # STDOUT is stdout alone, from a second run.
@@ -48,15 +60,40 @@ lookup() {
 }
 refused() { [ "$RC" != 0 ] && [ -z "$STDOUT" ] && grep -qF "$1" <<<"$OUTPUT"; }
 
-echo "A stage the settings file names:"
+echo "A repository with no settings file runs on the plugin's rows:"
 new_case
-main_has '{"clone": "~/x", "stages": {"review-pr": {"model": "sonnet", "effort": "high"}, "confirmissue": {"model": "claude-x", "effort": "medium", "note": "kept"}}}'
+main_bare
 lookup review-pr
-ok "prints its model and effort as flags" '[ "$RC" = 0 ] && [ "$STDOUT" = "--model sonnet --effort high" ]'
+ok "a stage takes the plugin's row" '[ "$RC" = 0 ] && [ "$STDOUT" = "--model p-review --effort high" ]'
+lookup confirmissue
+ok "each stage its own" '[ "$RC" = 0 ] && [ "$STDOUT" = "--model p-confirm --effort low" ]'
+new_case
+main_has '{"clone": "~/x", "writers": ["User:someone"]}'
+lookup review-followup
+ok "so does a settings file with no stages" '[ "$RC" = 0 ] && [ "$STDOUT" = "--model p-followup --effort medium" ]'
+new_case
+main_bare
+lookup deploy
+ok "a stage the plugin does not name is refused as a typo, naming it" 'refused "deploy"'
+
+echo "A stage the repository's settings file names:"
+new_case
+main_has '{"clone": "~/x", "stages": {"review-pr": {"model": "m-repo", "effort": "max"}, "confirmissue": {"model": "claude-x", "effort": "medium", "note": "kept"}}}'
+lookup review-pr
+ok "its row is read over the plugin's" '[ "$RC" = 0 ] && [ "$STDOUT" = "--model m-repo --effort max" ]'
 lookup confirmissue
 ok "each stage takes its own row, and a key the row adds is not the lookup's business" '[ "$RC" = 0 ] && [ "$STDOUT" = "--model claude-x --effort medium" ]'
+lookup review-followup
+ok "a stage it has no row for takes the plugin's" '[ "$RC" = 0 ] && [ "$STDOUT" = "--model p-followup --effort medium" ]'
 mkdir -p "$REPO/sub" && OUTPUT="$(cd "$REPO/sub" && bash "$LOOKUP" review-pr 2>&1)"; RC=$?
-ok "run from a subdirectory, it still reads the repository's file" '[ "$RC" = 0 ] && [ "$OUTPUT" = "--model sonnet --effort high" ]'
+ok "run from a subdirectory, it still reads the repository's file" '[ "$RC" = 0 ] && [ "$OUTPUT" = "--model m-repo --effort max" ]'
+new_case
+main_has '{"stages": {"review-pr": {"effort": "low"}, "confirmissue": {"model": "m-repo"}}}'
+lookup review-pr
+# SCENARIO: one change moves every stage
+ok "a row naming only an effort keeps the plugin's model" '[ "$RC" = 0 ] && [ "$STDOUT" = "--model p-review --effort low" ]'
+lookup confirmissue
+ok "and one naming only a model keeps the plugin's effort" '[ "$RC" = 0 ] && [ "$STDOUT" = "--model m-repo --effort low" ]'
 
 echo "Main's copy is the one read, never the checkout's:"
 new_case
@@ -69,61 +106,94 @@ ok "a committed edit on the checked-out branch changes nothing" '[ "$RC" = 0 ] &
 printf '{"stages": {"review-pr": {"model": "m-tree", "effort": "low"}}}' > "$REPO/.gaffer/chain.json"
 lookup review-pr
 ok "nor does an uncommitted one" '[ "$RC" = 0 ] && [ "$STDOUT" = "--model m-main --effort high" ]'
-
-echo "A stage with no row, or one claude could not run on, stops the workflow:"
 new_case
-main_has '{"stages": {"review-pr": {"model": "sonnet", "effort": "high"}}}'
-lookup review-followup
-# SCENARIO: an unconfigured workflow stage stops
-ok "a stage the file has no row for fails, naming the stage and the file" 'refused "review-followup" && grep -qF ".gaffer/chain.json" <<<"$OUTPUT"'
+main_bare
+mkdir -p "$REPO/.gaffer"; printf '{"stages": {"review-pr": {"model": "m-head", "effort": "max"}}}' > "$REPO/.gaffer/chain.json"
+git -C "$REPO" add .gaffer && git -C "$REPO" commit -q -m "a pull request adds the file"
+lookup review-pr
+ok "a pull request that adds the file, where main has none, changes nothing either" '[ "$RC" = 0 ] && [ "$STDOUT" = "--model p-review --effort high" ]'
+
+echo "A row claude could not run on stops the workflow:"
+new_case
+main_bare
 lookup
 ok "no stage named at all fails" '[ "$RC" != 0 ] && [ -z "$STDOUT" ]'
 for bad in \
-  '{"stages": {"review-pr": {"model": "sonnet"}}}' \
-  '{"stages": {"review-pr": {"effort": "high"}}}' \
-  '{"stages": {"review-pr": {"model": "", "effort": "high"}}}' \
-  '{"stages": {"review-pr": {"model": 7, "effort": "high"}}}' \
-  '{"stages": {"review-pr": {"model": "sonnet", "effort": "hgih"}}}' \
-  '{"stages": {"review-pr": {"model": "sonnet", "effort": 3}}}' \
+  '{"stages": {"review-pr": {"model": ""}}}' \
+  '{"stages": {"review-pr": {"model": 7}}}' \
+  '{"stages": {"review-pr": {"model": null}}}' \
+  '{"stages": {"review-pr": {"effort": "hgih"}}}' \
+  '{"stages": {"review-pr": {"effort": 3}}}' \
+  '{"stages": {"review-pr": {"effort": null}}}' \
   '{"stages": {"review-pr": "sonnet"}}' \
+  '{"stages": {"review-pr": null}}' \
+  '{"stages": {"deploy": {"model": "m", "effort": "low"}}}' \
   '{"stages": ["review-pr"]}' \
-  '{"clone": "~/x"}' \
+  '{"stages": false}' \
   '["not", "an", "object"]' \
   '{"stages": '
 do
   new_case
   main_has "$bad"
   lookup review-pr
-  ok "fails with no flags, naming the stage or the file: $bad" '[ "$RC" != 0 ] && [ -z "$STDOUT" ] && grep -qE "review-pr|\.gaffer/chain\.json" <<<"$OUTPUT"'
+  ok "fails with no flags, naming main's file: $bad" 'refused ".gaffer/chain.json"'
 done
+new_case
+main_has '{"stages": {"review-pr": {"effort": "hgih"}}}'
+lookup review-pr
+ok "a bad row's refusal names its stage" 'refused "stages.review-pr"'
 
-echo "A repository the lookup cannot read main's settings from:"
+echo "A plugin whose own file is unusable stops the workflow:"
+for bad in \
+  '{"stages": {"review-pr": {"model": "p-review"}}}' \
+  '{"stages": {"review-pr": {"model": "", "effort": "high"}}}' \
+  '{"stages": ["review-pr"]}' \
+  '{"stages": '
+do
+  new_case
+  main_bare
+  plugin_has "$bad"
+  lookup review-pr
+  ok "fails with no flags, naming the plugin's file: $bad" 'refused "defaults/chain.json"'
+done
 new_case
-mkdir -p "$REPO/.gaffer"; printf '{"stages": {"review-pr": {"model": "sonnet", "effort": "high"}}}' > "$REPO/.gaffer/chain.json"
+main_bare
+rm -f "$PLUGIN/defaults/chain.json"
 lookup review-pr
-ok "no origin/main fails rather than read the checkout's copy" 'refused "origin/main"'
+ok "and so does a plugin with no file" 'refused "defaults/chain.json"'
+
+echo "A repository the lookup cannot read main from:"
 new_case
-git -C "$REPO" update-ref refs/remotes/origin/main HEAD
+mkdir -p "$REPO/.gaffer"; printf '{"stages": {"review-pr": {"model": "m-tree", "effort": "high"}}}' > "$REPO/.gaffer/chain.json"
+git -C "$REPO" add .gaffer && git -C "$REPO" commit -q -m settings
 lookup review-pr
-ok "main with no settings file fails" 'refused ".gaffer/chain.json"'
+ok "no origin/main fails, rather than read the checkout's copy or fall back to the plugin's" 'refused "origin/main"'
 OUTPUT="$(cd "$SB" && bash "$LOOKUP" review-pr 2>&1)"; RC=$?
 ok "outside a git repository it fails" '[ "$RC" != 0 ] && ! grep -qF -- "--model" <<<"$OUTPUT"'
 
-echo "This repository's workflows and its own settings file:"
+echo "This repository's plugin file, workflows and scripts:"
+PLUGIN_FILE="$ROOT/defaults/chain.json"
+OUTPUT=$(jq -r '.stages | to_entries[] | select((.value | type) != "object" or ((.value.model | type) != "string" or (.value.model | length) == 0) or ((.value.effort | IN("low", "medium", "high", "xhigh", "max")) | not)) | .key' "$PLUGIN_FILE" 2>&1); RC=$?
+ok "the plugin's defaults/chain.json gives every stage it names a model and an effort" '[ "$RC" = 0 ] && [ -z "$OUTPUT" ]'
+for stage in build verify raise-pr pre-review review-pr; do
+  OUTPUT=$stage; RC=
+  ok "it names the chain's stage $stage" 'jq -e --arg s "$stage" ".stages | has(\$s)" "$PLUGIN_FILE" >/dev/null'
+done
 # Every stage a workflow looks up, as the workflow names it on the lookup's command line,
 # `$(bash …/stage-flags.sh <stage>)`.
 looked_up=$(grep -ohE 'stage-flags\.sh"? [a-z][a-z-]*\)' "$ROOT"/.github/workflows/*.yml | awk '{print $NF}' | tr -d ')' | sort -u)
 ok "at least one workflow looks its stage up" '[ -n "$looked_up" ]'
 missing=
 for stage in $looked_up; do
-  jq -e --arg s "$stage" '.stages[$s] | (.model | type == "string" and length > 0) and (.effort | IN("low", "medium", "high", "xhigh", "max"))' "$ROOT/.gaffer/chain.json" >/dev/null 2>&1 || missing="$missing $stage"
+  jq -e --arg s "$stage" '.stages | has($s)' "$PLUGIN_FILE" >/dev/null 2>&1 || missing="$missing $stage"
 done
 OUTPUT=$missing; RC=
-# SCENARIO: one change moves every stage
-ok "every stage a workflow looks up has a full row in .gaffer/chain.json" '[ -z "$missing" ]'
+ok "every stage a workflow looks up is one the plugin's file names" '[ -z "$missing" ]'
 OUTPUT=$(grep -nE -- '--model|--effort' "$ROOT"/.github/workflows/*.yml)
 # SCENARIO: one change moves every stage
 ok "no workflow names a model or an effort of its own" '[ -z "$OUTPUT" ]'
+OUTPUT=$(grep -nwiE 'opus|sonnet|haiku|fable' $(git -C "$ROOT" ls-files 'chain/*.sh' ':!chain/*.tests.sh' | sed "s|^|$ROOT/|") "$ROOT"/.github/workflows/*.yml "$ROOT/.gaffer/chain.json")
+ok "no script, workflow or repository setting names a model: the plugin's file is the one place" '[ -z "$OUTPUT" ]'
 
 echo
 echo "$pass passed, $fail failed"

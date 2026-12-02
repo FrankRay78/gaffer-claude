@@ -26,9 +26,10 @@ unset CHAIN_MODEL CHAIN_STAGE_TIMEOUT CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS
 # The plugin root the chain loads its stages from is the checkout this file sits in: the directory
 # above, which carries the one file that makes it a plugin.
 PLUGIN_ROOT="$(cd "$HERE/.." && pwd)"
-# The chain has no default model or effort: every stage's comes from the settings file. Every case
-# starts from a committed .gaffer/chain.json with these rows, distinct per stage so a stage that
-# took another's row shows; `settings` overlays a case's own keys on them.
+# Each stage's model and effort is its row in the plugin's defaults/chain.json, with the
+# repository's settings file read over it. Every case starts from a committed .gaffer/chain.json
+# with these rows, distinct per stage and from the plugin's, so a stage that took another's row
+# shows; `settings` overlays a case's own keys on them.
 DEFAULT_BUILD='m-build high'; DEFAULT_VERIFY='m-verify high'; DEFAULT_RAISE_PR='m-raise medium'; DEFAULT_PRE_REVIEW='m-pre high'
 BASE_SETTINGS='{"stages": {"build": {"model": "m-build", "effort": "high"}, "verify": {"model": "m-verify", "effort": "high"}, "raise-pr": {"model": "m-raise", "effort": "medium"}, "pre-review": {"model": "m-pre", "effort": "high"}}}'
 
@@ -135,8 +136,10 @@ prompt_is() { call "$1" | grep -qF -- "-p|$2|"; }
 
 # Call n passes this model and this effort.
 flags_are() { call "$1" | grep -qF -- "--model|$2|" && call "$1" | grep -qF -- "--effort|$3|"; }
-# default_flags <n> <"model effort"> — call n passes exactly the plugin's default for a stage.
+# default_flags <n> <"model effort"> — call n passes exactly the base row given.
 default_flags() { flags_are "$1" ${2}; }
+# plugin_flags <n> <stage> — call n passes the stage's row in the plugin's own defaults/chain.json.
+plugin_flags() { flags_are "$1" $(jq -r --arg s "$2" '.stages[$s] | .model, .effort' "$PLUGIN_ROOT/defaults/chain.json"); }
 # settings_raw <text> — the case repo's .gaffer/chain.json, exactly <text>, committed so the tree
 # stays clean.
 settings_raw() {
@@ -180,12 +183,20 @@ reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_r
 chain 270
 ok "every stage runs on its own row of the settings file" '[ "$RC" = 0 ] && default_flags 1 "$DEFAULT_BUILD" && default_flags 2 "$DEFAULT_VERIFY" && default_flags 3 "$DEFAULT_RAISE_PR" && default_flags 4 "$DEFAULT_PRE_REVIEW"'
 new_case
+reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"
 git -C "$REPO" rm -q -r .gaffer && git -C "$REPO" commit -q -m "no settings"
-before="$(repo_state)"
 chain 270
-ok "with no settings file no stage starts, as a configuration fault, since the chain has no default model" '[ "$RC" = 78 ] && [ "$(calls)" = 0 ] && grep -qF "settings file" <<<"$OUTPUT" && [ "$(repo_state)" = "$before" ]'
+ok "with no settings file every stage runs on the plugin's own row" '[ "$RC" = 0 ] && plugin_flags 1 build && plugin_flags 2 verify && plugin_flags 3 raise-pr && plugin_flags 4 pre-review'
+ok "… and no stage skips permissions" '! grep -qF -- "--dangerously-skip-permissions|" "$STUB_DIR/log"'
 chain --dry-run 270
-ok "… and the dry run refuses it too" '[ "$RC" = 78 ] && [ "$(calls)" = 0 ]'
+ok "… and the dry run names the plugin's file as the one read" '[ "$RC" = 0 ] && grep -qF "settings: $PLUGIN_ROOT/defaults/chain.json" <<<"$OUTPUT"'
+new_case
+reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"
+settings_raw '{"skip_permissions": false, "stages": {"verify": {"effort": "max"}, "raise-pr": {"model": "m-raise"}}}'
+chain 270
+ok "a settings file's rows are read over the plugin's, field by field, and a stage it does not name keeps the plugin's row" '[ "$RC" = 0 ] && plugin_flags 1 build && flags_are 2 "$(jq -r ".stages.verify.model" "$PLUGIN_ROOT/defaults/chain.json")" max && flags_are 3 m-raise "$(jq -r ".stages[\"raise-pr\"].effort" "$PLUGIN_ROOT/defaults/chain.json")" && plugin_flags 4 pre-review'
+chain --dry-run 270
+ok "… and the dry run names both files" '[ "$RC" = 0 ] && grep -qF "settings: .gaffer/chain.json, over $PLUGIN_ROOT/defaults/chain.json" <<<"$OUTPUT"'
 echo "Permissions are skipped only on request:"
 new_case
 reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"
@@ -281,15 +292,15 @@ ok "the rows for stages a workflow starts sit in the same file, and change no st
 echo "A settings file the chain cannot read stops the run before any stage:"
 for bad in \
   "$(over_base '{"stages": {"deploy": {"model": "m", "effort": "low"}}}')" \
-  '{"stages": {"build": {"model": "m-build", "effort": "high"}, "verify": {"model": "m-verify", "effort": "high"}, "raise-pr": {"model": "m-raise", "effort": "medium"}}}' \
   "$(over_base '{"stages": {"verify": {"effort": null}}}')" \
   "$(over_base '{"stages": {"verify": {"model": null}}}')" \
-  "$(over_base '{"stages": {"verify": "sonnet"}}')" \
-  '{"skip_permissions": false}' \
+  "$(over_base '{"stages": {"verify": "a-model"}}')" \
+  "$(over_base '{"stages": {"verify": null}}')" \
   '{"stages": {"build": {"model": "m", "effort": "hgih"}}}' \
   '{"stages": {"build": {"model": 7}}}' \
   '{"stages": {"build": {"model": ""}}}' \
   '{"stages": ["build"]}' \
+  '{"stages": false}' \
   '["not", "an", "object"]' \
   '{"stages": {"build": '
 do
@@ -308,6 +319,26 @@ ok "a model override does not stand in for a broken row" '[ "$RC" = 78 ] && [ "$
 new_case
 chain --settings "$SB/case$cases/no-such.json" 270
 ok "a named settings file that does not exist is refused, where an absent default is not" '[ "$RC" = 78 ] && [ "$(calls)" = 0 ] && grep -qF "no-such.json" <<<"$OUTPUT"'
+echo "A plugin whose own defaults/chain.json is unusable stops the run before any stage:"
+# A copy of the chain in a sandbox plugin, beside a defaults/chain.json the case writes.
+mkdir -p "$SB/plugin/chain" "$SB/plugin/defaults" "$SB/plugin/.claude-plugin"
+cp "$CHAIN" "$SB/plugin/chain/chain.sh"
+printf '{}' > "$SB/plugin/.claude-plugin/plugin.json"
+for bad in \
+  '{"stages": {"build": {"model": "p"}, "verify": {"model": "p", "effort": "high"}, "raise-pr": {"model": "p", "effort": "high"}, "pre-review": {"model": "p", "effort": "high"}}}' \
+  '{"stages": {"build": {"model": "p", "effort": "high"}}}' \
+  '{"stages": ["build"]}' \
+  '{"stages": ' \
+  ''
+do
+  new_case
+  if [ -n "$bad" ]; then printf '%s' "$bad" > "$SB/plugin/defaults/chain.json"; else rm -f "$SB/plugin/defaults/chain.json"; fi
+  before="$(repo_state)"
+  OUTPUT="$(cd "$REPO" && PATH="$SB/bin:$PATH" bash "$SB/plugin/chain/chain.sh" 270 </dev/null 2>&1)"; RC=$?
+  ok "no stage starts, as a configuration fault naming the plugin's file: ${bad:-no file}" '[ "$RC" = 78 ] && [ "$(calls)" = 0 ] && grep -qF "defaults/chain.json" <<<"$OUTPUT" && [ "$(repo_state)" = "$before" ]'
+  OUTPUT="$(cd "$REPO" && PATH="$SB/bin:$PATH" bash "$SB/plugin/chain/chain.sh" --dry-run 270 </dev/null 2>&1)"; RC=$?
+  ok "… and the dry run refuses it too" '[ "$RC" = 78 ] && [ "$(calls)" = 0 ]'
+done
 echo "The issue reference is the tracker's to read, never the chain's:"
 new_case
 reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"
@@ -339,8 +370,9 @@ ok "the chain reads no tracker setting: a file that names one runs like any othe
 new_case
 reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"
 SPACED="$SB/case$cases/my plugin"
-mkdir -p "$SPACED/chain" "$SPACED/.claude-plugin"
+mkdir -p "$SPACED/chain" "$SPACED/.claude-plugin" "$SPACED/defaults"
 cp "$CHAIN" "$SPACED/chain/chain.sh"
+cp "$PLUGIN_ROOT/defaults/chain.json" "$SPACED/defaults/chain.json"
 cp "$PLUGIN_ROOT/.claude-plugin/plugin.json" "$SPACED/.claude-plugin/plugin.json"
 CHAIN="$SPACED/chain/chain.sh" chain 270
 ok "a plugin checkout whose path holds whitespace runs like any other, its path one argument" '[ "$RC" = 0 ] && [ "$(grep -cF -- "--plugin-dir|$SPACED|" "$STUB_DIR/log" 2>/dev/null)" = 4 ]'

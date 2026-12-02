@@ -91,8 +91,9 @@ STUB
 chmod +x "$SB/bin/claude" "$SB/bin/gh"
 
 pass=0; fail=0; cases=0
-# Every case's .gaffer/chain.json: a row for each chain stage and for the review, which have no
-# default. over_base <json> is those rows with <json> merged over them, key by key.
+# Every case's .gaffer/chain.json: a row for each chain stage and for the review, distinct from the
+# plugin's own defaults/chain.json, which they are read over. over_base <json> is those rows with
+# <json> merged over them, key by key.
 BASE_SETTINGS='{"stages": {"build": {"model": "m-build", "effort": "high"}, "verify": {"model": "m-verify", "effort": "high"}, "raise-pr": {"model": "m-raise", "effort": "medium"}, "pre-review": {"model": "m-pre", "effort": "high"}, "review-pr": {"model": "m-review", "effort": "high"}}}'
 over_base() { jq -cn --argjson b "$BASE_SETTINGS" --argjson o "$1" '$b * $o'; }
 # repo_settings <text> — the case repo's .gaffer/chain.json, exactly <text>, committed.
@@ -100,6 +101,9 @@ repo_settings() {
   mkdir -p "$REPO/.gaffer"; printf '%s' "$1" > "$REPO/.gaffer/chain.json"
   git -C "$REPO" add .gaffer && git -C "$REPO" commit -q -m settings
 }
+# The plugin's own review-pr row, which a settings file without one leaves the review on.
+PLUGIN_REVIEW_MODEL=$(jq -r '.stages["review-pr"].model' "$PLUGIN_ROOT/defaults/chain.json")
+PLUGIN_REVIEW_EFFORT=$(jq -r '.stages["review-pr"].effort' "$PLUGIN_ROOT/defaults/chain.json")
 ok() { if eval "$2"; then echo "  ok   $1"; pass=$((pass+1)); else echo "  FAIL $1 -- rc=$RC output:[$OUTPUT]"; fail=$((fail+1)); fi; }
 
 new_case() {
@@ -271,7 +275,7 @@ for bad in \
   "$(over_base '{"stages": {"review-pr": {"model": null}}}')" \
   "$(over_base '{"stages": {"review-pr": {"effort": null}}}')" \
   "$(over_base '{"stages": {"review-pr": null}}')" \
-  "$(jq -c 'del(.stages["review-pr"])' <<<"$BASE_SETTINGS")"; do
+  "$(over_base '{"stages": {"review-pr": "a-model"}}')"; do
   new_case; chain_ok; reply 5 "Reviewed."; before_after "$(good)"
   printf '%s' "$bad" > "$SB/case$cases/settings.json"
   run --settings "$SB/case$cases/settings.json" 270
@@ -296,7 +300,23 @@ ok "a file named by --settings is read instead of .gaffer/chain.json, by the rev
 new_case; chain_ok; reply 5 "Reviewed."; before_after "$(good)"
 git -C "$REPO" rm -q -r .gaffer && git -C "$REPO" commit -q -m "no settings"
 run 270
-ok "with no settings file nothing starts, as a configuration fault, since the review has no default model" '[ "$RC" = 78 ] && [ "$(calls)" = 0 ] && [ "$(gh_calls)" = 0 ]'
+ok "with no settings file the chain and the review run, the review on the plugin's review-pr row" '[ "$RC" = 0 ] && [ "$(calls)" = 5 ] && call 5 | grep -qF -- "--model|$PLUGIN_REVIEW_MODEL|" && call 5 | grep -qF -- "--effort|$PLUGIN_REVIEW_EFFORT|"'
+new_case; chain_ok; reply 5 "Reviewed."; before_after "$(good)"
+jq -c 'del(.stages["review-pr"])' <<<"$BASE_SETTINGS" > "$SB/case$cases/settings.json"
+run --settings "$SB/case$cases/settings.json" 270
+ok "a settings file with no review-pr row leaves the review on the plugin's row" '[ "$RC" = 0 ] && call 5 | grep -qF -- "--model|$PLUGIN_REVIEW_MODEL|" && call 5 | grep -qF -- "--effort|$PLUGIN_REVIEW_EFFORT|"'
+new_case; chain_ok; reply 5 "Reviewed."; before_after "$(good)"
+over_base '{"stages": {"review-pr": {"effort": "low"}}}' | jq -c 'del(.stages["review-pr"].model)' > "$SB/case$cases/settings.json"
+run --settings "$SB/case$cases/settings.json" 270
+ok "a review-pr row naming only an effort keeps the plugin's model" '[ "$RC" = 0 ] && call 5 | grep -qF -- "--model|$PLUGIN_REVIEW_MODEL|" && call 5 | grep -qF -- "--effort|low|"'
+new_case; chain_ok; reply 5 "Reviewed."; before_after "$(good)"
+jq -c 'del(.stages["review-pr"])' <<<"$BASE_SETTINGS" > "$SB/case$cases/settings.json"
+OUTPUT="$(cd "$REPO" && CHAIN_MODEL=m-test PATH="$SB/bin:$PATH" bash "$WRAPPER" --settings "$SB/case$cases/settings.json" 270 </dev/null 2>&1)"; RC=$?
+ok "CHAIN_MODEL wins over the plugin's model too, and the effort stays the plugin's" '[ "$RC" = 0 ] && call 5 | grep -qF -- "--model|m-test|" && call 5 | grep -qF -- "--effort|$PLUGIN_REVIEW_EFFORT|"'
+new_case; chain_ok; reply 5 "Reviewed."; before_after "$(good)"
+over_base '{"stages": {"review-pr": {"model": null}}}' > "$SB/case$cases/settings.json"
+OUTPUT="$(cd "$REPO" && CHAIN_MODEL=m-test PATH="$SB/bin:$PATH" bash "$WRAPPER" --settings "$SB/case$cases/settings.json" 270 </dev/null 2>&1)"; RC=$?
+ok "CHAIN_MODEL does not stand in for a broken review-pr row" '[ "$RC" = 78 ] && [ "$(calls)" = 0 ]'
 
 echo "A chain that fails is the chain's failure, and no review runs:"
 new_case

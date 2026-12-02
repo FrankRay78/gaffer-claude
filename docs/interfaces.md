@@ -22,7 +22,7 @@ The commands read conventions and review criteria section by section, from the p
 
 ## 4. The chain settings file
 
-`.gaffer/chain.json` in the repository, read by the chain scripts and by nothing inside a session: the runner's clone and the accounts whose issues it may build, each stage's model and effort, which have no default, and defaults for the runner's labels, the permissions opt-in and where state is kept. Its `stages` also holds the model and effort of each stage a repository's workflows start, which a workflow reads with `chain/stage-flags.sh` from the file as `main` holds it ([`chain.md`](chain.md) → *Workflow stages*). It names no tracker. [`chain.md`](chain.md) → *The settings file* is its one statement; a key the runner does not know is refused.
+`.gaffer/chain.json` in the repository, read by the chain scripts and by nothing inside a session: the runner's clone and the accounts whose issues it may build, each stage's model and effort, read over the plugin's own [`defaults/chain.json`](../defaults/chain.json) field by field, and defaults for the runner's labels, the permissions opt-in and where state is kept. A repository with no file runs every stage on the plugin's rows. The same rows cover the stages a repository's workflows start, which a workflow reads with `chain/stage-flags.sh` from the file as `main` holds it ([`chain.md`](chain.md) → *Workflow stages*). It names no tracker. [`chain.md`](chain.md) → *The settings file* is its one statement; a key the runner does not know is refused.
 
 ## 5. Conventions the commands assume
 

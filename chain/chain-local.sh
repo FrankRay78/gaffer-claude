@@ -30,9 +30,10 @@
 #   Every listed option but --review-dry-run is chain.sh's and is passed to it, as is the issue, as
 #   typed. --review-dry-run runs the review with --dry-run, so it prints what it would post and
 #   posts nothing. --skip-permissions, or skip_permissions true in the settings file, applies to
-#   the review stage too. The review runs on the settings file's stages.review-pr row, which it
-#   must have, as the chain's stages must have theirs: there is no default. CHAIN_MODEL replaces
-#   the row's model. It runs within CHAIN_STAGE_TIMEOUT seconds, else 2h.
+#   the review stage too. The review runs on the plugin's stages.review-pr row in
+#   defaults/chain.json, with the settings file's read over it field by field, as the chain's
+#   stages run on theirs. CHAIN_MODEL replaces the model. It runs within CHAIN_STAGE_TIMEOUT
+#   seconds, else 2h.
 #   Tests: chain-local.tests.sh beside this file.
 
 set -uo pipefail
@@ -42,7 +43,7 @@ PLUGIN_ROOT="$(cd "$CHAIN_DIR/.." && pwd)"
 CHAIN="$CHAIN_DIR/chain.sh"
 
 REVIEW_LIMIT=${CHAIN_STAGE_TIMEOUT:-7200}
-# chain.sh's code for a fault in the chain's configuration, so a runner does not park the issue.
+# chain.sh's code for a fault in its configuration, used for the review's too, so either reads as one.
 CONFIG_EXIT=78
 # chain.sh's code for the usage limit, so a caller reads one meaning for it from either stage.
 USAGE_LIMIT_EXIT=75
@@ -81,17 +82,28 @@ if [ -z "$settings_file" ] && [ -f .gaffer/chain.json ]; then settings_file=.gaf
 if [ -n "$settings_file" ] && jq -e '.skip_permissions == true' "$settings_file" >/dev/null 2>&1; then
   skip_permissions=1
 fi
-# The review's row, read with the rest and checked as chain.sh checks its own stages', so a row the
-# review could not run on stops everything before the chain spends an hour. No settings file, or one
-# jq cannot read as an object with an object `stages`, is left to chain.sh, which refuses it first.
-if [ -n "$settings_file" ] && row=$(jq -c 'if type == "object" and ((.stages // {}) | type) == "object" then .stages["review-pr"] else error("x") end' "$settings_file" 2>/dev/null); then
+# The review's row: the plugin's, with the settings file's read over it field by field, checked as
+# chain.sh checks its own stages', so a row the review could not run on stops everything before the
+# chain spends an hour. A settings file or a plugin file chain.sh refuses whole — unreadable, not
+# an object, `stages` not an object — is left to chain.sh, which refuses it first.
+PLUGIN_SETTINGS="$PLUGIN_ROOT/defaults/chain.json"
+repo_stages='{}'
+where="the plugin's $PLUGIN_SETTINGS"
+if [ -n "$settings_file" ]; then
+  where="$settings_file, over the plugin's $PLUGIN_SETTINGS"
+  repo_stages=$(jq -c 'if .stages == null then {} elif (.stages | type) == "object" then .stages else error("x") end' "$settings_file" 2>/dev/null) || repo_stages=
+fi
+if [ -n "$repo_stages" ] && row=$(jq -c --argjson r "$repo_stages" '
+    if (.stages | type) != "object" then error("x")
+    elif ($r | has("review-pr")) | not then .stages["review-pr"]
+    elif ($r["review-pr"] | type) == "object" and (.stages["review-pr"] | type) == "object" then .stages["review-pr"] * $r["review-pr"]
+    else $r["review-pr"] end' "$PLUGIN_SETTINGS" 2>/dev/null); then
   review_refused() {
-    echo "chain-local: refused — in $settings_file, $1; no stage was started." >&2
+    echo "chain-local: refused — in $where, $1; no stage was started." >&2
     exit "$CONFIG_EXIT"
   }
-  [ "$row" != null ] || review_refused "there is no stages.review-pr row, and the review has no default model or effort"
   REVIEW_MODEL=$(jq -r 'if type == "object" and (.model | type) == "string" and (.model | length) > 0 then .model else error("x") end' <<<"$row" 2>/dev/null) \
-    || review_refused "stages.review-pr.model is not a non-empty string"
+    || review_refused "stages.review-pr has no model that is a non-empty string"
   REVIEW_EFFORT=$(jq -r 'if (.effort | type) == "string" then .effort else error("x") end' <<<"$row" 2>/dev/null) \
     || review_refused "stages.review-pr.effort is not a string"
   case "$REVIEW_EFFORT" in low|medium|high|xhigh|max) ;; *)

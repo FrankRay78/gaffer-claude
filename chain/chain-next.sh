@@ -110,17 +110,24 @@ read_settings() {
     || die "refused — $f names pre_review, a setting that no longer exists: every chain run includes the pre-review, so remove the key. Nothing was run."
   unknown=$(jq -r 'keys - ["clone", "writers", "labels", "stages", "skip_permissions", "state_dir"] | .[]' <<<"$s" | paste -sd' ')
   [ -z "$unknown" ] || die "refused — $f names a setting this runner does not know: $unknown. Nothing was run."
-  # The chain's stage rows, checked as chain.sh checks them: it has no default model, and refuses a
-  # run without them only once a firing has selected an issue and reset the clone, where report
-  # mode would never reach it. The stage names are chain.sh's KNOWN_STAGES.
-  jq -e '(.stages | type) == "object"' <<<"$s" >/dev/null 2>&1 \
-    || die "refused — $f must give each of the chain's stages a model and an effort under \"stages\", since the chain has no default (docs/chain.md → The settings file). Nothing was run."
-  unknown=$(jq -r '.stages | keys - ["build", "verify", "raise-pr", "pre-review", "review-pr", "review-followup", "claude-mention", "reviewissue", "reviewissue-refine", "confirmissue"] | .[]' <<<"$s" | paste -sd' ')
+  # The chain's stage rows, checked as chain.sh checks them: each is the plugin's row in
+  # defaults/chain.json with the file's read over it, and the plugin's names are the stages there
+  # are. chain.sh refuses a row it cannot run on only once a firing has selected an issue and reset
+  # the clone, where report mode would never reach it.
+  local plugin_file="$PLUGIN_ROOT/defaults/chain.json" plugin stage
+  plugin=$(jq -c 'if type == "object" and (.stages | type) == "object" then .stages else error("x") end' "$plugin_file" 2>/dev/null) \
+    || die "refused — the plugin's $plugin_file is missing, or not a JSON object with \"stages\" as an object. Nothing was run."
+  jq -e '.stages == null or (.stages | type) == "object"' <<<"$s" >/dev/null 2>&1 \
+    || die "refused — in $f, \"stages\" is not an object. Nothing was run."
+  unknown=$(jq -r --argjson p "$plugin" '(.stages // {}) | keys - ($p | keys) | .[]' <<<"$s" | paste -sd' ')
   [ -z "$unknown" ] || die "refused — in $f, \"stages\" names no such stage: $unknown. Nothing was run."
-  local stage
   for stage in build verify raise-pr pre-review; do
-    jq -e --arg st "$stage" '.stages[$st] | type == "object" and (.model | type == "string" and length > 0) and (.effort | IN("low", "medium", "high", "xhigh", "max"))' <<<"$s" >/dev/null 2>&1 \
-      || die "refused — in $f, stages.$stage must name a non-empty model and an effort of low, medium, high, xhigh or max, since the chain has no default. Nothing was run."
+    jq -e --arg st "$stage" --argjson p "$plugin" '
+      (if (.stages // {} | has($st)) | not then $p[$st]
+       elif (.stages[$st] | type) == "object" and ($p[$st] | type) == "object" then $p[$st] * .stages[$st]
+       else .stages[$st] end)
+      | type == "object" and (.model | type == "string" and length > 0) and (.effort | IN("low", "medium", "high", "xhigh", "max"))' <<<"$s" >/dev/null 2>&1 \
+      || die "refused — in $f, over the plugin's $plugin_file, stages.$stage must come to a non-empty model and an effort of low, medium, high, xhigh or max. Nothing was run."
   done
   CLONE=$(jq -r 'if (.clone | type) == "string" and (.clone | length) > 0 then .clone else error("x") end' <<<"$s" 2>/dev/null) \
     || die "refused — $f must name the runner's dedicated clone as \"clone\"; nothing was run."
