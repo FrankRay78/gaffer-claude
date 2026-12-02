@@ -41,12 +41,15 @@
 # in the repository the chain is started from. All are checked before the first stage starts, so
 # a missing one names itself. Tests: chain.tests.sh beside this file.
 #
-# SETTINGS. The target repository may carry .gaffer/chain.json (docs/chain.md); `--settings
-# <file>` names another. The chain reads two keys of it: `stages`, each stage's `model` and `effort`,
-# defaulting to the plugin's own choice below where the file or the key is absent, and
-# `skip_permissions` (see PERMISSIONS). It refuses a file that still names `pre_review`, the opt-in
-# that made the pre-review stage optional: every run now includes it, and a file that says
-# otherwise is one whose author expects something else.
+# SETTINGS. Each stage's `model` and `effort` is its row in the plugin's own defaults/chain.json,
+# which names every stage there is and gives each both. The target repository may carry
+# .gaffer/chain.json (docs/chain.md), or `--settings <file>` names another; a row there is read
+# over the plugin's field by field, and a run with neither runs on the plugin's rows alone. Of the
+# repository's file the chain reads two keys: `stages` — rows for the stages a workflow starts sit
+# there too, for stage-flags.sh, and change nothing here — and `skip_permissions` (see
+# PERMISSIONS). It refuses a file that still names `pre_review`, the opt-in that made the
+# pre-review stage optional: every run now includes it, and a file that says otherwise is one whose
+# author expects something else.
 # THE ISSUE is named however the repository's tracker names it, and this script never reads the
 # reference: it is handed to the stages as typed. Reading it is an operation of the tracker skill
 # (skills/tracker/SKILL.md, which every stage command loads), so the build stage's first read of
@@ -73,13 +76,8 @@ RAISE_PR_LIMIT=${CHAIN_STAGE_TIMEOUT:-1800}
 # limit until a measured run says otherwise.
 PRE_REVIEW_LIMIT=${CHAIN_STAGE_TIMEOUT:-7200}
 
-# Each stage's model and reasoning effort when the settings file says nothing. `opus` is the
-# alias claude resolves to the current Opus model, so the default follows the model line rather
-# than naming one release.
-DEFAULT_BUILD_MODEL_EFFORT='opus high'
-DEFAULT_VERIFY_MODEL_EFFORT='opus high'
-DEFAULT_RAISE_PR_MODEL_EFFORT='opus medium'
-DEFAULT_PRE_REVIEW_MODEL_EFFORT='opus high'
+# The plugin's own settings: every stage's model and effort, and so the list of stages there are.
+PLUGIN_SETTINGS="$PLUGIN_ROOT/defaults/chain.json"
 
 # The chain's own exit code for a stage the account's usage limit cut off, so a runner can tell
 # that stop from every other failure without parsing the closing line's prose. 75 is sysexits'
@@ -96,7 +94,7 @@ usage() {
   echo "  <issue>: one issue, as the repository's tracker names it; it is handed to the stages as typed" >&2
   echo "  --dry-run: list the stages that would run, and run nothing" >&2
   echo "  --skip-permissions: run every stage with --dangerously-skip-permissions (see docs/chain.md)" >&2
-  echo "  --settings <file>: the settings file to read stage models and skip_permissions from (default .gaffer/chain.json, if present)" >&2
+  echo "  --settings <file>: the settings file read over the plugin's for stage models, and for skip_permissions (default .gaffer/chain.json, if present)" >&2
 }
 
 dry_run=0
@@ -121,13 +119,35 @@ config_refused() {
   exit "$CONFIG_EXIT"
 }
 
-# A settings file that cannot be read at all, or that names `pre_review`, is refused before report
-# mode, so a dry run refuses what a real run would. So is a `skip_permissions` that is not true,
-# false or null, which is read here so the dry run reports the permissions a real run would use.
-# `stages` is read further down.
+# jq reads the settings; without it a file would be blamed for a tool that is not installed.
+command -v jq >/dev/null 2>&1 || { echo "chain: refused — jq is not on PATH; no stage was started."; exit 1; }
+
+# The checkout this script sits in must be the plugin, or --plugin-dir would load nothing and the
+# first stage would fail on an unknown command after a session had been spent, blaming the issue;
+# and its defaults/chain.json, read next, would be blamed for a checkout that is not a plugin.
+[ -f "$PLUGIN_ROOT/.claude-plugin/plugin.json" ] \
+  || config_refused "$PLUGIN_ROOT is not a plugin checkout (no .claude-plugin/plugin.json), so the stages cannot be loaded from it"
+
+# THE PLUGIN'S STAGE ROWS, checked whole: every stage it names has a model and an effort, since
+# a repository may leave any of them to it. Its names are the stages there are: one in the
+# repository's file that it does not name is a typo, refused, since it would otherwise be a row
+# that never reaches the stage it was meant for.
+PLUGIN_STAGES=$(jq -e 'if type == "object" and (.stages | type) == "object" then .stages else error("x") end' "$PLUGIN_SETTINGS" 2>/dev/null) \
+  || config_refused "the plugin's $PLUGIN_SETTINGS is missing, or not a JSON object with \"stages\" as an object"
+incomplete=$(jq -r 'to_entries[] | select((.value | type) != "object" or (.value.model | type) != "string" or (.value.model | length) == 0 or ((.value.effort | IN("low", "medium", "high", "xhigh", "max")) | not)) | .key' <<<"$PLUGIN_STAGES" | paste -sd' ')
+[ -z "$incomplete" ] || config_refused "the plugin's $PLUGIN_SETTINGS does not give these stages a model and an effort: $incomplete"
+for stage in build verify raise-pr pre-review; do
+  jq -e --arg s "$stage" 'has($s)' <<<"$PLUGIN_STAGES" >/dev/null || config_refused "the plugin's $PLUGIN_SETTINGS has no stages.$stage row"
+done
+
+# The repository's file, when there is one. A file that cannot be read at all, or that names
+# `pre_review`, is refused before report mode, so a dry run refuses what a real run would. So is a
+# `skip_permissions` that is not true, false or null, which is read here so the dry run reports the
+# permissions a real run would use.
+REPO_STAGES='{}'
+settings_shown="$PLUGIN_SETTINGS"
 if [ -n "$settings_file" ]; then
-  # jq reads the file; without it the file would be blamed for a tool that is not installed.
-  command -v jq >/dev/null 2>&1 || { echo "chain: refused — jq is not on PATH; no stage was started."; exit 1; }
+  settings_shown="$settings_file, over $PLUGIN_SETTINGS"
   [ -f "$settings_file" ] || config_refused "the settings file $settings_file does not exist"
   jq -e 'type == "object"' "$settings_file" >/dev/null 2>&1 \
     || config_refused "the settings file $settings_file is not a JSON object"
@@ -137,27 +157,54 @@ if [ -n "$settings_file" ]; then
   file_skip=$(jq -r 'if .skip_permissions == null then false elif (.skip_permissions | type) == "boolean" then .skip_permissions else error("x") end' "$settings_file" 2>/dev/null) \
     || config_refused "in $settings_file, skip_permissions is not true or false"
   [ "$file_skip" != true ] || skip_permissions=1
+  REPO_STAGES=$(jq -e 'if .stages == null then {} elif (.stages | type) == "object" then .stages else error("x") end' "$settings_file" 2>/dev/null) \
+    || config_refused "in $settings_file, \"stages\" is not an object"
+  unknown=$(jq -r --argjson p "$PLUGIN_STAGES" 'keys - ($p | keys) | .[]' <<<"$REPO_STAGES" | paste -sd' ')
+  [ -z "$unknown" ] || config_refused "in $settings_file, \"stages\" names no such stage: $unknown"
 fi
+
+# stage_model_effort <stage> — the stage's model and effort, space-separated, CHAIN_MODEL over the
+# model: the plugin's row with the repository's read over it field by field. Read for every stage
+# before any starts, so a stage the file misdescribes stops the run with nothing done, a stage that
+# rewrites the file cannot change a later stage's model, and a dry run names each stage's model. A
+# field that is not a string, or an effort claude would refuse, stops the run here rather than
+# surfacing as a launch failure blamed on the stage.
+stage_model_effort() {
+  local stage=$1 row model effort
+  row=$(jq -c --arg s "$stage" --argjson r "$REPO_STAGES" '
+    if ($r | has($s)) | not then .[$s]
+    elif ($r[$s] | type) == "object" then .[$s] * $r[$s]
+    else $r[$s] end' <<<"$PLUGIN_STAGES")
+  model=$(jq -r 'if type == "object" and (.model | type) == "string" and (.model | length) > 0 then .model else error("x") end' <<<"$row" 2>/dev/null) \
+    || config_refused "in $settings_shown, stages.$stage has no model that is a non-empty string"
+  effort=$(jq -r 'if (.effort | type) == "string" then .effort else error("x") end' <<<"$row" 2>/dev/null) \
+    || config_refused "in $settings_shown, stages.$stage.effort is not a string"
+  case "$effort" in low|medium|high|xhigh|max) ;; *)
+    config_refused "in $settings_shown, stages.$stage.effort is '$effort', not one of low, medium, high, xhigh, max" ;;
+  esac
+  echo "${CHAIN_MODEL:-$model} $effort"
+}
+BUILD_MODEL_EFFORT=$(stage_model_effort build) || exit "$CONFIG_EXIT"
+VERIFY_MODEL_EFFORT=$(stage_model_effort verify) || exit "$CONFIG_EXIT"
+RAISE_PR_MODEL_EFFORT=$(stage_model_effort raise-pr) || exit "$CONFIG_EXIT"
+PRE_REVIEW_MODEL_EFFORT=$(stage_model_effort pre-review) || exit "$CONFIG_EXIT"
+
 STAGE_COUNT=4
 RAISE_PR_PROMPT="/gaffer:raise-pr --draft $issue"
 
 # Report mode reaches no git or claude command, so it cannot change anything.
 if [ "$dry_run" = 1 ]; then
   echo "chain: dry run for issue $issue — nothing will be run"
-  echo "  1. build: /gaffer:build $issue"
-  echo "  2. verify: /gaffer:verify"
-  echo "  3. raise-pr: $RAISE_PR_PROMPT"
-  echo "  4. pre-review: /gaffer:pre-review"
+  shown() { local m e; read -r m e <<<"$1"; echo "($m, $e)"; }
+  echo "  1. build: /gaffer:build $issue $(shown "$BUILD_MODEL_EFFORT")"
+  echo "  2. verify: /gaffer:verify $(shown "$VERIFY_MODEL_EFFORT")"
+  echo "  3. raise-pr: $RAISE_PR_PROMPT $(shown "$RAISE_PR_MODEL_EFFORT")"
+  echo "  4. pre-review: /gaffer:pre-review $(shown "$PRE_REVIEW_MODEL_EFFORT")"
   echo "  plugin: $PLUGIN_ROOT"
-  if [ -n "$settings_file" ]; then echo "  settings: $settings_file"; else echo "  settings: none found, so the plugin's defaults"; fi
+  echo "  settings: $settings_shown"
   if [ "$skip_permissions" = 1 ]; then echo "  permissions: skipped"; else echo "  permissions: the repository's rules"; fi
   exit 0
 fi
-
-# The checkout this script sits in must be the plugin, or --plugin-dir would load nothing and the
-# first stage would fail on an unknown command after a session had been spent, blaming the issue.
-[ -f "$PLUGIN_ROOT/.claude-plugin/plugin.json" ] \
-  || config_refused "$PLUGIN_ROOT is not a plugin checkout (no .claude-plugin/plugin.json), so the stages cannot be loaded from it"
 
 # An override that is not a whole number reaches `timeout` as a bad argument, which would surface
 # as an unhelpful launch failure blamed on the stage. Reject it here, where the cause is obvious.
@@ -176,49 +223,15 @@ fi
 
 # Every tool the run depends on, named before an hour of model time is spent. Without this a
 # missing jq reads as a stage with no verdict and a missing git as a clean tree on no branch —
-# each blaming the model for a tool that was never installed. jq is already checked above when a
-# settings file is given; it is listed here for a run without one.
-for tool in jq git claude gh timeout; do
+# each blaming the model for a tool that was never installed. jq was checked above, before the
+# settings were read.
+for tool in git claude gh timeout; do
   if ! command -v "$tool" >/dev/null 2>&1; then
     echo "chain: refused — $tool is not on PATH; no stage was started."
     exit 1
   fi
 done
 
-# THE SETTINGS' STAGE ROWS, read before any stage starts, so a stage the file misdescribes stops the run
-# with nothing done and a stage that rewrites the file cannot change a later stage's model. The
-# file's shape and `skip_permissions` were read before report mode; `stages` is read here. The
-# runner reads the rest of the same file and checks the keys it owns.
-SETTINGS_STAGES='{}'
-if [ -n "$settings_file" ]; then
-  SETTINGS=$(jq -e 'if type == "object" then . else error("not an object") end' "$settings_file" 2>/dev/null) \
-    || config_refused "the settings file $settings_file is not a JSON object"
-  SETTINGS_STAGES=$(jq -e 'if .stages == null then {} elif (.stages | type) == "object" then .stages else error("x") end' <<<"$SETTINGS" 2>/dev/null) \
-    || config_refused "in $settings_file, \"stages\" is not an object"
-  unknown=$(jq -r 'keys - ["build", "verify", "raise-pr", "pre-review"] | .[]' <<<"$SETTINGS_STAGES" | paste -sd' ')
-  [ -z "$unknown" ] || config_refused "in $settings_file, \"stages\" names no such stage: $unknown"
-fi
-
-# stage_model_effort <stage> <default "model effort"> — the stage's model and effort, space-separated:
-# the settings' where they say, the default where they do not, CHAIN_MODEL over either model. A
-# value that is not a string, or an effort claude would refuse, stops the run here rather than
-# surfacing as a launch failure blamed on the stage.
-stage_model_effort() {
-  local stage=$1 model effort default_model default_effort
-  read -r default_model default_effort <<<"$2"
-  model=$(jq -r --arg s "$stage" --arg d "$default_model" '.[$s].model // $d | if type == "string" and length > 0 then . else error("x") end' <<<"$SETTINGS_STAGES" 2>/dev/null) \
-    || config_refused "in ${settings_file}, stages.$stage.model is not a non-empty string"
-  effort=$(jq -r --arg s "$stage" --arg d "$default_effort" '.[$s].effort // $d | if type == "string" then . else error("x") end' <<<"$SETTINGS_STAGES" 2>/dev/null) \
-    || config_refused "in ${settings_file}, stages.$stage.effort is not a string"
-  case "$effort" in low|medium|high|xhigh|max) ;; *)
-    config_refused "in ${settings_file}, stages.$stage.effort is '$effort', not one of low, medium, high, xhigh, max" ;;
-  esac
-  echo "${CHAIN_MODEL:-$model} $effort"
-}
-BUILD_MODEL_EFFORT=$(stage_model_effort build "$DEFAULT_BUILD_MODEL_EFFORT") || exit "$CONFIG_EXIT"
-VERIFY_MODEL_EFFORT=$(stage_model_effort verify "$DEFAULT_VERIFY_MODEL_EFFORT") || exit "$CONFIG_EXIT"
-RAISE_PR_MODEL_EFFORT=$(stage_model_effort raise-pr "$DEFAULT_RAISE_PR_MODEL_EFFORT") || exit "$CONFIG_EXIT"
-PRE_REVIEW_MODEL_EFFORT=$(stage_model_effort pre-review "$DEFAULT_PRE_REVIEW_MODEL_EFFORT") || exit "$CONFIG_EXIT"
 
 # HOW A STAGE'S VERDICT IS READ: BY POSITION. The verdict is whatever ENDS the report — the final
 # non-blank line, or the fenced block that closes the report — and no other part of the report is
