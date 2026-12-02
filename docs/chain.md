@@ -10,7 +10,7 @@ bash /path/to/gaffer-claude/chain/chain.sh [--dry-run] [--skip-permissions] [--s
 
 From the root of the repository, on a clean `main`. `<issue>` is the issue as the repository's tracker names it — on GitHub `270` or `#270`, an issue of this repository — and the chain reads nothing from it: it is handed to the stages as typed, and a reference the tracker does not recognise is stopped by the build stage's first read of the issue, before anything changes ([`tracker.md`](tracker.md)). It runs `/gaffer:build <issue>`, `/gaffer:verify`, `/gaffer:raise-pr --draft <issue>` and `/gaffer:pre-review` (below) as four headless `claude -p` sessions, starting each only on the previous one's success verdict, read by position as [`verdict-schema.md`](verdict-schema.md) describes. The first stage that fails — a failure verdict, a verdict it cannot read, an agent error, a non-zero exit or a stall past its time limit — stops the run, and the closing line names the stage, its position and the reason: `chain: FAILED at [2/4] verify — suite red`, followed by the `claude --resume <id>` that reopens that stage. Before that it prints what the branch holds over `main` and whether the tree is dirty, which is the state to read before continuing by hand. A stage the account's Claude usage limit cut off exits 75 and quotes the limit's own reset wording; a settings file, checkout or `CHAIN_STAGE_TIMEOUT` the chain cannot use exits 78, so a runner does not blame the issue for either.
 
-The chain never resets, cleans, checks out, pushes or writes a file: the branch and tree are exactly as the last stage left them. `--dry-run` lists what would run and touches nothing, git included; it still reads the settings file, and refuses one it cannot read as a real run would. Time limits are 2h for build, verify and pre-review and 30m for raise-pr; `CHAIN_STAGE_TIMEOUT=<seconds>` overrides them all and `CHAIN_MODEL=<model>` overrides every stage's model, for a one-off run.
+The chain never resets, cleans, checks out or pushes, and writes no file in the repository: the branch and tree are exactly as the last stage left them. Its one write of its own is the exception: the cost footer on the pull request raise-pr opened (*The cost footer*, below). `--dry-run` lists what would run and touches nothing, GitHub and git included; it still reads the settings file, and refuses one it cannot read as a real run would. Time limits are 2h for build, verify and pre-review and 30m for raise-pr; `CHAIN_STAGE_TIMEOUT=<seconds>` overrides them all and `CHAIN_MODEL=<model>` overrides every stage's model, for a one-off run.
 
 The chain passes its stages no permission rule for the tracker: under the repository's own permissions, a stage needs whatever the tracker skill's calls need allowed, by the repository or the user ([`tracker.md`](tracker.md) → *What a headless stage needs allowed*).
 
@@ -29,6 +29,34 @@ Every chain run reviews its own pull request with the repository's own review be
 `/gaffer:pre-review` runs by hand too, against the current branch's open pull request: it marks the pull request ready only if it was a draft.
 
 **The repository's own review must wait for the draft.** The pre-review only helps where the posted review runs when a pull request is marked ready, not when it is opened: a workflow that skips drafts and runs on `ready_for_review`. That is the repository's to configure; the plugin ships no workflow. A branch that edits `REVIEW.md` is pre-reviewed by the branch's copy, where a review in CI uses `main`'s.
+
+## The cost footer
+
+Every stage's reply carries the tokens and API cost of its run, and the chain records them: the one thing it writes itself. Every stage that started gets a row — `Build`, `Verify`, `Raise PR`, `Pre-review` — with its figures, or `unknown` where its reply carried none, and a `Total` row sums them, saying `+ unknown` where a figure is missing.
+
+- **Printed on every run that started a stage.** As the run ends, success or failure, the chain prints the table above its closing lines.
+- **Written to the pull request once it exists.** Where raise-pr opened a pull request, the chain adds the rows to the cost footer at the end of its description, once, after the last stage that ran: after the pre-review's own edits to the description, and on the open draft when the pre-review fails. No setting turns it off.
+- **Written only to a pull request confirmed as this run's.** raise-pr's verdict names the pull request, and a model wrote it, so the chain writes the footer only when that pull request is on origin's repository, under its current name, and is the one `gh` finds there for the checked-out branch. If the pre-review's verdict names a different pull request, the footer goes on neither. Where no write is made, the output says why, and the printed table is the only record.
+- **Nothing is written to GitHub before then.** A chain that stops at build, verify or raise-pr prints the table and writes nothing.
+- **A failed write fails nothing.** The run's outcome and exit code are what the stages made them; the output says the costs went unrecorded, and the table printed above it is their record.
+
+The footer is a `<!-- pr-cost-footer -->` marker, a horizontal rule, then a `Round | Tokens | API cost` table ending in `Total`. Everything above it is the author's and is left as written, bar trailing blank lines and carriage returns, and a closing line for a code fence the author left open, which would otherwise swallow the footer; a description saved with CRLF line endings, one that merely quotes the marker, or one that ends inside an open fence, keeps a single footer and all its text. The figures are read from the reply and totalled by a script, never by a model.
+
+### Recording a review round from a workflow
+
+[`chain/pr-cost-footer.sh`](../chain/pr-cost-footer.sh) writes the footer, and a repository's review workflows can call it to add their own rows to the same table:
+
+```bash
+bash /path/to/gaffer-claude/chain/pr-cost-footer.sh <pull-request-url> --row "PR Review" <result-file>
+bash /path/to/gaffer-claude/chain/pr-cost-footer.sh <pull-request-url> --series Review <result-file>
+```
+
+- **`<pull-request-url>`** is the pull request's `https://github.com/<owner>/<repo>/pull/<N>` URL; the repository is read from it alone. `--print` in its place prints the table the rows make on their own and touches no pull request.
+- **`--row <name> <result-file>`** adds a row under that name. **`--series <prefix> <result-file>`** adds `<prefix> <n>`, one above the highest `<prefix> <n>` row already there, or `1`. Give either as often as there are rows to add. A row is always added, never replaced, and no name is derived from how many rows exist. A name may not hold `|` or a line break, start or end with whitespace, be shaped like the table's separator, such as `---`, or be `Round` or `Total`.
+- **`<result-file>`** is a `claude` result: what `claude -p --output-format json` prints, or the claude-code-action's execution file. One that is missing, empty or carries no figures gives a row of `unknown`, and the script says so.
+- **It needs `jq`, and `gh` signed in with permission to edit the pull request.** It re-reads the description just before writing, which keeps the window small for another writer, such as a review's own footer step. A call it cannot make exits 1 with its usage and changes nothing; a failed read or write exits non-zero, leaving the description unchanged.
+
+Footers written by an earlier copy of this script are read and added to as they stand. Whether a round is worth a row — that a review actually posted — is the calling workflow's to check before it calls.
 
 ## The settings file
 
@@ -143,4 +171,4 @@ To retry a parked issue, remove the label. To finish a parked attempt instead of
 
 ## Tests
 
-`bash chain/chain.tests.sh`, `bash chain/chain-next.tests.sh` and `bash chain/stage-flags.tests.sh`, all run by CI. They use a stub `claude`, a stub `gh` and throwaway repositories under a temp directory, so no model is called, nothing reaches GitHub and your checkout is untouched. The chain matrix is the specification of how a verdict is read; the runner matrix, of what is selected and what a failure leaves behind; the lookup matrix, of which row a workflow stage runs on, and that the plugin's `defaults/chain.json` is the one place a model or an effort is named.
+`bash chain/chain.tests.sh`, `bash chain/chain-next.tests.sh`, `bash chain/stage-flags.tests.sh` and `bash chain/pr-cost-footer.tests.sh`, all run by CI. They use a stub `claude`, a stub `gh` and throwaway repositories under a temp directory, so no model is called, nothing reaches GitHub and your checkout is untouched. The chain matrix is the specification of how a verdict is read; the runner matrix, of what is selected and what a failure leaves behind; the lookup matrix, of which row a workflow stage runs on, and that the plugin's `defaults/chain.json` is the one place a model or an effort is named; the footer matrix, of what a pull request's cost footer says once rows are added to it.
