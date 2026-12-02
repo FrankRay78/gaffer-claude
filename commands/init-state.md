@@ -15,20 +15,10 @@ argument-hint: "[exclude | commit | park | pull | retire | status]"
 | A pull request carrying the setup has merged | **Retire** |
 | Main needs updating while the setup is excluded | **Pull** |
 
-Whatever the argument, first check that this clone is one the command can carry. Take the first case that matches:
+Whatever the argument, first check that this clone is one the command can carry. Both stops below apply only while the setup has not merged, by the test under Retire, which reads `origin/main` as of the last fetch; a merged setup goes on to Status, which offers Retire for anything left to clean up. A setup exclude line is an owned line other than `/CLAUDE.local.md` and `/.claude/settings.local.json`, which a user may keep for their own reasons.
 
-1. **The setup is already part of the repository**: there is no snapshot and no setup commit that has not merged, and main's `CLAUDE.md` holds both of init's imports, matched as init's setup script matches them. A repository may import a `CONVENTIONS.md` of its own from before gaffer, so one import alone is no sign:
-
-   ```bash
-   c=$(git show main:CLAUDE.md 2>/dev/null)
-   printf '%s\n' "$c" | grep -qE '^@(\./)?CONVENTIONS\.md[[:space:]]*$' && printf '%s\n' "$c" | grep -qE '^@(\./)?\.claude/memory/MEMORY\.md[[:space:]]*$'
-   ```
-
-   This is the state after Retire, and in a fresh clone of a repository whose setup has merged. Say that there is nothing left for this command to carry unless Status finds something Retire left behind, and go on.
-2. **No committed form to find**: a setup exclude line is in place, init's output does not show in `git status`, and there is no snapshot and no setup commit. A setup exclude line is an owned line other than `/CLAUDE.local.md` and `/.claude/settings.local.json`, which a user may keep for their own reasons. Then:
-   - If `origin/main` tracks a path a setup exclude line names (`git ls-tree -r --name-only origin/main`), the setup has merged but this clone cannot find its setup commit, as after a squash merge whose branch is gone. Say that, and say to bring main up to date and run this command again, when the case above applies. A pull replaces each excluded file `origin/main` tracks with main's copy, so say to save any edits to them first. `origin/main` is as of the last fetch: offer a fetch first when it is older than the merge could be.
-   - Otherwise init ran with `--git-ignore`. The setup is already excluded but has no committed form for this command to carry, so say that and stop.
-3. **Init has not run**: no init output in `git status`, no setup exclude line, no snapshot and no setup commit. Say that and stop: run `/gaffer:init`, without `--git-ignore`, on main first, then `/gaffer:init-state` again.
+- **Init has not run**: no init output in `git status`, no setup exclude line, no snapshot and no setup commit. Say that and stop: run `/gaffer:init`, without `--git-ignore`, on main first, then `/gaffer:init-state` again.
+- **Init ran with `--git-ignore`**: a setup exclude line is in place, init's output does not show in `git status`, and there is no snapshot and no setup commit. The setup is already excluded but has no committed form for this command to carry, so say that and stop.
 
 Otherwise go on.
 
@@ -238,10 +228,20 @@ Offer this when the user wants main brought up to date while the setup is exclud
 
 ## Retire
 
-Offer this when the setup has merged: `git merge-base --is-ancestor "$S" origin/main` succeeds, or the setup commit added at least one file and every file it added is tracked on `origin/main` (`git ls-tree -r --name-only origin/main`). After a squash merge, only the second test holds. Where the setup commit added no file, only the first test can show the merge, so after a squash merge ask the user whether the pull request merged. Ask the user to confirm that the pull request merged.
+Offer this when the setup has merged. With `S`, it has merged when `git merge-base --is-ancestor "$S" origin/main` succeeds, or the setup commit added at least one file and every file it added is tracked on `origin/main` (`git ls-tree -r --name-only origin/main`). After a squash merge, only the second test holds. Where the setup commit added no file, only the first test can show the merge, so after a squash merge ask the user whether the pull request merged. Without `S`, as after a squash merge whose branch is gone or in a fresh clone, it has merged when `origin/main`'s `CLAUDE.md` imports the memory index. Init writes that import whether or not it writes a `CONVENTIONS.md`, and a repository has no other reason to carry it; this matches it as init's setup script does:
 
-1. **Fetch and warn**, as Pull steps 1 and 2 do, and get the user's agreement to the pull. If the user declines, stop here: the fetch is the only change made so far.
-2. **Clear the skip-worktree flags.** For each tracked `CONVENTIONS.md` or `REVIEW.md` marked skip-worktree, run `git update-index --no-skip-worktree -- <path>`. Then take the setup's headings back out with `git diff "$S^" "$S" -- <path> | git apply -R`. If `git diff --quiet -- <path>` then succeeds, the file held nothing else: the merge carries those headings, so nothing is lost. If it fails, or the reverse apply fails, the file holds edits of the user's: put the headings back with `git diff "$S^" "$S" -- <path> | git apply` if they came out, show the remaining edits, and say they will be kept. The file is now a modified tracked file, which the pull refuses to merge over, so carry it through the pull: `git stash push -- <path>` before it and `git stash pop` after, stopping to show any conflict.
+```bash
+git show origin/main:CLAUDE.md 2>/dev/null | grep -qE '^@(\./)?\.claude/memory/MEMORY\.md[[:space:]]*$'
+```
+
+Ask the user to confirm that the pull request merged.
+
+1. **Fetch and warn**, as Pull steps 1 and 2 do, and get the user's agreement to the pull. Without `S`, Pull step 2 has no copy to compare against: name every excluded file that `origin/main` tracks, show its difference from that copy (`git show "origin/main:<path>" | diff -u - <path>`), and say the pull will replace it. If the user declines, stop here: the fetch is the only change made so far.
+2. **Clear the skip-worktree flags.** For each tracked `CONVENTIONS.md` or `REVIEW.md` marked skip-worktree, run `git update-index --no-skip-worktree -- <path>`, then:
+   - **With `S`**, take the setup's headings back out with `git diff "$S^" "$S" -- <path> | git apply -R`. If `git diff --quiet -- <path>` then succeeds, the file held nothing else: the merge carries those headings, so nothing is lost. If it fails, or the reverse apply fails, the file holds edits of the user's: put the headings back with `git diff "$S^" "$S" -- <path> | git apply` if they came out, show the remaining edits, and say they will be kept.
+   - **Without `S`**, the setup's headings cannot be told apart from the user's edits. Show `git diff -- <path>`, say that the merge carries the setup's headings, and ask whether anything else in it should be kept. If nothing should, run `git restore -- <path>`; otherwise the edits are kept.
+
+   A file whose edits are kept is now a modified tracked file, which the pull refuses to merge over, so carry it through the pull: `git stash push -- <path>` before it and `git stash pop` after, stopping to show any conflict.
 3. **Pull**: `git merge --ff-only origin/main`, with any stash from step 2 pushed before it and popped after.
 4. **Remove the exclusions the merge has made redundant.** An owned line is redundant once main tracks its path, or once a `.gitignore` ignores it, as it does `/.claude/scratch/`. The lines for `CLAUDE.local.md` and `settings.local.json` are left to step 5. This sorts the owned lines:
 
