@@ -26,6 +26,7 @@ Commands are typed as `/gaffer:<name>`. Each command's prompt under [`commands/`
 | Command | What it does | Unattended? |
 |---|---|---|
 | `init` | Sets a repository up from what it already contains: settings, git-ignore line, `CLAUDE.md` imports, and a `CONVENTIONS.md` and `REVIEW.md` pointing at its own files, written into the checkout as it stands for you to commit or discard. With `--git-ignore`, kept out of git in that clone. Re-run, it reports what is missing. | Yes |
+| `init-state` | Carries `init`'s output in a repository whose owners have not yet agreed to it: keeps it excluded on `main` so the chain starts from a clean tree, adds it as the last commit of a finished feature branch, parks it again for the next feature, and retires it once a pull request carrying it merges. With no argument, explains itself, says which of these points the clone is at and offers the step that comes next. | No — asks before every change; only the read-only status runs with nobody to answer |
 | `draftissue` | Turns an idea, a document, a backlog item or an old issue into a needs-first GitHub issue and raises it. | No — discusses open decisions |
 | `reviewissue` | Reviews an issue before building: posts the gaps and a recommendation for each as an inline-answerable comment, labels it `needs answers`. | Yes, given an issue number |
 | `confirmissue` | Folds the answered review into *Confirmed decisions* on the issue, labels it `ready`, deletes the review comment. | Yes, given an issue number |
