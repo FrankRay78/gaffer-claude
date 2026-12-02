@@ -15,15 +15,21 @@ argument-hint: "[exclude | commit | park | pull | retire | status]"
 | A pull request carrying the setup has merged | **Retire** |
 | Main needs updating while the setup is excluded | **Pull** |
 
-Given a step's name, run **Status**, then offer that step if the clone is at its point; if it is not, say so and name the step that fits instead.
+Whatever the argument, first check that this clone is one the command can carry. Take the first case that matches:
+
+1. **The setup is already part of the repository**: main's `CLAUDE.md` imports it (`git show main:CLAUDE.md 2>/dev/null | grep -qxF '@CONVENTIONS.md'` succeeds). This is the state after Retire, and in a fresh clone of a repository whose setup has merged. Say that there is nothing left for this command to carry unless Status finds something Retire left behind, and go on.
+2. **Init ran with `--git-ignore`**: an owned exclude line is in place, but there is no snapshot and no setup commit. The setup is already excluded but has no committed form for this command to carry, so say that and stop.
+3. **Init has not run**: no init output in `git status`, no owned exclude lines, no snapshot and no setup commit. Say that and stop: run `/gaffer:init`, without `--git-ignore`, on main first, then `/gaffer:init-state` again.
+
+Otherwise go on.
+
+Given a step's name, run **Status**, then check that step's own *Offer this when* condition, counting the request itself as the user's wish where the condition names one, as Pull's "the user wants main brought up to date" and Park's "about to start the next feature" do. Offer the step if its condition holds. If it does not, say which part fails and name the step Status found instead.
 
 Given no argument, or asked anything else, such as "what state am I in?", run **Status** and answer in this order, briefly:
 
 1. **What this command is for**, in one sentence: it carries `/gaffer:init`'s output in a repository that has not yet agreed to it, until a pull request carrying that output merges.
 2. **Where the clone is now**, as Status found it, and the step that comes next. Offer to run that step, under the ground rules below. If nothing is due, say so.
 3. **The steps**, as the table above, with how to run one directly: `/gaffer:init-state <step>`, for example `/gaffer:init-state park`, and `/gaffer:init-state status` for this report alone.
-
-If there is no sign that init has run in this clone, meaning no init output in `git status`, no owned exclude lines, no snapshot and no setup commit, say that and stop: run `/gaffer:init`, without `--git-ignore`, on main first, then `/gaffer:init-state` again.
 
 ## Ground rules
 
