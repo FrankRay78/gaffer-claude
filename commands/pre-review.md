@@ -7,7 +7,7 @@ Read `CLAUDE.md` for project context, and the conventions as *Repository convent
 
 **Load the `gaffer:tracker` skill with the Skill tool before the first tracker operation.** A line written `tracker: <operation> <arguments>` names an operation that skill says how to carry out on this repository's tracker; it is notation, not a command to run. This command's only operations are the two that read the issue off the branch name for the fix commit.
 
-`/gaffer:pre-review` runs the repository's own review over a pull request before that review is posted, and fixes what it finds while fixing is cheapest. It runs `/gaffer:review-pr --dry-run --with-notes` against the current branch's open pull request, makes **one** fix pass over what that review confirms, pushes the fix once the suite is green, corrects the pull request body where a finding or mechanical note is about the body, and then marks the pull request ready for review if it was a draft. Marking it ready is what starts the repository's usual review, so the posted review then runs on a pull request whose verified findings are already dealt with.
+`/gaffer:pre-review` runs the repository's own review over a pull request before that review is posted, and fixes what it finds while fixing is cheapest. It runs `/gaffer:review-pr --dry-run --with-notes` against the current branch's open pull request, makes **one** fix pass over what that review confirms, pushes the fix once the suite is green or its only failures are ones `/gaffer:verify`'s rule carries on past, corrects the pull request body where a finding or mechanical note is about the body, and then marks the pull request ready for review if it was a draft. Marking it ready is what starts the repository's usual review, so the posted review then runs on a pull request whose verified findings are already dealt with.
 
 It is the stage every chain run ends with, after `/gaffer:raise-pr --draft` ([`docs/chain.md`](../docs/chain.md)), and it runs the same way by hand: to pre-review a pull request you raised yourself, or to finish a draft a failed chain run left open. A pull request that is already ready for review stays as it is — only a draft is marked ready.
 
@@ -17,7 +17,7 @@ It is the stage every chain run ends with, after `/gaffer:raise-pr --draft` ([`d
 
 **Nothing from this review reaches the posted one.** The dry run posts nothing — no review, comment, reply or label — and nothing it found is written to the pull request body, a commit message, a comment or a file the posted review reads. The posted review judges the pull request on what it sees, as verify's hand-off already requires. The one record of what this review found, fixed and left is this command's own report.
 
-**Stop-on-failure is global:** if any step fails, STOP at that step, report it, and run no later step. A stop never marks the pull request ready, and never pushes anything the suite has not passed. Every stop report says what state the working tree is in, whether anything was pushed, and that the pull request is still a draft where it was one.
+**Stop-on-failure is global:** if any step fails, STOP at that step, report it, and run no later step. A stop never marks the pull request ready, and never pushes anything the suite has not passed. The one red run that is not a stop is a failure step 3 carries on past. Every stop report says what state the working tree is in, whether anything was pushed, and that the pull request is still a draft where it was one.
 
 ## Repository conventions
 
@@ -25,7 +25,7 @@ The steps in this file are generic. The conventions they run on live in two file
 
 | Heading | Supplies |
 |---|---|
-| `Build, test and format` | the formatter and the build-and-test command step 3 runs against the fix |
+| `Build, test and format` | the formatter and the build-and-test command step 3 runs against the fix, and the optional single-test command step 3 re-runs a failing test with |
 | `Commit messages` | the commit-message form step 3 uses |
 | `Scratch files` | the git-ignored file step 4 writes a corrected body to |
 
@@ -69,8 +69,8 @@ A section under any other heading is read too, and applied where its text says. 
 
 3. **Verify, commit and push the fix.** If the tree is clean and `git rev-parse HEAD` still equals the starting HEAD from step 0, there is no fix commit: go to step 4. Otherwise — the tree is dirty, or something committed during steps 1–2 — every bullet below runs, and the commit bullet commits whatever is uncommitted:
    - **Format** with the project's formatter (`CONVENTIONS.md` → *Build, test and format*); skip where it names none. A non-zero exit ⇒ STOP. Reason: `formatting failed`.
-   - **Run** the project's build-and-test command. Not green ⇒ STOP, with the failing suite as the reason, and say that the tree holds the fix uncommitted, that nothing was pushed, and that discarding the edits is the recovery — or, where HEAD has moved, resetting to the starting HEAD. Do not commit a red fix.
-   - **Commit** whatever the tree holds with `git add -A`, immediately (skip where nothing is uncommitted), in the project's form (`CONVENTIONS.md` → *Commit messages*) — e.g. `Refs #<N>: apply pre-review findings`, with `#<N>` the issue read off the branch name: `tracker: branch-ref <branch>` yields the branch's reference, and `tracker: ref <that reference>` its mention form, the `#<N>` here. Where the branch carries no reference (`branch-ref` yields none), write no prefix. If either operation fails, drop the prefix the same way, commit, and quote what it reported in the report. The message names no finding.
+   - **Run** the project's build-and-test command. Not green ⇒ follow *When a suite run is not green* in `/gaffer:verify`, read from `${CLAUDE_PLUGIN_ROOT}/commands/verify.md` and not from memory, which re-runs the failing tests and decides from their counts whether to stop or carry on. Where it says the branch, read the branch or the fix: a file the fix changed counts as touched, whether it is among the tree's uncommitted edits or in a commit made since the starting HEAD. Where it carries on, go to the commit. Where it stops, STOP with the `suite failed: …` reason it gives, and say that the tree holds the fix uncommitted, that nothing was pushed, and that discarding the edits is the recovery — or, where HEAD has moved, resetting to the starting HEAD. Do not commit a fix it stops on.
+   - **Commit** whatever the tree holds with `git add -A`, immediately (skip where nothing is uncommitted), in the project's form (`CONVENTIONS.md` → *Commit messages*) — e.g. `Refs #<N>: apply pre-review findings`, with `#<N>` the issue read off the branch name: `tracker: branch-ref <branch>` yields the branch's reference, and `tracker: ref <that reference>` its mention form, the `#<N>` here. Where the branch carries no reference (`branch-ref` yields none), write no prefix. If either operation fails, drop the prefix the same way, commit, and quote what it reported in the report. The message names no finding, and no failure carried on past.
    - **Push** with `git push`. A failed push ⇒ STOP, saying that the fix is committed locally and not pushed.
 
    Do not review the commit you just made.
@@ -85,15 +85,16 @@ Report, in this order:
 
 - The pull request, and whether it was a draft and is now ready.
 - What the review found: the counts of findings by severity, of Minor notes and of mechanical notes, and the risk tier and human-review level it gave.
-- What was fixed: each finding and mechanical note fixed, by `file:line` and claim; the fix commit, and that the suite passed against it; and whether the body was corrected. Or that there was nothing to fix and no commit was added.
+- What was fixed: each finding and mechanical note fixed, by `file:line` and claim; the fix commit, and the suite's result against it: green, or carried on past as the next bullet records; and whether the body was corrected. Or that there was nothing to fix and no commit was added.
+- For any suite run that was not green, stop or carry-on, what *When a suite run is not green* says the report must: each failing test, its count, and whether the branch or the fix touched it or the link was not determined. This report is the only place a failure carried on past is recorded — not the pull request body, a comment, a review or the commit message.
 - What was left: each Minor note, each Pre-existing item, each mechanical note whose fix would fail the no-added-complexity test (step 2), and each mechanical note whose claim did not hold, by `file:line` and claim. This report is the only place they are recorded — do not raise an issue for one, write it to a file, or put it in the pull request.
 - Whether the branch edits `REVIEW.md` (step 1).
 
 **Close the report with the verdict as its last line** — one JSON object on one line, at column 1, nothing else on that line and nothing after it. Exactly one of:
 
-- `{"schema": 1, "outcome": "pre-reviewed", "pr": "<url>"}` — the review ran, every item the table says to fix is fixed and pushed, and the pull request is ready for review.
+- `{"schema": 1, "outcome": "pre-reviewed", "pr": "<url>"}` — the review ran, every item the table says to fix is fixed and pushed over a green suite or one step 3 carried on past, and the pull request is ready for review.
 - `{"schema": 1, "outcome": "failed", "reason": "<short reason>"}` — on any failure.
 
 The schema is [`docs/verdict-schema.md`](../docs/verdict-schema.md) in the plugin (`${CLAUDE_PLUGIN_ROOT}/docs/verdict-schema.md`). Whatever drives the chain reads only what ends the report: nothing may follow the verdict; the `pr` URL must be bare, not an autolink or a markdown link; and nothing else may share the line. A code fence around the verdict is tolerated, a sentence after the fence is not.
 
-Never report `pre-reviewed` over a red suite, an unfixed item the table says to fix, an unpushed commit, or a pull request still a draft.
+Never report `pre-reviewed` over a red suite — save a failure step 3 carried on past, which the report names — an unfixed item the table says to fix, an unpushed commit, or a pull request still a draft.
