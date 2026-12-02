@@ -91,6 +91,8 @@ Every stage's model and effort default to the plugin's own [`defaults/chain.json
 
 Where the file `chain-next.sh` is handed sits inside a git checkout — as the clone's own `.gaffer/chain.json` does — it fetches that checkout's `origin` and reads the file as `origin/main` holds it at the same path, never the copy on disk: a branch an earlier firing left checked out, or an edit left uncommitted, decides nothing, and a broken one stops nothing. It refuses, before anything is selected, when the fetch fails, when `main` has no file at that path, when `main`'s copy is invalid, and when `main`'s `clone` names another checkout than the one the file sits in. A file outside any checkout is read as it stands.
 
+**Where you can't commit the file**, each reader has its own answer. A hand run of `chain.sh` reads `.gaffer/chain.json` from the working tree, or the file `--settings` names; since it refuses a tree `git status` shows changes in, an uncommitted file there must be git-ignored or excluded. The runner reads `origin/main`'s copy for a file inside a checkout, so give it a file outside any checkout, such as `~/.config/gaffer/<repo>.json`. A git-ignored file in the runner's clone cannot work: the runner refuses it because `main` has none, and its reset (`git clean -fdx`) deletes it. That reset also deletes every excluded file, so the setup `/gaffer:init-state` keeps out of git does not survive in a runner's clone: init-state serves hand runs of `chain.sh`, not the runner. A workflow reads `origin/main`'s copy and nothing else, so that a pull request cannot change the model its own review runs on; a repository that carries the workflow can carry the file, or the workflow can pass its own `--model` and `--effort`.
+
 ## Workflow stages
 
 A repository's own workflows — a pull request review, a follow-up round, an answer to an `@claude` mention — take their model and effort from the same rows, so the plugin's file, with the repository's read over it, says what every unattended stage runs on. A workflow runs the plugin's lookup from its checkout, with `origin/main` fetched:
@@ -133,7 +135,7 @@ By default every stage runs under the repository's own permission rules, and a h
    git -C ~/Repos/<repo>-runner config chain-next.dedicated true
    ```
 
-2. Clone this repository beside it, on `main`. Nobody edits it; the scheduler fast-forwards it before each firing.
+2. Clone this repository beside it, on `main`. Nobody edits it; the scheduler fast-forwards it before each firing. In an organisation's repository, clone a mirror the organisation controls instead ([`getting-started.md`](getting-started.md) → *In an organisation's repository*).
 
    ```bash
    git clone https://github.com/FrankRay78/gaffer-claude.git ~/Repos/gaffer-runner

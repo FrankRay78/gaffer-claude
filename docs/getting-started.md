@@ -25,34 +25,42 @@ In a session at the repository root, on whatever branch you like:
 /gaffer:init
 ```
 
-It asks nothing, and needs only `jq` on the path. It writes into the checkout as it stands and commits nothing, so it does not matter which branch is checked out or what else is uncommitted there. What it writes:
+It needs only `jq` on the path. It writes into the checkout as it stands and commits nothing, so the branch checked out and what else is uncommitted there do not matter, save for the *not yet* answer and a setup kept out of git, below. Before it reads the repository it asks two questions:
 
-- **`.claude/settings.json` entries** that enable gaffer and `pr-review-toolkit` for every clone, and put `Bash(chmod:*)` on `permissions.ask`. The `ask` rule is the backstop behind the plugin's `no-chmod` hook: the hook refuses the executable-bit forms with a message naming `bash script.sh`, and the rule catches the forms the hook declines to decide. When gaffer runs from a local checkout (`claude --plugin-dir <checkout>`) rather than a marketplace install, init leaves out the gaffer marketplace and plugin entries and reports them as `skipped:`: a session opened without that `--plugin-dir` would otherwise load the marketplace's gaffer, which may not be the checkout's, as with a clone carrying its own tracker skill ([`tracker.md`](tracker.md)).
+1. **Will the setup be committed in this repository?** *Yes* (the default) leaves what it writes for you to review and commit. *Not yet*, for a repository whose owners have not agreed to gaffer's files or a setup that is for your clone alone, writes the same files and then hands them to `/gaffer:init-state` (below). *Not yet* needs `main` checked out.
+2. **Offer gaffer and `pr-review-toolkit` to everyone who clones this repository?** *No* (the default) writes nothing that enables a plugin for other people. *Yes*, or `/gaffer:init --install-plugins`, adds the entries that do: gaffer's marketplace, as your machine added it, and both plugins enabled. Claude Code then offers that marketplace's code to everyone who trusts the project, so in an organisation's repository read *In an organisation's repository* below first.
+
+With nobody to answer, as in a `claude -p` run, it takes both defaults. What it writes:
+
+- **`.claude/settings.json` entries**: `Bash(chmod:*)` on `permissions.ask` always, and the plugin entries only on a yes to question 2. The `ask` rule is the backstop behind the plugin's `no-chmod` hook: the hook refuses the executable-bit forms with a message naming `bash script.sh`, and the rule catches the forms the hook declines to decide. When gaffer runs from a local checkout (`claude --plugin-dir <checkout>`) rather than a marketplace install, init leaves out the gaffer marketplace and plugin entries even on a yes, and reports them as `skipped:`: a session opened without that `--plugin-dir` would otherwise load the marketplace's gaffer, which may not be the checkout's, as with a clone carrying its own tracker skill ([`tracker.md`](tracker.md)). If `pr-review-toolkit` is not installed for the repository on your machine, the report says so with the command that installs it, since `/gaffer:verify` needs it.
 - **`.claude/scratch/` git-ignored**, since every command writes its working files there.
 - **`.claude/memory/MEMORY.md`**, and **`CLAUDE.md` importing it** and `CONVENTIONS.md` (once there is one), so the memory entries `/gaffer:capture-learnings` writes and the conventions are in every session's context.
 - **A `CONVENTIONS.md` and a `REVIEW.md`** with a section for each template heading the repository already answers: pointers to its CI workflows, scripts and guides, and the build, test and format commands copied word for word from the file that runs them. It writes no principle or decision; a heading with nothing to point at is left out, so the plugin's default applies.
 
 Its report names each file it wrote and the headings it filled, with the files each was filled from. It also lists the states the issue stage and the chain need the tracker to have, as the tracker skill gives them, and says which are missing. It creates none: make the missing ones yourself before the first `/gaffer:reviewissue`, which fails at its last step without them. Read what it wrote with `git status` and `git diff`, check the copied build-and-test command above all, edit anything, and commit it by whatever route the repository takes changes — or discard it.
 
-**To keep it out of git**, run `/gaffer:init --git-ignore`. It writes the same files, and adds each to `.git/info/exclude`, the ignore file that belongs to your clone and is never committed, leaving `.gitignore` alone. `git status` then shows nothing, and nobody else's clone is touched: this is the way to use gaffer in a repository whose owners have not agreed to carry its files. A file git already tracks cannot be hidden that way, so it changes none: where `CLAUDE.md` is tracked the imports go in `CLAUDE.local.md`, and where `.claude/settings.json` is tracked the entries go in `.claude/settings.local.json`, the files Claude Code reads beside them for one clone. A tracked `CONVENTIONS.md` or `REVIEW.md` is not changed either; the report gives the headings it would have gained. Your working tree stays as clean as it was, which matters because `/gaffer:build`, `/gaffer:verify` and the chain refuse a dirty one.
+**If you answered *not yet***, run `/gaffer:init-state` next. Its Exclude step hides init's output from git in your clone only, through `.git/info/exclude` and the clone-local `CLAUDE.local.md` and `.claude/settings.local.json`, and keeps a committed copy of it aside. `git status` then shows nothing and nobody else's clone is touched, which matters because `/gaffer:build`, `/gaffer:verify` and the chain refuse a dirty tree. To offer the setup to the owners later, it adds that copy as the last commit of a finished feature branch, parks it again for the next feature, and retires it once a pull request carrying it merges; a setup kept to your clone for good stops after Exclude. Run with no argument, it says which of those points the clone is at and which step comes next, and it asks before every change. Re-running `/gaffer:init` while init-state carries the setup, on a clean `main`, adds only the headings `CONVENTIONS.md` and `REVIEW.md` lack, and only into the copies git does not see; anywhere else it stops at once and points back at init-state.
 
-**To offer the setup to the owners in a pull request**, run `/gaffer:init` without `--git-ignore`, then `/gaffer:init-state`. It keeps init's output excluded on `main` so the chain starts from a clean tree, adds it as the last commit of a finished feature branch, parks it again for the next feature, and retires it once a pull request carrying it merges. Run with no argument, it says which of those points the clone is at and which step comes next, and it asks before every change.
+Committing plugin entries does not install the plugins for anyone: when the project is opened and trusted, Claude Code fetches the marketplace they name, but each collaborator still runs step 1 once on their machine, and a session before that offers no `/gaffer:` commands.
 
-Committing the settings does not install the plugin for anyone: when the project is opened and trusted, Claude Code fetches the marketplace it names, but each collaborator still runs step 1 once on their machine, and a session before that offers no `/gaffer:` commands.
-
-Run `/gaffer:init` again whenever you like. On a repository already set up it touches nothing that is there, adds what is missing, and says so when nothing is.
+Run `/gaffer:init` again whenever you like, save where the setup is kept out of git, as above. On a repository already set up it touches nothing that is there, adds what is missing, and says so when nothing is.
 
 ### By hand
 
-What `/gaffer:init` adds to `.claude/settings.json`:
+What `/gaffer:init` always adds to `.claude/settings.json`:
+
+```json
+{ "permissions": { "ask": ["Bash(chmod:*)"] } }
+```
+
+And what it adds only with `--install-plugins`, the marketplace as your machine added it:
 
 ```json
 {
   "extraKnownMarketplaces": {
     "gaffer-claude": { "source": { "source": "github", "repo": "FrankRay78/gaffer-claude" } }
   },
-  "enabledPlugins": { "gaffer@gaffer-claude": true, "pr-review-toolkit@claude-plugins-official": true },
-  "permissions": { "ask": ["Bash(chmod:*)"] }
+  "enabledPlugins": { "gaffer@gaffer-claude": true, "pr-review-toolkit@claude-plugins-official": true }
 }
 ```
 
@@ -63,6 +71,14 @@ Then git-ignore `.claude/scratch/`, and add `@CONVENTIONS.md` and `@.claude/memo
 ```
 
 The commands also assume `main` is the default branch and that `git`, `gh` 2.73.0 or later (signed in) and `jq` are on the path. The full list is under *What a repository needs* in the [README](../README.md).
+
+### In an organisation's repository
+
+Gaffer's source is named in up to three places, and each runs its code with the access of whoever or whatever uses it. Unpinned, each follows `FrankRay78/gaffer-claude`'s `main`, a personal account the organisation does not control. Where that matters, mirror the repository into the organisation, advance the mirror deliberately, and name the mirror in each place:
+
+- **The settings entries**, if any (`--install-plugins`). Add the marketplace from the mirror before running `/gaffer:init`, with a ref if you want one (`claude plugin marketplace add <org>/gaffer-claude#<tag-or-commit>`): init copies the source exactly as your machine added it. Its report says when the source is unpinned.
+- **Workflows** that load gaffer, as [`unattended.md`](unattended.md) → *In CI* shows: clone the mirror, or pin a full commit SHA, in the step that loads it; a tag in a repository the organisation does not control can be moved. That clone's `chain/stage-flags.sh` is what picks each stage's model.
+- **The runner's plugin clone** ([`chain.md`](chain.md) → *Setting it up*, step 2): clone the mirror. The runner runs only from that clone's `main`, level with its `origin`, so the mirror's `main` is the pin.
 
 ## 3. Run the issue stage on an idea
 

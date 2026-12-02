@@ -25,7 +25,7 @@ Commands are typed as `/gaffer:<name>`. Each command's prompt under [`commands/`
 
 | Command | What it does | Unattended? |
 |---|---|---|
-| `init` | Sets a repository up from what it already contains: settings, git-ignore line, `CLAUDE.md` imports, and a `CONVENTIONS.md` and `REVIEW.md` pointing at its own files, written into the checkout as it stands for you to commit or discard. With `--git-ignore`, kept out of git in that clone. Re-run, it reports what is missing. | Yes |
+| `init` | Sets a repository up from what it already contains: settings, git-ignore line, `CLAUDE.md` imports, and a `CONVENTIONS.md` and `REVIEW.md` pointing at its own files, written into the checkout as it stands for you to commit or discard. First asks whether the setup will be committed here (*not yet* hands it to `init-state`) and whether to offer gaffer and `pr-review-toolkit` to every clone (`--install-plugins`). Re-run, it reports what is missing. | Yes — with nobody to answer, it takes the defaults: commit here, offer no plugin |
 | `init-state` | Carries `init`'s output in a repository whose owners have not yet agreed to it: keeps it excluded on `main` so the chain starts from a clean tree, adds it as the last commit of a finished feature branch, parks it again for the next feature, and retires it once a pull request carrying it merges. With no argument, explains itself, says which of these points the clone is at and offers the step that comes next. | No — asks before every change; only the read-only status runs with nobody to answer |
 | `draftissue` | Turns an idea, a document, a backlog item or an old issue into a needs-first GitHub issue and raises it. | No — discusses open decisions |
 | `reviewissue` | Reviews an issue before building: posts the gaps and a recommendation for each as an inline-answerable comment, labels it `needs answers`. | Yes, given an issue number |
@@ -54,14 +54,14 @@ claude plugin marketplace add FrankRay78/gaffer-claude
 claude plugin install gaffer@gaffer-claude
 ```
 
-To enable it for every clone of a repository, commit this to its `.claude/settings.json`. It enables the plugin and fetches the marketplace once the project is trusted; it does not install it, so each machine still runs the `install` above once:
+Optionally, to offer it to everyone who clones a repository, commit this to the repository's `.claude/settings.json`; `/gaffer:init --install-plugins` writes it, with the marketplace as your machine added it. Claude Code then offers the plugins once the project is trusted; it does not install them, so each machine still runs the `install` above once. It shares the marketplace owner's code with every clone, so in an organisation's repository, point it at a mirror the organisation controls, pinned to a ref ([`docs/getting-started.md`](docs/getting-started.md) → *In an organisation's repository*):
 
 ```json
 {
   "extraKnownMarketplaces": {
     "gaffer-claude": { "source": { "source": "github", "repo": "FrankRay78/gaffer-claude" } }
   },
-  "enabledPlugins": { "gaffer@gaffer-claude": true }
+  "enabledPlugins": { "gaffer@gaffer-claude": true, "pr-review-toolkit@claude-plugins-official": true }
 }
 ```
 
