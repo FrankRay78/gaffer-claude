@@ -110,6 +110,32 @@ read_settings() {
     || die "refused — $f names pre_review, a setting that no longer exists: every chain run includes the pre-review, so remove the key. Nothing was run."
   unknown=$(jq -r 'keys - ["clone", "writers", "labels", "stages", "skip_permissions", "state_dir"] | .[]' <<<"$s" | paste -sd' ')
   [ -z "$unknown" ] || die "refused — $f names a setting this runner does not know: $unknown. Nothing was run."
+  # The chain's stage rows, checked as chain.sh checks them: each is the plugin's row in
+  # defaults/chain.json with the file's read over it, and the plugin's names are the stages there
+  # are. chain.sh refuses a row it cannot run on only once a firing has selected an issue and reset
+  # the clone, where report mode would never reach it.
+  local plugin_file="$PLUGIN_ROOT/defaults/chain.json" plugin stage
+  plugin=$(jq -c 'if type == "object" and (.stages | type) == "object" then .stages else error("x") end' "$plugin_file" 2>/dev/null) \
+    || die "refused — the plugin's $plugin_file is missing, or not a JSON object with \"stages\" as an object. Nothing was run."
+  # Checked whole, as chain.sh checks it, before the repository's rows are read over it: a row
+  # the plugin leaves incomplete is refused even where this file would cover it.
+  unknown=$(jq -r 'to_entries[] | select((.value | type) != "object" or (.value.model | type) != "string" or (.value.model | length) == 0 or ((.value.effort | IN("low", "medium", "high", "xhigh", "max")) | not)) | .key' <<<"$plugin" | paste -sd' ')
+  [ -z "$unknown" ] || die "refused — the plugin's $plugin_file does not give these stages a model and an effort: $unknown. Nothing was run."
+  for stage in build verify raise-pr pre-review; do
+    jq -e --arg st "$stage" 'has($st)' <<<"$plugin" >/dev/null || die "refused — the plugin's $plugin_file has no stages.$stage row. Nothing was run."
+  done
+  jq -e '.stages == null or (.stages | type) == "object"' <<<"$s" >/dev/null 2>&1 \
+    || die "refused — in $f, \"stages\" is not an object. Nothing was run."
+  unknown=$(jq -r --argjson p "$plugin" '(.stages // {}) | keys - ($p | keys) | .[]' <<<"$s" | paste -sd' ')
+  [ -z "$unknown" ] || die "refused — in $f, \"stages\" names no such stage: $unknown. Nothing was run."
+  for stage in build verify raise-pr pre-review; do
+    jq -e --arg st "$stage" --argjson p "$plugin" '
+      (if (.stages // {} | has($st)) | not then $p[$st]
+       elif (.stages[$st] | type) == "object" and ($p[$st] | type) == "object" then $p[$st] * .stages[$st]
+       else .stages[$st] end)
+      | type == "object" and (.model | type == "string" and length > 0) and (.effort | IN("low", "medium", "high", "xhigh", "max"))' <<<"$s" >/dev/null 2>&1 \
+      || die "refused — in $f, over the plugin's $plugin_file, stages.$stage must come to a non-empty model and an effort of low, medium, high, xhigh or max. Nothing was run."
+  done
   CLONE=$(jq -r 'if (.clone | type) == "string" and (.clone | length) > 0 then .clone else error("x") end' <<<"$s" 2>/dev/null) \
     || die "refused — $f must name the runner's dedicated clone as \"clone\"; nothing was run."
   CLONE=$(expand_home "$CLONE")
@@ -336,7 +362,7 @@ park() {
     if [ "$rc" = "$CHAIN_USAGE_LIMIT_EXIT" ]; then
       body+=$'\n'"The chain stopped because the Claude usage limit was reached, not because anything is wrong with the issue or the pull request."
     fi
-    body+=$'\n'"The runner never builds an issue that has an open pull request, so removing the \`$PARKED_LABEL\` label alone will not rebuild it. Either finish the pull request by hand — check out its branch, fix what stopped the run, and run \`/gaffer:pre-review\`, which marks a draft ready — or close it, delete its branch, and remove the label to have the runner build this issue again from scratch."
+    body+=$'\n'"The runner never builds an issue that has an open pull request, so removing the \`$PARKED_LABEL\` label alone will not rebuild it. Either finish the pull request by hand — check out its branch, fix what stopped the run, commit and push any fix you make to its branch, then run \`/gaffer:pre-review\`, which marks a draft ready — or close it, delete its branch, and remove the label to have the runner build this issue again from scratch."
   elif [ "$rc" = "$CHAIN_USAGE_LIMIT_EXIT" ]; then
     # Nothing to diagnose, so the comment says so first: a usage-limit stop and a genuine failure
     # would otherwise park identically, and the maintainer would read the transcript to tell them

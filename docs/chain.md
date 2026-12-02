@@ -1,6 +1,6 @@
 # The chain
 
-Two scripts under [`chain/`](../chain/) take an issue from a clean `main` to an open pull request with nobody watching: `chain.sh` runs the build stages for one named issue, and `chain-next.sh` picks the next ready issue and runs the chain against it from a timer. A third, `chain-local.sh`, is for running by hand where neither CI review nor a runner is set up: the chain for one issue, then `/gaffer:review-pr` on the pull request it opened. They are run from a checkout of this repository, not from the installed plugin: each loads the stage commands from the checkout it sits in, so the script reading a verdict and the command writing it always come from one commit.
+Two scripts under [`chain/`](../chain/) take an issue from a clean `main` to an open pull request with nobody watching: `chain.sh` runs the build stages for one named issue, and `chain-next.sh` picks the next ready issue and runs the chain against it from a timer. Where no CI review is set up, run `chain.sh`, then `/gaffer:review-pr` on the pull request it opened, for a reviewed pull request by hand. They are run from a checkout of this repository, not from the installed plugin: each loads the stage commands from the checkout it sits in, so the script reading a verdict and the command writing it always come from one commit.
 
 ## `chain.sh` — one issue
 
@@ -20,11 +20,11 @@ It needs `git`, `claude`, `gh`, `jq` and `timeout` on the path, with `claude` an
 
 Every chain run reviews its own pull request with the repository's own review before anyone is asked to read it. `raise-pr` opens the pull request as a draft (`/gaffer:raise-pr --draft <issue>`), and a fourth stage, `/gaffer:pre-review`, runs `/gaffer:review-pr --dry-run --with-notes` against it, fixes once what that review confirms, and marks the pull request ready. Marking it ready is what starts the repository's usual review, which then reads a pull request whose verified findings are already dealt with. No setting turns the stage off; a settings file that still names `pre_review`, the opt-in it once had, is refused.
 
-- **What is fixed:** every Critical and Major finding the dry run confirms and every mechanical note it raises whose fix adds no complexity likely to cause further findings, each in one commit pushed to the pull request after the formatter and the build-and-test command pass against it; and a finding or mechanical note about the pull request body, in the body. An item about the pull request's title is dropped: not fixed, not named in the report, and never a failure. A pre-review with nothing to fix adds no commit.
+- **What is fixed:** every Critical and Major finding the dry run confirms and every mechanical note it raises whose fix adds no complexity likely to cause further findings, each in one commit pushed to the pull request after the formatter and the build-and-test command pass against it, or after a failure that `/gaffer:verify`'s rule carries on past — one that did not reproduce in a test file neither the branch nor the fix touched, or whose file the output did not show, which the stage's report names and nothing else does; and a finding or mechanical note about the pull request body, in the body. An item about the pull request's title is dropped: not fixed, not named in the report, and never a failure. A pre-review with nothing to fix adds no commit.
 - **What is left:** Minor notes, which need the author's judgement; mechanical notes whose fix would add such complexity; and anything the review tags Pre-existing, which the branch did not cause. Each is named in the stage's report and carried nowhere else — not to the pull request, and not to the posted review, which judges the pull request on what it sees.
 - **It runs once.** The fix is not reviewed again here; the posted review reads it.
 - **Nothing is posted** by the dry run: no review, comment, reply or label.
-- **On failure** — a finding the fix pass cannot fix, a suite that fails after the fix, a push or `gh` call that fails — nothing failing is pushed, the pull request stays a draft, and the chain stops at `[4/4] pre-review` naming the cause. The runner parks the issue with a comment naming the open draft, and says what to do with it: finish it by hand (fix what stopped the run on its branch, then run `/gaffer:pre-review`, which marks it ready), or close it, delete its branch and remove the label to rebuild. Removing the label alone does not rebuild it, because the runner never builds an issue with an open pull request.
+- **On failure** — a finding the fix pass cannot fix, a suite that fails after the fix and is not carried on past, a push or `gh` call that fails — nothing failing is pushed, the pull request stays a draft, and the chain stops at `[4/4] pre-review` naming the cause. The runner parks the issue with a comment naming the open draft, and says what to do with it: finish it by hand (check out its branch, fix what stopped the run, commit and push any fix you make to its branch, then run `/gaffer:pre-review`, which marks it ready), or close it, delete its branch and remove the label to rebuild. Removing the label alone does not rebuild it, because the runner never builds an issue with an open pull request.
 
 `/gaffer:pre-review` runs by hand too, against the current branch's open pull request: it marks the pull request ready only if it was a draft.
 
@@ -36,7 +36,7 @@ Every stage's reply carries the tokens and API cost of its run, and the chain re
 
 - **Printed on every run that started a stage.** As the run ends, success or failure, the chain prints the table above its closing lines.
 - **Written to the pull request once it exists.** Where raise-pr opened a pull request, the chain adds the rows to the cost footer at the end of its description, once, after the last stage that ran: after the pre-review's own edits to the description, and on the open draft when the pre-review fails. No setting turns it off.
-- **Written only to a pull request confirmed as this run's.** raise-pr's verdict names the pull request, and a model wrote it, so the chain writes the footer only when that pull request is on origin's repository, under its current name, and is the one `gh` finds there for the checked-out branch, the rule `chain-local.sh` applies before it reviews. If the pre-review's verdict names a different pull request, the footer goes on neither. Where no write is made, the output says why, and the printed table is the only record.
+- **Written only to a pull request confirmed as this run's.** raise-pr's verdict names the pull request, and a model wrote it, so the chain writes the footer only when that pull request is on origin's repository, under its current name, and is the one `gh` finds there for the checked-out branch. If the pre-review's verdict names a different pull request, the footer goes on neither. Where no write is made, the output says why, and the printed table is the only record.
 - **Nothing is written to GitHub before then.** A chain that stops at build, verify or raise-pr prints the table and writes nothing.
 - **A failed write fails nothing.** The run's outcome and exit code are what the stages made them; the output says the costs went unrecorded, and the table printed above it is their record.
 
@@ -58,22 +58,6 @@ bash /path/to/gaffer-claude/chain/pr-cost-footer.sh <pull-request-url> --series 
 
 Footers written by an earlier copy of this script are read and added to as they stand. Whether a round is worth a row — that a review actually posted — is the calling workflow's to check before it calls.
 
-## `chain-local.sh` — one issue to a reviewed pull request, by hand
-
-```bash
-bash /path/to/gaffer-claude/chain/chain-local.sh [--dry-run] [--review-dry-run] [--skip-permissions] [--settings <file>] <issue>
-```
-
-For a repository with no CI review and no runner: started by hand against one confirmed issue, from the same place and with the same prerequisites as `chain.sh`. It runs `chain.sh` unchanged with the options and the issue it was given and, only when the chain ends on `chain: done — <pull request>`, runs `/gaffer:review-pr <pull request>` as one more headless stage, loaded from the same checkout. That is build → verify → raise-pr --draft → pre-review → review-pr: the posted review reads a pull request whose dry-run findings are already fixed.
-
-- **A chain failure is the chain's.** Its output, closing lines and exit code pass through, 75 and 78 included, and no review runs.
-- **Only this branch's pull request, on origin's repository, is reviewed.** The pull request the chain names must be on origin's repository under its current name, where `raise-pr` opens it, and must be the one `gh` finds there for the checked-out branch. Otherwise no review runs, the closing line says which check refused it, and the exit code is 1, as it is when the chain's closing line names no pull request. The name comes from a model's verdict, and the review posts under your account. Every pull request call names origin's repository, so a fork clone is not sent to its upstream.
-- **The review is checked on GitHub.** `review-pr` writes no verdict, so the stage succeeds only on one more review than before it started that meets the post-condition [`unattended.md`](unattended.md) states for review-pr — marked `<!-- review-pr -->`, carrying the `Risk tier:` line — and is also by the account `gh` is signed in as, submitted rather than pending, and on the head commit as read before the review started. A review someone else posts meanwhile does not count. A review that exits cleanly having posted nothing fails, as does one claude reports as an error, a reply that is not JSON, or a stall; the usage limit exits 75, quoting the limit's reset wording where the reply gives one. A failure leaves the pull request open as the chain raised it, and the closing line names it and the `claude --resume <id>` or `/gaffer:review-pr <pull request>` that continues the review — with `--dry-run` after a `--review-dry-run`, so copying it posts nothing either.
-- **The review's cost joins the chain's.** Once the review is confirmed posted, a `PR Review` row with its figures is added to the cost footer the chain wrote. A `--review-dry-run` adds none, and a write that fails is said so and fails nothing.
-- **It posts under your `gh` account**, as `review-pr` run by hand does. `--review-dry-run` has the review print what it would post and post nothing, and the closing line says so; `--dry-run` prints the chain's dry run, then the review it would run, and starts nothing.
-- **The review stage runs as the chain's stages do**: on `CHAIN_MODEL`, else `opus`, at high effort, within `CHAIN_STAGE_TIMEOUT` seconds, else 2h. The settings file's `stages` has no row for it. `--skip-permissions`, or `skip_permissions: true` in the settings file, applies to it too; without either, the review needs its `gh` calls allowed as any headless stage does ([`unattended.md`](unattended.md)).
-- **Where CI also reviews, the pull request is reviewed twice.** The pre-review marks the pull request ready, which starts the repository's own review in CI, and this script then posts a second one from your machine: two posted reviews of the same commit, and a second review's model time, on top of the pre-review's dry run. Nothing here detects a CI review and skips its own. In such a repository `chain.sh` alone ends in a reviewed pull request.
-
 ## The settings file
 
 `chain.sh` and `chain-next.sh` read one JSON file in the repository they run for, conventionally `.gaffer/chain.json`, committed so a change to it is reviewed. Everything in it has a default except the two things that make the runner safe to leave alone:
@@ -84,28 +68,43 @@ For a repository with no CI review and no runner: started by hand against one co
   "writers": ["User:octocat"],
   "labels": { "ready": "ready", "parked": "parked" },
   "stages": {
-    "build": { "model": "opus", "effort": "high" },
-    "verify": { "model": "opus", "effort": "high" },
-    "raise-pr": { "model": "opus", "effort": "medium" },
-    "pre-review": { "model": "opus", "effort": "high" }
+    "build": { "effort": "max" },
+    "review-followup": { "model": "<model>", "effort": "medium" }
   },
   "skip_permissions": false,
   "state_dir": "~/.local/state/gaffer-chain/my-repo-runner"
 }
 ```
 
+Every stage's model and effort default to the plugin's own [`defaults/chain.json`](../defaults/chain.json), the one place they are named, which gives every stage both. A repository names only what it changes: a row, or one field of a row, in its own `stages` is read over the plugin's, and a stage it leaves out runs on the plugin's row. With no settings file at all, every stage runs on the plugin's rows.
+
 | Key | Read by | Default | Meaning |
 |---|---|---|---|
 | `clone` | runner | none — required | The runner's dedicated clone of the repository, where the destructive reset runs. `~/` is the user's home. |
 | `writers` | runner | none — required | The accounts whose issues may be built, as `<Type>:<login>` the way GitHub's GraphQL names them. An issue that anyone else raised, edited, retitled, last labelled ready, or commented on is skipped; the runner's own comments, such as a park comment, do not count, so its account need not be listed. List no account an agent acts as when it reads text other people can write — the Claude app's `Bot:claude`, which `@claude` runs as, is one, and so is the bot a CI workflow posts as — because an issue it writes or labels would be built unread. So an issue `@claude` has commented on, edited or labelled, or one a workflow confirmed, is skipped: confirm issues meant for the chain by hand, keep `@claude` off them, or raise a fresh issue. The runner reads its own login with `gh api user`, so `gh` must be signed in as a user account; an app or Actions token is refused. With none named, no issue is ever built, which is what keeps a runner on a public repository from building a stranger's issue. |
 | `labels.ready`, `labels.parked` | runner | `ready`, `parked` | The opt-in label the runner selects on, and the one it applies when a run fails. `ready` is what `/gaffer:confirmissue` applies, so the default queues every confirmed issue; name another to confirm and queue separately. |
-| `stages.<stage>.model`, `.effort` | chain | `opus` and `high` for build, verify and pre-review, `opus` and `medium` for raise-pr | Each stage's model and reasoning effort. A command run by hand keeps the session's model; these bind only the chain. |
+| `stages.<stage>.model`, `.effort` | chain, runner, workflows | the stage's row in the plugin's `defaults/chain.json` | Each stage's model and reasoning effort, read over the plugin's row field by field. The stages are the ones the plugin's file names: the chain's four and the stages a workflow starts — `review-pr`, `review-followup`, `claude-mention`, `reviewissue`, `reviewissue-refine` and `confirmissue`. Any other name is refused as a typo. A row that leaves a stage without a non-empty string model, or with an effort other than `low`, `medium`, `high`, `xhigh` or `max`, is refused, as is a plugin file that does not give every stage it names both, or lacks one of the chain's four: `chain.sh` exits 78 before any stage, the runner refuses before it selects an issue, and a workflow's lookup fails with nothing on stdout. Unlike `skip_permissions` and `labels`, `null` here does not mean the default: a row or field set to `null` or `false` replaces the plugin's and is refused, so delete the key to keep the plugin's value. A workflow reads its row with `stage-flags.sh` (*Workflow stages*). A command run by hand keeps the session's model; these bind only unattended runs. |
 | `skip_permissions` | chain, runner | `false` | Whether every stage runs with permissions skipped, as `--skip-permissions` does; the option can switch the skip on but not off. See *Permissions*. |
 | `state_dir` | runner | `$XDG_STATE_HOME/gaffer-chain/<clone name>`, or `~/.local/state/…` | Where the runner keeps its lock and `logs/`, outside the clone. Per clone, so two repositories on one machine never share a lock or mix logs. |
 
-`chain.sh` reads only `stages` and `skip_permissions`, from `.gaffer/chain.json` in the current directory when it exists or from `--settings <file>`; without either it runs on the defaults. Both scripts refuse a file that names `pre_review`, a key that no longer exists, and say so. `chain-next.sh` is handed the file and refuses it when a required key is missing, a value has the wrong shape, or a key is one it does not know — a misspelt key would otherwise be a silently applied default.
+`chain.sh` reads only `stages` and `skip_permissions`, and of `stages` only the rows of its four stages, though it refuses a name it does not know; from `.gaffer/chain.json` in the current directory when it exists or from `--settings <file>`; without either it runs on the plugin's rows, with permissions not skipped. `--dry-run` names each stage's model and effort and the file or files they came from, and refuses what a real run would. Both scripts refuse a file that names `pre_review`, a key that no longer exists, and say so. `chain-next.sh` is handed the file and refuses it when a required key is missing, a value has the wrong shape, or a key is one it does not know — a misspelt key would otherwise be a silently applied default. It checks the chain's four `stages` rows, over the plugin's, as `chain.sh` does, so a file the chain would refuse is refused before anything is selected, in report mode too.
 
 Where the file `chain-next.sh` is handed sits inside a git checkout — as the clone's own `.gaffer/chain.json` does — it fetches that checkout's `origin` and reads the file as `origin/main` holds it at the same path, never the copy on disk: a branch an earlier firing left checked out, or an edit left uncommitted, decides nothing, and a broken one stops nothing. It refuses, before anything is selected, when the fetch fails, when `main` has no file at that path, when `main`'s copy is invalid, and when `main`'s `clone` names another checkout than the one the file sits in. A file outside any checkout is read as it stands.
+
+## Workflow stages
+
+A repository's own workflows — a pull request review, a follow-up round, an answer to an `@claude` mention — take their model and effort from the same rows, so the plugin's file, with the repository's read over it, says what every unattended stage runs on. A workflow runs the plugin's lookup from its checkout, with `origin/main` fetched:
+
+```bash
+args=$(bash "$GAFFER/chain/stage-flags.sh" review-pr)   # prints --model <model> --effort <effort>
+```
+
+and passes what it prints to claude ahead of its other flags. `$GAFFER` is the clone of the plugin's `main` the workflow already loads its commands from.
+
+- **Main's copy is read**, never the checkout's: `.gaffer/chain.json` as `origin/main` holds it, over the plugin's `defaults/chain.json` from the trusted clone. A pull request that edits or adds the file does not change the model its own review runs on; the change takes effect on merge.
+- **The plugin's row stands in** for a stage `main`'s file has no row for, and for a field a row leaves out, and for every stage when `main` has no file.
+- **A row claude could not run on stops it.** A row without a non-empty `model` and an `effort` of `low`, `medium`, `high`, `xhigh` or `max`, a stage the plugin's file does not name, a plugin file that is missing or malformed, and a checkout with no `origin/main` each fail with nothing on stdout and a message naming the stage or the file, so the workflow stops before claude starts rather than run on whatever claude's default is.
+- **The stage names** are the ones *The settings file* lists. A workflow may look up any of them; `chain.sh` refuses a file naming any other.
 
 ## `chain-next.sh` — the runner
 
@@ -123,7 +122,7 @@ The runner never merges, never pushes and never deletes anything on GitHub; only
 
 By default every stage runs under the repository's own permission rules, and a headless session denies anything they do not allow — silently, so a stage can carry on degraded and still report success ([`unattended.md`](unattended.md)). Most repositories' rules do not allow a build, so an unattended runner will want `skip_permissions: true` (or `--skip-permissions` on the chain), which runs every stage with `--dangerously-skip-permissions`: nothing is refused, including a write to any path the user can reach or a command that leaves the clone. Opt in only where that is contained: a clone used by nothing else, a machine or account set aside for the runner — a container or a VM is the right unit — credentials that reach only what the chain must push and comment on, and `writers` naming only accounts you trust to write an issue the chain will build unread. The chain reads the opt-in from the settings file; for the runner, that is the file as `origin/main` holds it, fetched at the start of every firing, so it changes only by a reviewed pull request: an edit on a branch the previous firing left checked out is not read.
 
-**A committed `true` applies to every checkout, not only the runner's.** `chain.sh` and `chain-local.sh` read the key from `.gaffer/chain.json` whenever it is present, so once the committed file says `true`, every hand run of either script in any checkout of the repository skips permissions for every stage — a maintainer's own working copy too, on a machine that is not contained. Nothing announces it but the `permissions:` line of `--dry-run`, so check that line before a hand run. `--skip-permissions` cannot switch the skip off; to run by hand under the repository's own rules, name a settings file without the key — `--settings <file>` holding `{}`, or a copy of `.gaffer/chain.json` with `skip_permissions` removed.
+**A committed `true` applies to every checkout, not only the runner's.** `chain.sh` reads the key from `.gaffer/chain.json` whenever it is present, so once the committed file says `true`, every hand run of it in any checkout of the repository skips permissions for every stage — a maintainer's own working copy too, on a machine that is not contained. Nothing announces it but the `permissions:` line of `--dry-run`, so check that line before a hand run. `--skip-permissions` cannot switch the skip off; to run by hand under the repository's own rules, name a settings file without the key — `--settings <file>` holding `{}`, which leaves every stage on the plugin's rows, or a copy of `.gaffer/chain.json` with `skip_permissions` removed.
 
 ## Setting it up
 
@@ -140,7 +139,7 @@ By default every stage runs under the repository's own permission rules, and a h
    git clone https://github.com/FrankRay78/gaffer-claude.git ~/Repos/gaffer-runner
    ```
 
-3. Commit the settings file to the repository's `main`, with `clone` and `writers` at least. Each firing fetches the clone's `origin` and reads the file as `origin/main` holds it, whatever branch the clone was left on, so a change takes effect at the first firing that starts after it merges. Create the runner's parked label once, unless it exists already:
+3. Commit the settings file to the repository's `main`, with `clone` and `writers` at least, and a `stages` row for any stage whose model or effort should differ from the plugin's. Each firing fetches the clone's `origin` and reads the file as `origin/main` holds it, whatever branch the clone was left on, so a change takes effect at the first firing that starts after it merges. Create the runner's parked label once, unless it exists already:
 
    ```bash
    gh label create parked --description "An unattended run stopped on this issue; remove to retry"
@@ -172,4 +171,4 @@ To retry a parked issue, remove the label. To finish a parked attempt instead of
 
 ## Tests
 
-`bash chain/chain.tests.sh`, `bash chain/chain-next.tests.sh`, `bash chain/chain-local.tests.sh` and `bash chain/pr-cost-footer.tests.sh`, all run by CI. They use a stub `claude`, a stub `gh` and throwaway repositories under a temp directory, so no model is called, nothing reaches GitHub and your checkout is untouched. The chain matrix is the specification of how a verdict is read; the runner matrix, of what is selected and what a failure leaves behind; the local matrix, of when the hand-run wrapper reviews and which reviews count as posted; the footer matrix, of what a pull request's cost footer says once rows are added to it.
+`bash chain/chain.tests.sh`, `bash chain/chain-next.tests.sh`, `bash chain/stage-flags.tests.sh` and `bash chain/pr-cost-footer.tests.sh`, all run by CI. They use a stub `claude`, a stub `gh` and throwaway repositories under a temp directory, so no model is called, nothing reaches GitHub and your checkout is untouched. The chain matrix is the specification of how a verdict is read; the runner matrix, of what is selected and what a failure leaves behind; the lookup matrix, of which row a workflow stage runs on, and that the plugin's `defaults/chain.json` is the one place a model or an effort is named; the footer matrix, of what a pull request's cost footer says once rows are added to it.

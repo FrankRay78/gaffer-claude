@@ -171,6 +171,19 @@ jobs:
           chmod -R a-w "$RUNNER_TEMP/gaffer"
           echo "dir=$RUNNER_TEMP/gaffer" >> "$GITHUB_OUTPUT"
 
+      # The model and effort come from the defaults/chain.json of gaffer loaded from its main above,
+      # with main's .gaffer/chain.json read over it, through gaffer's lookup: main's copies, not the
+      # pull request's, so a change to any of them takes effect on merge, not on its own pull
+      # request. A row claude could not run on fails here, before claude starts (docs/chain.md →
+      # *Workflow stages*).
+      - name: Look up this stage's model
+        id: model
+        if: steps.guard.outputs.skipped != 'true'
+        run: |
+          set -euo pipefail
+          args=$(bash "${{ steps.gaffer.outputs.dir }}/chain/stage-flags.sh" review-followup)
+          echo "args=$args" >> "$GITHUB_OUTPUT"
+
       # The sandbox the agent step's scrub runs each subprocess in, and socat, through which its
       # network goes. Ubuntu's runner image stops an
       # unprivileged process making a user namespace, which bubblewrap needs, so that is lifted
@@ -216,7 +229,7 @@ jobs:
           allowed_bots: 'claude'
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
-          claude_args: '--model opus --effort high --permission-mode default --plugin-dir ${{ steps.gaffer.outputs.dir }} --add-dir ${{ steps.gaffer.outputs.dir }} --allowedTools "Read,Glob,Grep,Edit(./ci-scratch/*.json),Edit(./ci-scratch/*.md),Agent,Bash(mkdir:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git rev-parse:*),Bash(git merge-base:*),Bash(git remote get-url:*),Bash(gh repo view:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh issue view:*),Bash(gh api:*)" --disallowedTools "Bash(git *--output*),Read(//proc/**)"'
+          claude_args: '${{ steps.model.outputs.args }} --permission-mode default --plugin-dir ${{ steps.gaffer.outputs.dir }} --add-dir ${{ steps.gaffer.outputs.dir }} --allowedTools "Read,Glob,Grep,Edit(./ci-scratch/*.json),Edit(./ci-scratch/*.md),Agent,Bash(mkdir:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git rev-parse:*),Bash(git merge-base:*),Bash(git remote get-url:*),Bash(gh repo view:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh issue view:*),Bash(gh api:*)" --disallowedTools "Bash(git *--output*),Read(//proc/**)"'
           prompt: |
             Run a follow-up review round on pull request #${{ env.PR_NUMBER }} in repository ${{ github.repository }}. The default branch is `main`.
 

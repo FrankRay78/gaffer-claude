@@ -201,11 +201,12 @@ new_case() {
   export STUB_DIR="$d/stub"
   ORIGIN="$d/origin.git"; SEED="$d/seed"; CLONE="$d/runner"; OTHER="$d/interactive"; STATE="$d/state"
   GAFFER_ORIGIN="$d/gaffer-origin.git"; GAFFER_SEED="$d/gaffer-seed"; GAFFER="$d/gaffer"; SETTINGS="$d/chain.json"
-  mkdir -p "$STUB_DIR" "$SEED" "$GAFFER_SEED/.claude-plugin" "$GAFFER_SEED/chain"
+  mkdir -p "$STUB_DIR" "$SEED" "$GAFFER_SEED/.claude-plugin" "$GAFFER_SEED/chain" "$GAFFER_SEED/defaults"
   git init -q --bare -b main "$GAFFER_ORIGIN"
   git init -q -b main "$GAFFER_SEED"
   git -C "$GAFFER_SEED" remote add origin "$GAFFER_ORIGIN"
   echo '{"name": "gaffer"}' > "$GAFFER_SEED/.claude-plugin/plugin.json"
+  cp "$HERE/../defaults/chain.json" "$GAFFER_SEED/defaults/chain.json"
   cp "$RUNNER" "$GAFFER_SEED/chain/chain-next.sh"
   cp "$SB/stub-chain.sh" "$GAFFER_SEED/chain/chain.sh"
   commit_all "$GAFFER_SEED" "plugin v1"
@@ -252,6 +253,8 @@ start_of() { grep "^$2=" "$STUB_DIR/start-$1" | cut -d= -f2-; }
 # Everything about a checkout a firing could change: commit, branch, tree (ignored files too),
 # and every local branch.
 checkout_state() { git -C "$1" rev-parse HEAD; git -C "$1" rev-parse --abbrev-ref HEAD; git -C "$1" status --porcelain --ignored; git -C "$1" for-each-ref --format='%(refname) %(objectname)' refs/heads; }
+# What the comment has a maintainer do before running /gaffer:pre-review.
+before_pre_review() { local c; c=$(cat "$1"); printf '%s' "${c%%/gaffer:pre-review*}"; }
 labels_of() { jq -r --argjson n "$1" '.[] | select(.number == $n) | .labels | join(",")' "$STUB_DIR/issues.json"; }
 origin_main() { git -C "$ORIGIN" rev-parse main; }
 
@@ -475,6 +478,8 @@ ok "the issue is parked at the pre-review, with its reason" '[ "$RC" != 0 ] && [
 ok "the comment names the open draft" 'grep -qF "https://github.com/o/r/pull/108 is open from \`feature/8-work\`" "$STUB_DIR/comment-8.txt"'
 ok "and does not call its branch one with no open pull request" '! grep -qF "has no open pull request" "$STUB_DIR/comment-8.txt"'
 ok "and says un-parking alone will not rebuild it: finish the draft by hand, or close it and remove the label" 'grep -qF "removing the \`parked\` label alone will not rebuild it" "$STUB_DIR/comment-8.txt" && grep -qF "/gaffer:pre-review" "$STUB_DIR/comment-8.txt" && grep -qF "or close it, delete its branch, and remove the label" "$STUB_DIR/comment-8.txt" && ! grep -qF "Remove the \`parked\` label to have the runner build this issue again" "$STUB_DIR/comment-8.txt"'
+# SCENARIO: finishing a parked draft by hand
+ok "and its steps to finish the draft commit and push the fix to its branch before running pre-review, which needs a clean tree at the pull request's head" 'grep -qF "commit and push any fix you make to its branch" <<<"$(before_pre_review "$STUB_DIR/comment-8.txt")"'
 ok "the draft and its branch are left on GitHub" '[ "$(jq length "$STUB_DIR/prs.json")" = 1 ] && git -C "$ORIGIN" rev-parse -q --verify refs/heads/feature/8-work >/dev/null'
 unpark 8
 fire
@@ -497,6 +502,7 @@ issues '[{"number":8,"state":"OPEN","labels":["ready"]}]'
 echo 75 > "$STUB_DIR/draft-then-fail-8"
 fire
 ok "a usage-limit stop at the pre-review says so, and still names the draft's way on" 'grep -qF "usage limit was reached" "$STUB_DIR/comment-8.txt" && grep -qF "alone will not rebuild it" "$STUB_DIR/comment-8.txt" && ! grep -qF "Nothing on this issue needs looking at" "$STUB_DIR/comment-8.txt"'
+ok "a usage-limit stop at the pre-review gives the same steps to finish the draft, committing and pushing any fix first" 'grep -qF "/gaffer:pre-review" "$STUB_DIR/comment-8.txt" && grep -qF "commit and push any fix you make to its branch" <<<"$(before_pre_review "$STUB_DIR/comment-8.txt")"'
 new_case
 issues '[{"number":8,"state":"OPEN","labels":["ready"]}]'
 settings "{\"clone\": \"$CLONE\", \"writers\": [\"User:maintainer\"], \"state_dir\": \"$STATE\", \"stages\": {\"pre-review\": {\"effort\": \"max\"}}}"
@@ -713,6 +719,67 @@ do
   settings "${bad//CLONE/$CLONE}"
   fire
   ok "refused with nothing queried, reset or run: $bad" '[ "$RC" != 0 ] && grep -qF "chain.json" <<<"$OUTPUT" && [ -z "$(chain_calls)" ] && ! grep -q "^issue|list|" "$STUB_DIR/gh-log" 2>/dev/null && [ ! -e "$STATE" ]'
+done
+# A chain stage's model and effort is its row in the plugin's defaults/chain.json, with the file's
+# row read over it field by field. The runner checks the rows the chain would refuse before it
+# selects anything, so its report mode does not pass a file every real firing would then stop on,
+# after selecting and resetting.
+for stages in \
+  ', "stages": ["build"]' \
+  ', "stages": false' \
+  ', "stages": {"verify": {"effort": "hgih"}}' \
+  ', "stages": {"build": {"model": ""}}' \
+  ', "stages": {"raise-pr": {"effort": null}}' \
+  ', "stages": {"pre-review": "a-model"}' \
+  ', "stages": {"deploy": {"model": "m", "effort": "low"}}'
+do
+  for mode in --dry-run ''; do
+    new_case
+    issues '[{"number":5,"state":"OPEN","labels":["ready"]}]'
+    settings "{\"clone\": \"$CLONE\", \"writers\": [\"User:maintainer\"], \"state_dir\": \"$STATE\"$stages}"
+    before="$(checkout_state "$CLONE")"
+    fire $mode
+    ok "a chain stage with no usable model and effort is refused before anything is selected, reset or run${mode:+ (report mode)}:$stages" '[ "$RC" != 0 ] && grep -qF "stages" <<<"$OUTPUT" && [ -z "$(chain_calls)" ] && ! grep -q "^issue|list|" "$STUB_DIR/gh-log" 2>/dev/null && [ ! -e "$STATE" ] && [ "$(checkout_state "$CLONE")" = "$before" ]'
+  done
+done
+# A file with no rows, or rows that leave a field to the plugin's, is one the chain runs on.
+for stages in \
+  '' \
+  ', "stages": {}' \
+  ', "stages": {"build": {"model": "m"}, "verify": {"effort": "max"}}'
+do
+  new_case
+  issues '[{"number":5,"state":"OPEN","labels":["ready"]}]'
+  settings "{\"clone\": \"$CLONE\", \"writers\": [\"User:maintainer\"], \"state_dir\": \"$STATE\"$stages}"
+  fire --dry-run
+  ok "the plugin's rows stand in for any the file leaves out:${stages:- no stages}" '[ "$RC" = 0 ] && grep -qF "would build #5" <<<"$OUTPUT"'
+done
+# A broken plugin file is refused as chain.sh refuses it, whatever the repository's file supplies:
+# every row it names needs a model and an effort, and the chain's four must be there. Otherwise
+# report mode would pass a file every real firing then stops on, after selecting and resetting.
+# plugin_file <text>|-- — the plugin's defaults/chain.json as its main holds it, or absent for --.
+plugin_file() {
+  if [ "$1" = -- ]; then git -C "$GAFFER_SEED" rm -q defaults/chain.json; else printf '%s' "$1" > "$GAFFER_SEED/defaults/chain.json"; fi
+  commit_all "$GAFFER_SEED" "plugin defaults" && git -C "$GAFFER_SEED" push -q origin main && git -C "$GAFFER" pull -q --ff-only
+}
+good_plugin=$(cat "$HERE/../defaults/chain.json")
+for plugin in \
+  -- \
+  '{"stages": ' \
+  '{"stages": ["build"]}' \
+  "$(jq -c 'del(.stages.confirmissue.effort)' <<<"$good_plugin")" \
+  "$(jq -c 'del(.stages.build.effort)' <<<"$good_plugin")" \
+  "$(jq -c 'del(.stages["pre-review"])' <<<"$good_plugin")"
+do
+  for mode in --dry-run ''; do
+    new_case
+    issues '[{"number":5,"state":"OPEN","labels":["ready"]}]'
+    plugin_file "$plugin"
+    settings "{\"clone\": \"$CLONE\", \"writers\": [\"User:maintainer\"], \"state_dir\": \"$STATE\", \"stages\": {\"build\": {\"effort\": \"high\"}}}"
+    before="$(checkout_state "$CLONE")"
+    fire $mode
+    ok "a plugin file chain.sh would refuse is refused before anything is selected, reset or run${mode:+ (report mode)}: ${plugin:0:60}" '[ "$RC" != 0 ] && grep -qF "defaults/chain.json" <<<"$OUTPUT" && [ -z "$(chain_calls)" ] && ! grep -q "^issue|list|" "$STUB_DIR/gh-log" 2>/dev/null && [ ! -e "$STATE" ] && [ "$(checkout_state "$CLONE")" = "$before" ]'
+  done
 done
 new_case
 issues '[{"number":5,"state":"OPEN","labels":["ready"]}]'

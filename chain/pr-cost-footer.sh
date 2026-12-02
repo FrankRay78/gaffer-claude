@@ -4,9 +4,9 @@
 # row per run, each showing the tokens and API cost the run's `claude` result reported, and a Total
 # row under them.
 #
-# chain.sh records its stages here, chain-local.sh the review it runs, and a repository's review
-# workflows their rounds, so a merged pull request carries what its whole automated cycle cost. It
-# reads and extends footers an earlier copy of this script wrote in the same format.
+# chain.sh records its stages here, and a repository's review workflows their rounds, so a merged
+# pull request carries what its whole automated cycle cost. It reads and extends footers an earlier
+# copy of this script wrote in the same format.
 #
 # NAMES ARE THE CALLER'S. A row is added under the name it is given (`--row`), or as the next of a
 # numbered series (`--series Review` adds `Review 3` after `Review 2`), and a row is never replaced:

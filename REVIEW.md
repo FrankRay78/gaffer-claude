@@ -18,7 +18,6 @@ This repository's additions to the gaffer plugin's default review criteria. Each
 
 - **The `shell-tests` gate** — every committed `*.tests.sh` passing, every tracked JSON file parsing, and `claude plugin validate .` — [`.github/workflows/shell-tests.yml`](.github/workflows/shell-tests.yml).
 - **A missing test for a Markdown change** — a command, skill, default, template or doc has no test by design, and none is written for its wording — [`CONVENTIONS.md`](CONVENTIONS.md) → *Test-driven development*.
-- **A helper's missing test or documentation** — a skill under `helpers/` needs neither — [`CONVENTIONS.md`](CONVENTIONS.md) → *Helpers*.
 - **The `link-check` gate** — every markdown link to a file in this repository, and the heading it names, resolving — [`.github/workflows/link-check.yml`](.github/workflows/link-check.yml).
 
 ## Contracts
@@ -37,7 +36,7 @@ This repository's additions to the gaffer plugin's default review criteria. Each
 
 ## Change map
 
-- **Top-level directories** — [`docs/contributing.md`](docs/contributing.md) → *Layout*: `.claude-plugin/`, `commands/`, `skills/`, `hooks/`, `chain/`, `init/`, `helpers/`, `defaults/`, `templates/`, `docs/`, `.github/`.
+- **Top-level directories** — [`docs/contributing.md`](docs/contributing.md) → *Layout*: `.claude-plugin/`, `commands/`, `skills/`, `hooks/`, `chain/`, `init/`, `defaults/`, `templates/`, `docs/`, `.github/`.
 
 ## Tests
 

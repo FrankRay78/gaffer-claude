@@ -50,7 +50,7 @@ How Review B runs is named by `REVIEW.md` → *Where it runs* — the plugin's `
 
    **1b — Full test run (always).** Run the project's build-and-test command (`CONVENTIONS.md` → *Build, test and format*) — always, including docs-only branches. Do not add a skip path for docs-only branches: this is the first whole-suite gate after `/gaffer:build`, whose run precedes formatting and review fixes. A hook `CONVENTIONS.md` → *Hooks, scripts and plugins* names re-runs the suite when the PR is created, but that hook fires inside a separately invoked `/gaffer:raise-pr` that may not happen for a long while, or at all — so skipping here would leave a branch reported verified that no suite ever ran against.
    - Gate on the run's **exit code**, not on any stored marker.
-   - **Not green ⇒ follow *When a suite run is not green* below**, which decides whether the run stops or carries on. Where it stops, report the failures to the invoker and do nothing else — no review subagents.
+   - **Not green ⇒ follow *When a suite run is not green* below**, which decides whether the run stops or carries on. Where it stops, report the failures to the invoker and do nothing else — no review subagents. Where it carries on, go to step 2.
    - **Green ⇒ continue.**
 
 2. **Review (synchronous — this is Review A).** One round, over the whole branch diff, `git diff main...HEAD`. Note `git rev-parse HEAD` before spawning anyone; step 3 opens by checking it.
@@ -104,7 +104,7 @@ How Review B runs is named by `REVIEW.md` → *Where it runs* — the plugin's `
 
 ## When a suite run is not green
 
-Step 1b and step 3's re-run both come here when the build-and-test command is not green. Do not judge a failure from one re-run either way — it says little about a failure that happens a third or a tenth of the time: gather the counts below, then stop or carry on as they say.
+A run of the build-and-test command that is not green comes here, from this command and from `/gaffer:pre-review`. Do not judge a failure from one re-run either way — it says little about a failure that happens a third or a tenth of the time: gather the counts below, then stop or carry on as they say.
 
 1. **Name the failing tests** from the run's output. If any part of the build did not complete, the runner did not start, or the output names no failing test, there is nothing to re-run: STOP, with the reason `suite failed: the build did not complete, not re-run` or `suite failed: no failing test named, not re-run`.
 2. **Re-run the failing tests ten times** with the single-test command `CONVENTIONS.md` → *Build, test and format* gives, naming only the failing tests; one invocation may name them all. Record, for each test, how many of the ten re-runs it failed:
@@ -115,11 +115,11 @@ Step 1b and step 3's re-run both come here when the build-and-test command is no
    Where the conventions give no single-test command, re-run the whole build-and-test command three times instead, and record each test as **not determined, failed k of 3** — never as reproduced or intermittent, because three runs cannot tell the two apart (0 of 3: **did not reproduce, failed 0 of 3**). A test that fails in any re-run counts as a failing test.
 
    The counts are of the re-runs only; the run that sent you here is not among them.
-3. **Say whether the branch touched each failing test.** Touched means the branch added or changed the failing test's file: the file appears in `git diff --name-only main...HEAD` or, in step 3, among the tree's uncommitted edits. In every other case — the file is untouched, or the output does not show which file the test is in — the report says the link was **not determined**. Never call such a failure unrelated, noise or a known flake: an untouched test file does not show the branch left alone the code the test exercises.
+3. **Say whether the branch touched each failing test.** Touched means the branch added or changed the failing test's file: the file appears in `git diff --name-only main...HEAD` or, on a run against uncommitted edits, among those edits. In every other case — the file is untouched, or the output does not show which file the test is in — the report says the link was **not determined**. Never call such a failure unrelated, noise or a known flake: an untouched test file does not show the branch left alone the code the test exercises.
 4. **Stop or carry on.**
    - Any failing test failed at least once in its re-runs ⇒ **STOP**.
    - The run that sent you here, or any re-run, was not green for a reason its failing tests do not account for — part of the build did not complete, the runner did not start or crashed, or a step such as a coverage or lint gate failed ⇒ **STOP**, with the reason `suite failed: not accounted for by a failing test`.
-   - Every failing test did not reproduce, the branch touched none of their files, and every red run is accounted for by its failing tests ⇒ **carry on**: step 1b to step 2, step 3 to its commit. The final report names each such test with its counts and says its link was not determined.
+   - Every failing test did not reproduce, the branch touched none of their files, and every red run is accounted for by its failing tests ⇒ **carry on** to what the step that ran the suite does next on green. The final report names each such test with its counts and says its link was not determined.
    - Every failing test did not reproduce, but the branch touched any of their files ⇒ **STOP**. A failure that comes and goes in a test the branch wrote or changed is the intermittent bug in new code this check exists to catch.
 
 **What the report says.** Every report on a suite failure, stop or carry-on, names each failing test, its count in the form above, and whether the branch touched it or the link was not determined. Never call a failure "stable", "deterministic" or "not a flake", whatever the counts: write the count. A stop's verdict reason says whether the failure reproduced, naming the failing test that failed the most re-runs (on a tie, one in a test file the branch changed), its count, and how many more failed, e.g. `suite failed: <test> reproduced 10/10`, `suite failed: <test> and 2 more, intermittent, failed 3 of 10`, `suite failed: <test> did not reproduce, failed 0 of 10, in a test file the branch changed`, or `suite failed: <test> not determined, failed 1 of 3`.
