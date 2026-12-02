@@ -42,7 +42,7 @@ The plugin's own files are read from `${CLAUDE_PLUGIN_ROOT}`: the setup script `
 
    It prints `ready`, or `not ready: <reason>` when `jq` is missing, or an error when the current directory is not the root of a git work tree. On anything but `ready`, **stop before changing anything**, and report the reason and what to do about it. The branch, the state of the working tree and the remote are not checked: none of them matters to what follows, save for question 1's *not yet*.
 
-   Then, if `git rev-parse -q --verify refs/gaffer/setup` succeeds, `/gaffer:init-state` is carrying this clone's setup: its files are kept out of git here, and a run of this command would write some of them back where git sees them. **Stop before changing anything**, and say to run `/gaffer:init-state` with no argument, which reports where the clone is and what to do next.
+   Then, if `git rev-parse -q --verify refs/gaffer/setup` succeeds, or this clone's exclude file (`git rev-parse --git-path info/exclude`) holds any of the lines `/CONVENTIONS.md`, `/REVIEW.md`, `/CLAUDE.md`, `/.claude/settings.json`, `/.claude/memory/` or `/.claude/scratch/`, the setup is kept out of git in this clone — by `/gaffer:init-state`, or by the removed `--git-ignore` — and a run of this command would write some of it back where git sees it. **Stop before changing anything**, and say to run `/gaffer:init-state` with no argument, which reports where the clone is and what to do next.
 
 2. **Ask the questions.** Ask both in one prompt, each with its options and what each means, before reading anything else. In a session where no person can answer, such as a `claude -p` run, ask nothing and take each default.
 

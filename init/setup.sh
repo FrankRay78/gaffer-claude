@@ -60,7 +60,6 @@ ASK_RULE='Bash(chmod:*)'
 SCRATCH='.claude/scratch/'
 MEMORY_INDEX='.claude/memory/MEMORY.md'
 MEMORY_HEADER='<!-- Memory index: one line per entry, `- [Title](file.md) — one-line hook`. -->'
-# Where the settings entries and the imports go.
 SETTINGS='.claude/settings.json'
 IMPORTS='CLAUDE.md'
 
@@ -195,7 +194,7 @@ report_settings() {
   fi
   # How an added marketplace is reported: where it comes from, and whether it is pinned.
   source=$(jq -r '.source | (.repo // .url // .path // .source | tostring)
-    + if .ref then " at \(.ref)" elif .source == "github" or .source == "git" or .source == "url" then ", unpinned: follows its default branch" else "" end' \
+    + if .ref then " at \(.ref)" elif .source == "github" or .source == "git" then ", unpinned: follows its default branch" else "" end' \
     <<<"$MARKETPLACE_SOURCE" 2>/dev/null)
   for item in "${gaffer_items[@]}" "${PLUGINS[@]/#/plugin }" "permission ask $ASK_RULE"; do
     if ! grep -qxF "$item" <<<"$missing"; then
