@@ -17,9 +17,18 @@ argument-hint: "[exclude | commit | park | pull | retire | status]"
 
 Whatever the argument, first check that this clone is one the command can carry. Take the first case that matches:
 
-1. **The setup is already part of the repository**: main's `CLAUDE.md` imports it (`git show main:CLAUDE.md 2>/dev/null | grep -qxF '@CONVENTIONS.md'` succeeds). This is the state after Retire, and in a fresh clone of a repository whose setup has merged. Say that there is nothing left for this command to carry unless Status finds something Retire left behind, and go on.
-2. **Init ran with `--git-ignore`**: an owned exclude line is in place, but there is no snapshot and no setup commit. The setup is already excluded but has no committed form for this command to carry, so say that and stop.
-3. **Init has not run**: no init output in `git status`, no owned exclude lines, no snapshot and no setup commit. Say that and stop: run `/gaffer:init`, without `--git-ignore`, on main first, then `/gaffer:init-state` again.
+1. **The setup is already part of the repository**: there is no snapshot and no setup commit that has not merged, and main's `CLAUDE.md` holds both of init's imports, matched as init's setup script matches them. A repository may import a `CONVENTIONS.md` of its own from before gaffer, so one import alone is no sign:
+
+   ```bash
+   c=$(git show main:CLAUDE.md 2>/dev/null)
+   printf '%s\n' "$c" | grep -qE '^@(\./)?CONVENTIONS\.md[[:space:]]*$' && printf '%s\n' "$c" | grep -qE '^@(\./)?\.claude/memory/MEMORY\.md[[:space:]]*$'
+   ```
+
+   This is the state after Retire, and in a fresh clone of a repository whose setup has merged. Say that there is nothing left for this command to carry unless Status finds something Retire left behind, and go on.
+2. **No committed form to find**: a setup exclude line is in place, init's output does not show in `git status`, and there is no snapshot and no setup commit. A setup exclude line is an owned line other than `/CLAUDE.local.md` and `/.claude/settings.local.json`, which a user may keep for their own reasons. Then:
+   - If `origin/main` tracks a path a setup exclude line names (`git ls-tree -r --name-only origin/main`), the setup has merged but this clone cannot find its setup commit, as after a squash merge whose branch is gone. Say that, and say to bring main up to date and run this command again, when the case above applies. A pull replaces each excluded file `origin/main` tracks with main's copy, so say to save any edits to them first. `origin/main` is as of the last fetch: offer a fetch first when it is older than the merge could be.
+   - Otherwise init ran with `--git-ignore`. The setup is already excluded but has no committed form for this command to carry, so say that and stop.
+3. **Init has not run**: no init output in `git status`, no setup exclude line, no snapshot and no setup commit. Say that and stop: run `/gaffer:init`, without `--git-ignore`, on main first, then `/gaffer:init-state` again.
 
 Otherwise go on.
 
@@ -99,7 +108,7 @@ These names are used throughout:
 
 ## Exclude
 
-Offer this when the current branch is main, init's output shows in `git status`, and none of the command's exclude lines are in place yet. This command expects init to have run without `--git-ignore`. A clone that init set up with `--git-ignore` is already excluded but has no record of its setup in committed form, so say that and stop.
+Offer this when the current branch is main, init's output shows in `git status`, and no setup exclude line (see the check before Status) is in place yet. A user's own `/CLAUDE.local.md` or `/.claude/settings.local.json` line does not count, and step 3 keeps it. This command expects init to have run without `--git-ignore`. A clone that init set up with `--git-ignore` is already excluded but has no record of its setup in committed form, so say that and stop.
 
 1. **Check that every change is init's.** First, the index must be empty: if `git diff --cached --quiet` fails, name the staged paths (`git diff --cached --name-only`), say to unstage them with `git restore --staged -- <paths>`, and change nothing. Then list the changes with `git status --porcelain --untracked-files=all`. Each entry must be one of the following, or the step changes nothing: name the entry, show it (`git diff HEAD -- <path>`, or its content if it is untracked), and say to commit or discard it first.
    - An untracked `CONVENTIONS.md`, `REVIEW.md` or `.claude/memory/MEMORY.md`, or an untracked `.gitignore` whose only line is `.claude/scratch/`.
