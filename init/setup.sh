@@ -8,7 +8,7 @@
 # docs/getting-started.md, so it can be tested without a model.
 #
 #   bash setup.sh check [<repo>]                 can init run here? Changes nothing.
-#   bash setup.sh files [--git-ignore] [--install-plugins] [<repo>]
+#   bash setup.sh files [--install-plugins] [<repo>]
 #                                                ensure the settings entries, the git-ignore line,
 #                                                the memory index and the CLAUDE.md imports.
 #
@@ -22,17 +22,9 @@
 # is written as this machine added it, from Claude Code's record of its marketplaces, so a mirror
 # or a pinned ref carries through and no owner is assumed.
 #
-# --git-ignore keeps what init writes out of git, for a repository whose owner has not agreed to
-# carry it. Each path init manages is added to .git/info/exclude, the ignore file that belongs to
-# this clone and is never committed, and .gitignore is left alone. A tracked file cannot be hidden
-# that way, so none is changed: where git tracks CLAUDE.md, the imports go in CLAUDE.local.md, and
-# where it tracks .claude/settings.json, the entries go in .claude/settings.local.json — the files
-# Claude Code reads beside them for one clone. Each is reported as `tracked: <path> ...`.
-#
-# Which ignore rule counts depends on the mode. Without --git-ignore, only a .gitignore rule
-# counts, since the setup is meant to be committed and must ignore scratch in every clone. With it,
-# only a rule in this clone's exclude file or in a committed, unchanged .gitignore counts, so that
-# discarding a .gitignore change cannot un-hide anything.
+# What this writes is meant to be committed. Keeping it out of git in one clone, for a repository
+# whose owners have not agreed to it, is /gaffer:init-state's Exclude step, which starts from it.
+# So only a .gitignore rule counts as ignoring scratch, since a commit carries it to every clone.
 #
 # OUTPUT. One line per item, `<status>: <item>`, for the command's report. `check` prints `ready`
 # or `not ready: <reason>`. `files` prints `added:` for something it puts in place and `present:`
@@ -41,11 +33,8 @@
 # and plugin entries when this script runs from a local checkout (see LOCAL_CHECKOUT) and the
 # settings lack them. An added marketplace names its source and the ref it is pinned to, or says
 # it is unpinned. `missing: <plugin> (...)` names a plugin the commands need that is not installed
-# for this repository on this machine, with the command that installs it. Without --git-ignore it also
-# prints `ignored: <path>` for any file it manages that the repository git-ignores, since a commit
-# will not carry it. With it, `tracked:` as above,
-# and `shows: <path> <why>` for a path git status still shows: a .gitignore with a change this run
-# did not make, or a path a .gitignore negation un-ignores, which outranks the exclude file.
+# for this repository on this machine, with the command that installs it. `ignored: <path>` names
+# any file it manages that the repository git-ignores, since a commit will not carry it.
 #
 # IDEMPOTENT. Anything already present is left exactly as it is, including a setting the
 # repository has deliberately turned off: a second run of `files` changes no byte. A file is only
@@ -71,8 +60,7 @@ ASK_RULE='Bash(chmod:*)'
 SCRATCH='.claude/scratch/'
 MEMORY_INDEX='.claude/memory/MEMORY.md'
 MEMORY_HEADER='<!-- Memory index: one line per entry, `- [Title](file.md) — one-line hook`. -->'
-# Where the settings entries and the imports go. --git-ignore moves either to its local file when
-# git tracks it; see resolve_targets.
+# Where the settings entries and the imports go.
 SETTINGS='.claude/settings.json'
 IMPORTS='CLAUDE.md'
 
@@ -89,17 +77,15 @@ case "$plugin_root/" in
   *)                  LOCAL_CHECKOUT=$plugin_root ;;
 esac
 
-usage() { echo "usage: bash setup.sh check [<repo>] | files [--git-ignore] [--install-plugins] [<repo>]" >&2; exit 2; }
+usage() { echo "usage: bash setup.sh check [<repo>] | files [--install-plugins] [<repo>]" >&2; exit 2; }
 fail() { echo "error: $*" >&2; exit 1; }
 
 [ $# -ge 1 ] || usage
 MODE=$1; shift
-GIT_IGNORE=0
 INSTALL_PLUGINS=0
 REPO=''
 for arg in "$@"; do
   case "$arg" in
-    --git-ignore) [ "$MODE" = files ] || usage; GIT_IGNORE=1 ;;
     --install-plugins) [ "$MODE" = files ] || usage; INSTALL_PLUGINS=1 ;;
     -*)           usage ;;
     *)            [ -z "$REPO" ] || usage; REPO=$arg ;;
@@ -164,27 +150,25 @@ read_settings() {
 }
 
 # Prints what the settings are missing, one item per line, and writes the merged $SETTINGS to $1.
-# Where $SETTINGS is the local file, an entry the tracked settings.json already has counts as
-# present, so a plugin the repository turned off there is not turned back on here. Without
+# An entry already there is kept as it is, so a plugin the repository turned off stays off. Without
 # --install-plugins no plugin entry is written, and from a local checkout the gaffer marketplace
 # and plugin are not; either way they are listed when missing.
 settings_merge() {
-  local out=$1 json other='{}' local_checkout=false plugins=false
+  local out=$1 json local_checkout=false plugins=false
   [ -z "$LOCAL_CHECKOUT" ] || local_checkout=true
   [ "$INSTALL_PLUGINS" = 0 ] || plugins=true
   json=$(read_settings "$SETTINGS") || exit 1
-  if [ "$SETTINGS" != .claude/settings.json ]; then other=$(read_settings .claude/settings.json) || exit 1; fi
   jq --arg m "$MARKETPLACE" --argjson ms "$MARKETPLACE_SOURCE" --arg g "$GAFFER_PLUGIN" --arg ask "$ASK_RULE" \
-     --argjson o "$other" --argjson local "$local_checkout" --argjson plugins "$plugins" --args '
-    def ensure(path; v): if (getpath(path) == null and ($o | getpath(path)) == null) then setpath(path; v) else . end;
+     --argjson local "$local_checkout" --argjson plugins "$plugins" --args '
+    def ensure(path; v): if getpath(path) == null then setpath(path; v) else . end;
     (if $plugins and ($local | not) then ensure(["extraKnownMarketplaces", $m]; $ms) | ensure(["enabledPlugins", $g]; true) else . end)
     | (if $plugins then reduce $ARGS.positional[] as $p (.; ensure(["enabledPlugins", $p]; true)) else . end)
-    | if ((.permissions.ask // []) + ($o.permissions.ask // []) | index($ask)) then . else .permissions.ask = ((.permissions.ask // []) + [$ask]) end
+    | if (.permissions.ask // [] | index($ask)) then . else .permissions.ask = ((.permissions.ask // []) + [$ask]) end
   ' "${PLUGINS[@]}" <<<"$json" > "$out" || fail "could not merge $SETTINGS"
-  jq -r --arg m "$MARKETPLACE" --arg g "$GAFFER_PLUGIN" --arg ask "$ASK_RULE" --argjson o "$other" --args '
-    (if .extraKnownMarketplaces[$m] == null and $o.extraKnownMarketplaces[$m] == null then "marketplace \($m)" else empty end),
-    (. as $s | [$g] + $ARGS.positional | .[] as $p | if $s.enabledPlugins[$p] == null and $o.enabledPlugins[$p] == null then "plugin \($p)" else empty end),
-    (if ((.permissions.ask // []) + ($o.permissions.ask // []) | index($ask)) then empty else "permission ask \($ask)" end)
+  jq -r --arg m "$MARKETPLACE" --arg g "$GAFFER_PLUGIN" --arg ask "$ASK_RULE" --args '
+    (if .extraKnownMarketplaces[$m] == null then "marketplace \($m)" else empty end),
+    (. as $s | [$g] + $ARGS.positional | .[] as $p | if $s.enabledPlugins[$p] == null then "plugin \($p)" else empty end),
+    (if (.permissions.ask // [] | index($ask)) then empty else "permission ask \($ask)" end)
   ' "${PLUGINS[@]}" <<<"$json"
 }
 
@@ -248,21 +232,11 @@ ignore_source() {
 # git names by an absolute path.
 is_gitignore() { case "$1" in /*|'~'*) return 1 ;; .gitignore|*/.gitignore) return 0 ;; *) return 1 ;; esac; }
 
-# Plain mode: ignored by a .gitignore, which a commit carries to every clone.
+# Ignored by a .gitignore, which a commit carries to every clone.
 ignored_for_all() {
   local src
   src=$(ignore_source "$1")
   [ -n "$src" ] && is_gitignore "$src"
-}
-
-# --git-ignore: ignored by this clone's exclude file, or by a .gitignore that is committed and
-# unchanged, so that discarding an uncommitted .gitignore line cannot un-hide the path.
-ignored_here() {
-  local src
-  src=$(ignore_source "$1")
-  [ -n "$src" ] || return 1
-  [ "$src" = "$EXCLUDE" ] && return 0
-  is_gitignore "$src" && [ -n "$(git ls-files -- "$src")" ] && [ -z "$(git status --porcelain -- "$src")" ]
 }
 
 ensure_ignored() {
@@ -272,49 +246,6 @@ ensure_ignored() {
   fi
   append_line .gitignore "$SCRATCH"
   echo "added: $SCRATCH git-ignored (.gitignore)"
-}
-
-# --git-ignore: a tracked CLAUDE.md or .claude/settings.json is left alone, and what init would add
-# to it goes in the local file Claude Code reads beside it.
-resolve_targets() {
-  if [ -n "$(git ls-files -- CLAUDE.md)" ]; then
-    IMPORTS='CLAUDE.local.md'
-    echo "tracked: CLAUDE.md left as it is; its imports go in $IMPORTS"
-  fi
-  if [ -n "$(git ls-files -- .claude/settings.json)" ]; then
-    SETTINGS='.claude/settings.local.json'
-    echo "tracked: .claude/settings.json left as it is; its entries go in $SETTINGS"
-  fi
-}
-
-# --git-ignore. Excludes every path init writes, as a pattern anchored at the repository root. It
-# needs none of them to exist, so it runs first, and a later failure leaves nothing showing. git
-# rev-parse finds the exclude file, which a linked work tree shares with its main one.
-ensure_excluded() {
-  local path
-  for path in CONVENTIONS.md REVIEW.md "$IMPORTS" "$SETTINGS" .claude/memory/ "$SCRATCH"; do
-    if [ -n "$(git ls-files -- "$path")" ]; then
-      echo "tracked: $path"
-    elif ignored_here "$path"; then
-      echo "present: $path git-ignored"
-    else
-      mkdir -p "$(dirname "$EXCLUDE")"
-      append_line "$EXCLUDE" "/$path"
-      if ignore_source "$path" | grep -q .; then
-        echo "added: $path git-ignored (.git/info/exclude)"
-      else
-        echo "shows: $path a .gitignore negation un-ignores it, and outranks .git/info/exclude"
-      fi
-    fi
-  done
-}
-
-# --git-ignore leaves .gitignore alone, so a change to it was made by someone else, such as an
-# earlier run without the option, and it still shows.
-report_gitignore_change() {
-  if [ -n "$(git status --porcelain -- .gitignore)" ]; then
-    echo "shows: .gitignore a change this run did not make"
-  fi
 }
 
 ensure_memory_index() {
@@ -327,9 +258,8 @@ ensure_memory_index() {
   echo "added: $MEMORY_INDEX"
 }
 
-# An import counts as present when a line of CLAUDE.md, or of $IMPORTS, is exactly `@<path>` or
-# `@./<path>`.
-has_import() { grep -sqE "^@(\./)?$(sed 's/[.]/\\./g' <<<"$1")[[:space:]]*$" CLAUDE.md "$IMPORTS"; }
+# An import counts as present when a line of CLAUDE.md is exactly `@<path>` or `@./<path>`.
+has_import() { grep -sqE "^@(\./)?$(sed 's/[.]/\\./g' <<<"$1")[[:space:]]*$" "$IMPORTS"; }
 
 ensure_import() {
   local path=$1
@@ -348,25 +278,16 @@ ensure_import() {
 
 do_files() {
   command -v jq >/dev/null || fail "jq is not on the path"
-  if [ "$GIT_IGNORE" = 1 ]; then
-    EXCLUDE=$(git rev-parse --git-path info/exclude) || fail "could not find this clone's exclude file"
-    resolve_targets
-    ensure_excluded
-  fi
   read_marketplace
   report_settings
   report_missing_plugins
-  [ "$GIT_IGNORE" = 1 ] || ensure_ignored
+  ensure_ignored
   ensure_memory_index
   # CONVENTIONS.md is imported only once it exists: the command writes it before calling this, and
   # leaves it out when the repository gave it nothing to say.
   if [ -f CONVENTIONS.md ]; then ensure_import CONVENTIONS.md; else echo "skipped: $IMPORTS import of CONVENTIONS.md (no CONVENTIONS.md)"; fi
   ensure_import "$MEMORY_INDEX"
-  if [ "$GIT_IGNORE" = 1 ]; then
-    report_gitignore_change
-  else
-    report_ignored .claude/settings.json "$MEMORY_INDEX" CLAUDE.md .gitignore CONVENTIONS.md REVIEW.md
-  fi
+  report_ignored "$SETTINGS" "$MEMORY_INDEX" "$IMPORTS" .gitignore CONVENTIONS.md REVIEW.md
 }
 
 # A file git ignores is in no commit, even though it is written here. A file git already tracks
