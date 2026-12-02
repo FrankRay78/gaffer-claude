@@ -79,6 +79,7 @@ PRE_REVIEW_LIMIT=${CHAIN_STAGE_TIMEOUT:-7200}
 # not. chain-local.sh runs review-pr; the rest are started by a repository's workflows, which read
 # their row with stage-flags.sh. Any other name is a typo, refused, since a misspelt stage would
 # otherwise be a row that never reaches the stage it was meant for.
+# chain-next.sh checks the same list, and the four rows, before it selects an issue.
 KNOWN_STAGES='["build", "verify", "raise-pr", "pre-review", "review-pr", "review-followup", "claude-mention", "reviewissue", "reviewissue-refine", "confirmissue"]'
 
 # The chain's own exit code for a stage the account's usage limit cut off, so a runner can tell

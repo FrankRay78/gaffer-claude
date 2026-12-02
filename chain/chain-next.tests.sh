@@ -227,8 +227,15 @@ new_case() {
   git clone -q "$ORIGIN" "$OTHER"
   settings "{\"clone\": \"$CLONE\", \"writers\": [\"User:maintainer\", \"Bot:claude\"], \"state_dir\": \"$STATE\"}"
 }
-# settings <json> — the case's settings file, as the scheduler would hand it to the runner.
-settings() { printf '%s' "$1" > "$SETTINGS"; }
+# The chain has no default model, so a settings file the runner accepts gives each of the chain's
+# stages a row. with_stages <json> adds these rows to a JSON object that has no `stages` of its
+# own, and passes anything else through as written.
+STAGES='{"build": {"model": "m", "effort": "high"}, "verify": {"model": "m", "effort": "high"}, "raise-pr": {"model": "m", "effort": "medium"}, "pre-review": {"model": "m", "effort": "high"}}'
+with_stages() { jq -c --argjson st "$STAGES" 'if type == "object" and (has("stages") | not) then .stages = $st else . end' <<<"$1" 2>/dev/null || printf '%s' "$1"; }
+# settings <json> — the case's settings file, as the scheduler would hand it to the runner, with
+# the chain's rows added where it names no `stages`. settings_raw writes it exactly as given.
+settings() { with_stages "$1" > "$SETTINGS"; }
+settings_raw() { printf '%s' "$1" > "$SETTINGS"; }
 
 # issues <json> — the repository's issues, as [{number, state, labels}].
 issues() { printf '%s' "$1" > "$STUB_DIR/issues.json"; }
@@ -504,7 +511,7 @@ ok "a usage-limit stop at the pre-review says so, and still names the draft's wa
 ok "a usage-limit stop at the pre-review gives the same steps to finish the draft, committing and pushing any fix first" 'grep -qF "/gaffer:pre-review" "$STUB_DIR/comment-8.txt" && grep -qF "commit and push any fix you make to its branch" <<<"$(before_pre_review "$STUB_DIR/comment-8.txt")"'
 new_case
 issues '[{"number":8,"state":"OPEN","labels":["ready"]}]'
-settings "{\"clone\": \"$CLONE\", \"writers\": [\"User:maintainer\"], \"state_dir\": \"$STATE\", \"stages\": {\"pre-review\": {\"effort\": \"max\"}}}"
+settings "{\"clone\": \"$CLONE\", \"writers\": [\"User:maintainer\"], \"state_dir\": \"$STATE\", \"stages\": $(jq -c '.["pre-review"].effort = "max"' <<<"$STAGES")}"
 fire
 ok "the runner accepts a pre-review row in stages and passes the settings on" '[ "$RC" = 0 ] && [ "$(chain_calls)" = 8 ] && grep -qF -- "--settings|$SETTINGS|" "$STUB_DIR/start-1"'
 # pre_review was the chain's opt-in to the pre-review, which every run now includes; a file that
@@ -719,6 +726,28 @@ do
   fire
   ok "refused with nothing queried, reset or run: $bad" '[ "$RC" != 0 ] && grep -qF "chain.json" <<<"$OUTPUT" && [ -z "$(chain_calls)" ] && ! grep -q "^issue|list|" "$STUB_DIR/gh-log" 2>/dev/null && [ ! -e "$STATE" ]'
 done
+# The chain refuses a run whose settings do not give each of its stages a model and an effort, as it
+# has no default. The runner checks the same before it selects anything, so its report mode does
+# not pass a file every real firing would then stop on, after selecting and resetting.
+for stages in \
+  '' \
+  ', "stages": {}' \
+  ', "stages": ["build"]' \
+  ", \"stages\": $(jq -c 'del(.["pre-review"])' <<<"$STAGES")" \
+  ", \"stages\": $(jq -c '.verify.effort = "hgih"' <<<"$STAGES")" \
+  ", \"stages\": $(jq -c 'del(.build.model)' <<<"$STAGES")" \
+  ", \"stages\": $(jq -c 'del(.["raise-pr"].effort)' <<<"$STAGES")" \
+  ", \"stages\": $(jq -c '.deploy = {"model": "m", "effort": "low"}' <<<"$STAGES")"
+do
+  for mode in --dry-run ''; do
+    new_case
+    issues '[{"number":5,"state":"OPEN","labels":["ready"]}]'
+    settings_raw "{\"clone\": \"$CLONE\", \"writers\": [\"User:maintainer\"], \"state_dir\": \"$STATE\"$stages}"
+    before="$(checkout_state "$CLONE")"
+    fire $mode
+    ok "a chain stage with no usable model and effort is refused before anything is selected, reset or run${mode:+ (report mode)}:$stages" '[ "$RC" != 0 ] && grep -qF "stages" <<<"$OUTPUT" && [ -z "$(chain_calls)" ] && ! grep -q "^issue|list|" "$STUB_DIR/gh-log" 2>/dev/null && [ ! -e "$STATE" ] && [ "$(checkout_state "$CLONE")" = "$before" ]'
+  done
+done
 new_case
 issues '[{"number":5,"state":"OPEN","labels":["ready"]}]'
 settings "{\"clone\": \"$CLONE\"}"
@@ -777,7 +806,7 @@ on_branch() {
 }
 main_json="{\"clone\": \"CLONE\", \"writers\": [\"User:maintainer\"], \"state_dir\": \"STATE\"}"
 wide_json="{\"clone\": \"CLONE\", \"writers\": [\"User:maintainer\", \"User:someone-else\"], \"labels\": {\"ready\": \"queued\"}, \"skip_permissions\": true, \"state_dir\": \"STATE\"}"
-in_case() { local j=${1//CLONE/$CLONE}; printf '%s' "${j//STATE/$STATE}"; }
+in_case() { local j=${1//CLONE/$CLONE}; with_stages "${j//STATE/$STATE}"; }
 three_issues='[{"number":3,"state":"OPEN","labels":["ready","queued"],"author":"someone-else"},{"number":4,"state":"OPEN","labels":["queued"]},{"number":5,"state":"OPEN","labels":["ready"]}]'
 # SCENARIO: unmerged settings edit is not applied
 new_case
