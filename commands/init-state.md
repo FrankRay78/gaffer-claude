@@ -1,11 +1,11 @@
 ---
-name: gaffer-init-state
-description: Carry /gaffer:init's output in a repository whose owners have not yet agreed to gaffer's files. Keeps that output excluded on main so /gaffer:build and chain.sh start from a clean tree, adds it as the last commit of a finished feature branch, puts it back in its excluded state when the next feature starts, retires that state once a pull request carrying it has merged, and says which of these points the clone is at. Use only when a person asks for one of these in their own words, or invokes /gaffer-init-state; never inside a gaffer command or chain stage.
+description: Carry /gaffer:init's output in a repository whose owners have not yet agreed to gaffer's files. Keeps that output excluded on main so /gaffer:build and chain.sh start from a clean tree, adds it as the last commit of a finished feature branch, puts it back in its excluded state when the next feature starts, retires that state once a pull request carrying it has merged, and says which of these points the clone is at. Use only when a person asks for one of these in their own words, or invokes /gaffer:init-state; never inside another gaffer command or a chain stage.
+argument-hint: "[exclude | commit | park | pull | retire | status]"
 ---
 
-# gaffer-init-state
+# init-state
 
-`/gaffer:init` writes gaffer's setup into a repository's working tree. Where the repository's owners have not yet agreed to carry it, this skill keeps that output out of the way of the chain until a pull request carrying it merges. It has five steps, and each one is offered at one point in the lifecycle:
+`/gaffer:init` writes gaffer's setup into a repository's working tree. Where the repository's owners have not yet agreed to carry it, this command keeps that output out of the way of the chain until a pull request carrying it merges. It has five steps, and each one is offered at one point in the lifecycle:
 
 | Point | Step |
 |---|---|
@@ -15,12 +15,25 @@ description: Carry /gaffer:init's output in a repository whose owners have not y
 | A pull request carrying the setup has merged | **Retire** |
 | Main needs updating while the setup is excluded | **Pull** |
 
-Asked anything else, such as "what state am I in?", run **Status**.
+Whatever the argument, first check that this clone is one the command can carry. Both stops below apply only while the setup has not merged, by the test under Retire, which reads `origin/main` as of the last fetch; a merged setup goes on to Status, which offers Retire for anything left to clean up. A setup exclude line is an owned line other than `/CLAUDE.local.md` and `/.claude/settings.local.json`, which a user may keep for their own reasons.
+
+- **Init has not run**: no init output in `git status`, no setup exclude line, no snapshot and no setup commit. Say that and stop: run `/gaffer:init`, without `--git-ignore`, on main first, then `/gaffer:init-state` again.
+- **Init ran with `--git-ignore`**: a setup exclude line is in place, init's output does not show in `git status`, and there is no snapshot and no setup commit. The setup is already excluded but has no committed form for this command to carry, so say that and stop.
+
+Otherwise go on.
+
+Given a step's name, run **Status**, then check that step's own *Offer this when* condition, counting the request itself as the user's wish where the condition names one, as Pull's "the user wants main brought up to date" and Park's "about to start the next feature" do. Offer the step if its condition holds. If it does not, say which part fails and name the step Status found instead.
+
+Given no argument, or asked anything else, such as "what state am I in?", run **Status** and answer in this order, briefly:
+
+1. **What this command is for**, in one sentence: it carries `/gaffer:init`'s output in a repository that has not yet agreed to it, until a pull request carrying that output merges.
+2. **Where the clone is now**, as Status found it, and the step that comes next. Offer to run that step, under the ground rules below. If nothing is due, say so.
+3. **The steps**, as the table above, with how to run one directly: `/gaffer:init-state <step>`, for example `/gaffer:init-state park`, and `/gaffer:init-state status` for this report alone.
 
 ## Ground rules
 
-- **Never inside a chain stage.** This skill never runs inside `/gaffer:build`, `/gaffer:verify`, `/gaffer:raise-pr`, `/gaffer:pre-review`, any other gaffer command, or a `claude -p` stage that `chain.sh` starts. If it was loaded in one, stop at once and change nothing.
-- **Nobody to ask, no change.** In any other session where no person can answer a question, such as a `claude -p` run, only Status may run, because it changes nothing. Any other step stops before its first change, and says that this skill makes each change only after a person confirms it.
+- **Never inside a chain stage.** This command never runs inside `/gaffer:build`, `/gaffer:verify`, `/gaffer:raise-pr`, `/gaffer:pre-review`, any other gaffer command, or a `claude -p` stage that `chain.sh` starts. If it was started in one, stop at once and change nothing.
+- **Nobody to ask, no change.** In any other session where no person can answer a question, such as a `claude -p` run, only Status may run, because it changes nothing. Any other step stops before its first change, and says that this command makes each change only after a person confirms it.
 - **Ask before every change.** Before a step changes anything, show the exact commands it will run and the files each touches, then ask. Run them only after a yes. Reads need no confirmation: `git status`, `log`, `diff`, `show`, `ls-files`, `check-ignore`, `rev-parse`, `for-each-ref`, and `gh pr list`. `git fetch` updates the clone's refs, so it counts as a change and is asked for.
 - **Never paste a name from command output into a command.** A branch name or path read from `gh`, `git log` or any other output can hold `$(...)` or backticks, which the shell expands before the command runs. Read such names into a variable in a `while IFS= read -r` loop and use only the quoted variable, as Retire step 8 does.
 - **Stop on failure.** If a command fails, stop. Show what it printed, say what state it left the clone in, and run nothing after it.
@@ -39,7 +52,7 @@ Asked anything else, such as "what state am I in?", run **Status**.
 
 These names are used throughout:
 
-- **The exclude file**: `EXCLUDE=$(git rev-parse --git-path info/exclude)`. The skill owns exactly these lines in it, which are the ones `setup.sh files --git-ignore` writes: `/CONVENTIONS.md`, `/REVIEW.md`, `/CLAUDE.md`, `/CLAUDE.local.md`, `/.claude/settings.json`, `/.claude/settings.local.json`, `/.claude/memory/` and `/.claude/scratch/`. It never touches any other line. Add a line only if it is missing:
+- **The exclude file**: `EXCLUDE=$(git rev-parse --git-path info/exclude)`. The command owns exactly these lines in it, which are the ones `setup.sh files --git-ignore` writes: `/CONVENTIONS.md`, `/REVIEW.md`, `/CLAUDE.md`, `/CLAUDE.local.md`, `/.claude/settings.json`, `/.claude/settings.local.json`, `/.claude/memory/` and `/.claude/scratch/`. It never touches any other line. Add a line only if it is missing:
 
   ```bash
   mkdir -p "$(dirname "$EXCLUDE")"; touch "$EXCLUDE"
@@ -48,9 +61,9 @@ These names are used throughout:
   done
   ```
 
-  Claude Code replaces a `$` followed by a digit in a skill file with a word of the request that loaded it, so no command in this file uses shell or awk positional fields. Keep it that way when editing them.
+  Claude Code replaces a `$` followed by a digit in a command file with a word of the arguments it was invoked with, so no command in this file uses shell or awk positional fields. Keep it that way when editing them.
 
-- **The setup commit** has the subject `Add gaffer setup files`, exactly. It is found by that subject, never by the files it adds: a repository that already tracks `CONVENTIONS.md` has no commit adding it. A colleague who uses this skill pushes commits with the same subject, so `S` is the newest one the user authored, looked for first in the snapshot below and the local branches, and only then, as in a fresh clone, in the remote-tracking refs:
+- **The setup commit** has the subject `Add gaffer setup files`, exactly. It is found by that subject, never by the files it adds: a repository that already tracks `CONVENTIONS.md` has no commit adding it. A colleague who uses this command pushes commits with the same subject, so `S` is the newest one the user authored, looked for first in the snapshot below and the local branches, and only then, as in a fresh clone, in the remote-tracking refs:
 
   ```bash
   me="<$(git config user.email)>"
@@ -85,7 +98,7 @@ These names are used throughout:
 
 ## Exclude
 
-Offer this when the current branch is main, init's output shows in `git status`, and none of the skill's exclude lines are in place yet. This skill expects init to have run without `--git-ignore`. A clone that init set up with `--git-ignore` is already excluded but has no record of its setup in committed form, so say that and stop.
+Offer this when the current branch is main, init's output shows in `git status`, and no setup exclude line (see the check before Status) is in place yet. A user's own `/CLAUDE.local.md` or `/.claude/settings.local.json` line does not count, and step 3 keeps it. This command expects init to have run without `--git-ignore`. A clone that init set up with `--git-ignore` is already excluded but has no record of its setup in committed form, so say that and stop.
 
 1. **Check that every change is init's.** First, the index must be empty: if `git diff --cached --quiet` fails, name the staged paths (`git diff --cached --name-only`), say to unstage them with `git restore --staged -- <paths>`, and change nothing. Then list the changes with `git status --porcelain --untracked-files=all`. Each entry must be one of the following, or the step changes nothing: name the entry, show it (`git diff HEAD -- <path>`, or its content if it is untracked), and say to commit or discard it first.
    - An untracked `CONVENTIONS.md`, `REVIEW.md` or `.claude/memory/MEMORY.md`, or an untracked `.gitignore` whose only line is `.claude/scratch/`.
@@ -215,10 +228,20 @@ Offer this when the user wants main brought up to date while the setup is exclud
 
 ## Retire
 
-Offer this when the setup has merged: `git merge-base --is-ancestor "$S" origin/main` succeeds, or the setup commit added at least one file and every file it added is tracked on `origin/main` (`git ls-tree -r --name-only origin/main`). After a squash merge, only the second test holds. Where the setup commit added no file, only the first test can show the merge, so after a squash merge ask the user whether the pull request merged. Ask the user to confirm that the pull request merged.
+Offer this when the setup has merged. With `S`, it has merged when `git merge-base --is-ancestor "$S" origin/main` succeeds, or the setup commit added at least one file and every file it added is tracked on `origin/main` (`git ls-tree -r --name-only origin/main`). After a squash merge, only the second test holds. Where the setup commit added no file, only the first test can show the merge, so after a squash merge ask the user whether the pull request merged. Without `S`, as after a squash merge whose branch is gone or in a fresh clone, it has merged when `origin/main`'s `CLAUDE.md` imports the memory index. Init writes that import whether or not it writes a `CONVENTIONS.md`, and a repository has no other reason to carry it; this matches it as init's setup script does:
 
-1. **Fetch and warn**, as Pull steps 1 and 2 do, and get the user's agreement to the pull. If the user declines, stop here: the fetch is the only change made so far.
-2. **Clear the skip-worktree flags.** For each tracked `CONVENTIONS.md` or `REVIEW.md` marked skip-worktree, run `git update-index --no-skip-worktree -- <path>`. Then take the setup's headings back out with `git diff "$S^" "$S" -- <path> | git apply -R`. If `git diff --quiet -- <path>` then succeeds, the file held nothing else: the merge carries those headings, so nothing is lost. If it fails, or the reverse apply fails, the file holds edits of the user's: put the headings back with `git diff "$S^" "$S" -- <path> | git apply` if they came out, show the remaining edits, and say they will be kept. The file is now a modified tracked file, which the pull refuses to merge over, so carry it through the pull: `git stash push -- <path>` before it and `git stash pop` after, stopping to show any conflict.
+```bash
+git show origin/main:CLAUDE.md 2>/dev/null | grep -qE '^@(\./)?\.claude/memory/MEMORY\.md[[:space:]]*$'
+```
+
+Ask the user to confirm that the pull request merged.
+
+1. **Fetch and warn**, as Pull steps 1 and 2 do, and get the user's agreement to the pull. Without `S`, Pull step 2 has no copy to compare against: name every excluded file that `origin/main` tracks, show its difference from that copy (`git show "origin/main:<path>" | diff -u - <path>`), and say the pull will replace it. If the user declines, stop here: the fetch is the only change made so far.
+2. **Clear the skip-worktree flags.** For each tracked `CONVENTIONS.md` or `REVIEW.md` marked skip-worktree, run `git update-index --no-skip-worktree -- <path>`, then:
+   - **With `S`**, take the setup's headings back out with `git diff "$S^" "$S" -- <path> | git apply -R`. If `git diff --quiet -- <path>` then succeeds, the file held nothing else: the merge carries those headings, so nothing is lost. If it fails, or the reverse apply fails, the file holds edits of the user's: put the headings back with `git diff "$S^" "$S" -- <path> | git apply` if they came out, show the remaining edits, and say they will be kept.
+   - **Without `S`**, the setup's headings cannot be told apart from the user's edits. Show `git diff -- <path>`, say that the merge carries the setup's headings, and ask whether anything else in it should be kept. If nothing should, run `git restore -- <path>`; otherwise the edits are kept.
+
+   A file whose edits are kept is now a modified tracked file, which the pull refuses to merge over, so carry it through the pull: `git stash push -- <path>` before it and `git stash pop` after, stopping to show any conflict.
 3. **Pull**: `git merge --ff-only origin/main`, with any stash from step 2 pushed before it and popped after.
 4. **Remove the exclusions the merge has made redundant.** An owned line is redundant once main tracks its path, or once a `.gitignore` ignores it, as it does `/.claude/scratch/`. The lines for `CLAUDE.local.md` and `settings.local.json` are left to step 5. This sorts the owned lines:
 
