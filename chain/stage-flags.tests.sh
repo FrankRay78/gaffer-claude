@@ -161,6 +161,18 @@ main_bare
 rm -f "$PLUGIN/defaults/chain.json"
 lookup review-pr
 ok "and so does a plugin with no file" 'refused "defaults/chain.json"'
+# Checked whole, as chain.sh and the runner check it: a row the plugin leaves incomplete is refused
+# whichever stage is looked up, and whatever the repository's row supplies.
+new_case
+main_bare
+plugin_has "$(jq -c 'del(.stages.confirmissue.effort)' <<<"$PLUGIN_DEFAULTS")"
+lookup review-pr
+ok "a plugin row with no effort is refused even when another stage is looked up" 'refused "confirmissue"'
+new_case
+main_has '{"stages": {"review-pr": {"effort": "high"}}}'
+plugin_has "$(jq -c 'del(.stages["review-pr"].effort)' <<<"$PLUGIN_DEFAULTS")"
+lookup review-pr
+ok "and even when the repository's row supplies the field it lacks" 'refused "defaults/chain.json"'
 
 echo "A repository the lookup cannot read main from:"
 new_case

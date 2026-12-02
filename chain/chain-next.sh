@@ -117,6 +117,13 @@ read_settings() {
   local plugin_file="$PLUGIN_ROOT/defaults/chain.json" plugin stage
   plugin=$(jq -c 'if type == "object" and (.stages | type) == "object" then .stages else error("x") end' "$plugin_file" 2>/dev/null) \
     || die "refused — the plugin's $plugin_file is missing, or not a JSON object with \"stages\" as an object. Nothing was run."
+  # Checked whole, as chain.sh checks it, before the repository's rows are read over it: a row
+  # the plugin leaves incomplete is refused even where this file would cover it.
+  unknown=$(jq -r 'to_entries[] | select((.value | type) != "object" or (.value.model | type) != "string" or (.value.model | length) == 0 or ((.value.effort | IN("low", "medium", "high", "xhigh", "max")) | not)) | .key' <<<"$plugin" | paste -sd' ')
+  [ -z "$unknown" ] || die "refused — the plugin's $plugin_file does not give these stages a model and an effort: $unknown. Nothing was run."
+  for stage in build verify raise-pr pre-review; do
+    jq -e --arg st "$stage" 'has($st)' <<<"$plugin" >/dev/null || die "refused — the plugin's $plugin_file has no stages.$stage row. Nothing was run."
+  done
   jq -e '.stages == null or (.stages | type) == "object"' <<<"$s" >/dev/null 2>&1 \
     || die "refused — in $f, \"stages\" is not an object. Nothing was run."
   unknown=$(jq -r --argjson p "$plugin" '(.stages // {}) | keys - ($p | keys) | .[]' <<<"$s" | paste -sd' ')

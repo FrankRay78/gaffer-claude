@@ -28,6 +28,10 @@ fail() { echo "stage-flags: $1" >&2; exit 1; }
 command -v jq >/dev/null 2>&1 || fail "jq is not on PATH"
 plugin=$(jq -c 'if type == "object" and (.stages | type) == "object" then .stages else error("x") end' "$PLUGIN_FILE" 2>/dev/null) \
   || fail "the plugin's $PLUGIN_FILE is missing, or not a JSON object with \"stages\" as an object"
+# Checked whole, as chain.sh and chain-next.sh check it: a row the plugin leaves incomplete is
+# refused whichever stage is looked up, and whatever the repository's row supplies.
+incomplete=$(jq -r 'to_entries[] | select((.value | type) != "object" or (.value.model | type) != "string" or (.value.model | length) == 0 or ((.value.effort | IN("low", "medium", "high", "xhigh", "max")) | not)) | .key' <<<"$plugin" | paste -sd' ')
+[ -z "$incomplete" ] || fail "the plugin's $PLUGIN_FILE does not give these stages a model and an effort: $incomplete"
 jq -e --arg s "$stage" 'has($s)' <<<"$plugin" >/dev/null \
   || fail "no such stage '$stage': the plugin's $PLUGIN_FILE names every stage"
 

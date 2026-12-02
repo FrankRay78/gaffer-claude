@@ -754,6 +754,33 @@ do
   fire --dry-run
   ok "the plugin's rows stand in for any the file leaves out:${stages:- no stages}" '[ "$RC" = 0 ] && grep -qF "would build #5" <<<"$OUTPUT"'
 done
+# A broken plugin file is refused as chain.sh refuses it, whatever the repository's file supplies:
+# every row it names needs a model and an effort, and the chain's four must be there. Otherwise
+# report mode would pass a file every real firing then stops on, after selecting and resetting.
+# plugin_file <text>|-- — the plugin's defaults/chain.json as its main holds it, or absent for --.
+plugin_file() {
+  if [ "$1" = -- ]; then git -C "$GAFFER_SEED" rm -q defaults/chain.json; else printf '%s' "$1" > "$GAFFER_SEED/defaults/chain.json"; fi
+  commit_all "$GAFFER_SEED" "plugin defaults" && git -C "$GAFFER_SEED" push -q origin main && git -C "$GAFFER" pull -q --ff-only
+}
+good_plugin=$(cat "$HERE/../defaults/chain.json")
+for plugin in \
+  -- \
+  '{"stages": ' \
+  '{"stages": ["build"]}' \
+  "$(jq -c 'del(.stages.confirmissue.effort)' <<<"$good_plugin")" \
+  "$(jq -c 'del(.stages.build.effort)' <<<"$good_plugin")" \
+  "$(jq -c 'del(.stages["pre-review"])' <<<"$good_plugin")"
+do
+  for mode in --dry-run ''; do
+    new_case
+    issues '[{"number":5,"state":"OPEN","labels":["ready"]}]'
+    plugin_file "$plugin"
+    settings "{\"clone\": \"$CLONE\", \"writers\": [\"User:maintainer\"], \"state_dir\": \"$STATE\", \"stages\": {\"build\": {\"effort\": \"high\"}}}"
+    before="$(checkout_state "$CLONE")"
+    fire $mode
+    ok "a plugin file chain.sh would refuse is refused before anything is selected, reset or run${mode:+ (report mode)}: ${plugin:0:60}" '[ "$RC" != 0 ] && grep -qF "defaults/chain.json" <<<"$OUTPUT" && [ -z "$(chain_calls)" ] && ! grep -q "^issue|list|" "$STUB_DIR/gh-log" 2>/dev/null && [ ! -e "$STATE" ] && [ "$(checkout_state "$CLONE")" = "$before" ]'
+  done
+done
 new_case
 issues '[{"number":5,"state":"OPEN","labels":["ready"]}]'
 settings "{\"clone\": \"$CLONE\"}"
