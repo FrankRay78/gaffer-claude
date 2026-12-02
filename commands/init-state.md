@@ -18,7 +18,7 @@ argument-hint: "[exclude | commit | park | pull | retire | status] — none: whe
 Whatever the argument, first check that this clone is one the command can carry. Both stops below apply only while the setup has not merged, by the test under Retire, which reads `origin/main` as of the last fetch; a merged setup goes on to Status, which offers Retire for anything left to clean up. A setup exclude line is an owned line other than `/CLAUDE.local.md` and `/.claude/settings.local.json`, which a user may keep for their own reasons.
 
 - **Init has not run**: no init output in `git status`, no setup exclude line, no snapshot and no setup commit. Say that and stop: run `/gaffer:init` on main and answer *not yet* to its first question, then `/gaffer:init-state` again.
-- **Excluded by hand**: a setup exclude line is in place, init's output does not show in `git status`, and there is no snapshot and no setup commit. The setup is already excluded, by something other than this command, but has no committed form for it to carry, so say that and stop.
+- **Excluded by hand**: a setup exclude line is in place, init's output does not show in `git status`, and there is no snapshot and no setup commit. The setup is already excluded, by something other than this command, but has no committed form for it to carry, so say that and stop, naming the setup exclude lines in place. For this command to carry it, remove those lines from the exclude file, which shows the files they hid in `git status`, then run `/gaffer:init` on main, answer *not yet*, and run `/gaffer:init-state` again.
 
 Otherwise go on.
 

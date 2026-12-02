@@ -25,7 +25,7 @@ In a session at the repository root, on whatever branch you like:
 /gaffer:init
 ```
 
-It needs only `jq` on the path. It writes into the checkout as it stands and commits nothing, so it does not matter which branch is checked out or what else is uncommitted there. Before it reads the repository it asks two questions:
+It needs only `jq` on the path. It writes into the checkout as it stands and commits nothing, so the branch checked out and what else is uncommitted there do not matter, save for the *not yet* answer and a setup kept out of git, below. Before it reads the repository it asks two questions:
 
 1. **Will the setup be committed in this repository?** *Yes* (the default) leaves what it writes for you to review and commit. *Not yet*, for a repository whose owners have not agreed to gaffer's files or a setup that is for your clone alone, writes the same files and then hands them to `/gaffer:init-state` (below). *Not yet* needs `main` checked out.
 2. **Offer gaffer and `pr-review-toolkit` to everyone who clones this repository?** *No* (the default) writes nothing that enables a plugin for other people. *Yes*, or `/gaffer:init --install-plugins`, adds the entries that do: gaffer's marketplace, as your machine added it, and both plugins enabled. Claude Code then offers that marketplace's code to everyone who trusts the project, so in an organisation's repository read *In an organisation's repository* below first.
@@ -43,7 +43,7 @@ Its report names each file it wrote and the headings it filled, with the files e
 
 Committing plugin entries does not install the plugins for anyone: when the project is opened and trusted, Claude Code fetches the marketplace they name, but each collaborator still runs step 1 once on their machine, and a session before that offers no `/gaffer:` commands.
 
-Run `/gaffer:init` again whenever you like. On a repository already set up it touches nothing that is there, adds what is missing, and says so when nothing is.
+Run `/gaffer:init` again whenever you like, save where the setup is kept out of git, as above. On a repository already set up it touches nothing that is there, adds what is missing, and says so when nothing is.
 
 ### By hand
 
@@ -77,7 +77,7 @@ The commands also assume `main` is the default branch and that `git`, `gh` 2.73.
 Gaffer's source is named in up to three places, and each runs its code with the access of whoever or whatever uses it. Unpinned, each follows `FrankRay78/gaffer-claude`'s `main`, a personal account the organisation does not control. Where that matters, mirror the repository into the organisation, advance the mirror deliberately, and name the mirror in each place:
 
 - **The settings entries**, if any (`--install-plugins`). Add the marketplace from the mirror before running `/gaffer:init`, with a ref if you want one (`claude plugin marketplace add <org>/gaffer-claude#<tag-or-commit>`): init copies the source exactly as your machine added it. Its report says when the source is unpinned.
-- **Workflows** that load gaffer, as [`unattended.md`](unattended.md) → *In CI* shows: clone the mirror, or check out a tag or commit, in the step that loads it. That clone's `chain/stage-flags.sh` is what picks each stage's model.
+- **Workflows** that load gaffer, as [`unattended.md`](unattended.md) → *In CI* shows: clone the mirror, or pin a full commit SHA, in the step that loads it; a tag in a repository the organisation does not control can be moved. That clone's `chain/stage-flags.sh` is what picks each stage's model.
 - **The runner's plugin clone** ([`chain.md`](chain.md) → *Setting it up*, step 2): clone the mirror. The runner runs only from that clone's `main`, level with its `origin`, so the mirror's `main` is the pin.
 
 ## 3. Run the issue stage on an idea

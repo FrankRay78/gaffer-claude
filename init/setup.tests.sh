@@ -235,6 +235,15 @@ mv "$CLAUDE_CONFIG_DIR/plugins/known_marketplaces.json" "$SB/known.bak"
 fresh; OUT=$(bash "$LOCAL_SETUP" files --install-plugins "$R" 2>&1); RC=$?
 ok "no record of the marketplace → not needed from a local checkout, and the gaffer entries skipped" '[ $RC = 0 ] && [ "$(grep -c "^skipped: .claude/settings.json .*(gaffer runs from the local checkout " <<<"$OUT")" = 2 ]'
 mv "$SB/known.bak" "$CLAUDE_CONFIG_DIR/plugins/known_marketplaces.json"
+
+echo "files, run from a local checkout without --install-plugins:"
+fresh; OUT=$(bash "$LOCAL_SETUP" files "$R" 2>&1); RC=$?
+ok "exits 0, and no plugin entry is written" '[ $RC = 0 ] && jq -e ".extraKnownMarketplaces == null and .enabledPlugins == null" "$R/.claude/settings.json" >/dev/null'
+ok "the marketplace, gaffer and pr-review-toolkit all reported skipped, none added" '[ "$(grep -c "^skipped: .claude/settings.json \(marketplace\|plugin\) " <<<"$OUT")" = 3 ] && ! grep -q "^added: .claude/settings.json \(marketplace\|plugin\) " <<<"$OUT"'
+fresh; mkdir -p "$R/.claude"; echo '{"permissions":{"ask":["Bash(chmod:*)"]}}' > "$R/.claude/settings.json"
+before=$(snapshot); OUT=$(bash "$LOCAL_SETUP" files "$R" 2>&1)
+ok "settings needing only the plugin entries → settings.json not rewritten" '[ "$(sha256sum < "$R/.claude/settings.json")" = "$(cd "$R" && grep " ./.claude/settings.json$" <<<"$before" | cut -d" " -f1)  -" ]'
+
 fresh; install_copy "$SB/home/.claude/plugins/cache/gaffer-claude/gaffer/0.0.0"; known "$SB/home/.claude"
 OUT=$(env -u CLAUDE_CONFIG_DIR HOME="$SB/home" bash "$SB/home/.claude/plugins/cache/gaffer-claude/gaffer/0.0.0/init/setup.sh" files --install-plugins "$R" 2>&1)
 ok "no CLAUDE_CONFIG_DIR → an install under ~/.claude/plugins writes the gaffer entries, from the record there" 'jq -e ".enabledPlugins[\"gaffer@gaffer-claude\"] == true" "$R/.claude/settings.json" >/dev/null && ! grep -q "^skipped: .claude/settings.json" <<<"$OUT"'
