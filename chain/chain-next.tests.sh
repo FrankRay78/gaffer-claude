@@ -252,6 +252,8 @@ start_of() { grep "^$2=" "$STUB_DIR/start-$1" | cut -d= -f2-; }
 # Everything about a checkout a firing could change: commit, branch, tree (ignored files too),
 # and every local branch.
 checkout_state() { git -C "$1" rev-parse HEAD; git -C "$1" rev-parse --abbrev-ref HEAD; git -C "$1" status --porcelain --ignored; git -C "$1" for-each-ref --format='%(refname) %(objectname)' refs/heads; }
+# What the comment has a maintainer do before running /gaffer:pre-review.
+before_pre_review() { local c; c=$(cat "$1"); printf '%s' "${c%%/gaffer:pre-review*}"; }
 labels_of() { jq -r --argjson n "$1" '.[] | select(.number == $n) | .labels | join(",")' "$STUB_DIR/issues.json"; }
 origin_main() { git -C "$ORIGIN" rev-parse main; }
 
@@ -475,6 +477,8 @@ ok "the issue is parked at the pre-review, with its reason" '[ "$RC" != 0 ] && [
 ok "the comment names the open draft" 'grep -qF "https://github.com/o/r/pull/108 is open from \`feature/8-work\`" "$STUB_DIR/comment-8.txt"'
 ok "and does not call its branch one with no open pull request" '! grep -qF "has no open pull request" "$STUB_DIR/comment-8.txt"'
 ok "and says un-parking alone will not rebuild it: finish the draft by hand, or close it and remove the label" 'grep -qF "removing the \`parked\` label alone will not rebuild it" "$STUB_DIR/comment-8.txt" && grep -qF "/gaffer:pre-review" "$STUB_DIR/comment-8.txt" && grep -qF "or close it, delete its branch, and remove the label" "$STUB_DIR/comment-8.txt" && ! grep -qF "Remove the \`parked\` label to have the runner build this issue again" "$STUB_DIR/comment-8.txt"'
+# SCENARIO: finishing a parked draft by hand
+ok "and its steps to finish the draft commit and push the fix to its branch before running pre-review, which needs a clean tree at the pull request's head" 'grep -qF "commit and push any fix you make to its branch" <<<"$(before_pre_review "$STUB_DIR/comment-8.txt")"'
 ok "the draft and its branch are left on GitHub" '[ "$(jq length "$STUB_DIR/prs.json")" = 1 ] && git -C "$ORIGIN" rev-parse -q --verify refs/heads/feature/8-work >/dev/null'
 unpark 8
 fire
@@ -497,6 +501,7 @@ issues '[{"number":8,"state":"OPEN","labels":["ready"]}]'
 echo 75 > "$STUB_DIR/draft-then-fail-8"
 fire
 ok "a usage-limit stop at the pre-review says so, and still names the draft's way on" 'grep -qF "usage limit was reached" "$STUB_DIR/comment-8.txt" && grep -qF "alone will not rebuild it" "$STUB_DIR/comment-8.txt" && ! grep -qF "Nothing on this issue needs looking at" "$STUB_DIR/comment-8.txt"'
+ok "a usage-limit stop at the pre-review gives the same steps to finish the draft, committing and pushing any fix first" 'grep -qF "/gaffer:pre-review" "$STUB_DIR/comment-8.txt" && grep -qF "commit and push any fix you make to its branch" <<<"$(before_pre_review "$STUB_DIR/comment-8.txt")"'
 new_case
 issues '[{"number":8,"state":"OPEN","labels":["ready"]}]'
 settings "{\"clone\": \"$CLONE\", \"writers\": [\"User:maintainer\"], \"state_dir\": \"$STATE\", \"stages\": {\"pre-review\": {\"effort\": \"max\"}}}"
