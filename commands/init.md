@@ -17,6 +17,8 @@ One option, and nothing else:
 
 - `--install-plugins` — also write the settings entries that offer gaffer and pr-review-toolkit to everyone who clones the repository: gaffer's marketplace, as this machine added it, and both plugins enabled. It answers question 2 below in advance. Without it those entries are not written, because a committed settings file that enables a plugin offers that plugin's code to every clone, which is for the repository's owners to decide.
 
+Any other argument is a usage error: **stop before asking or changing anything**, and give the usage, `/gaffer:init [--install-plugins]`. For `--git-ignore`, say that it was removed: run `/gaffer:init` without it, answer *not yet* to question 1, and then run `/gaffer:init-state`, whose Exclude step keeps the setup out of git in this clone.
+
 `/gaffer:init` asks its questions before it reads the repository, so the rest runs from start to finish, and what it wrote is in the checkout for the user to review, edit, commit or discard.
 
 ## What it writes, and what it never does
@@ -40,9 +42,11 @@ The plugin's own files are read from `${CLAUDE_PLUGIN_ROOT}`: the setup script `
    bash "${CLAUDE_PLUGIN_ROOT}/init/setup.sh" check
    ```
 
-   It prints `ready`, or `not ready: <reason>` when `jq` is missing, or an error when the current directory is not the root of a git work tree. On anything but `ready`, **stop before changing anything**, and report the reason and what to do about it. The branch, the state of the working tree and the remote are not checked: none of them matters to what follows, save for question 1's *not yet*.
+   It prints `ready`, or `not ready: <reason>` when `jq` is missing, or an error when the current directory is not the root of a git work tree. On anything but `ready`, **stop before changing anything**, and report the reason and what to do about it. The branch, the state of the working tree and the remote are not checked: none of them matters to what follows, save for the check below on a setup kept out of git, and question 1's *not yet*.
 
-   Then, if `git rev-parse -q --verify refs/gaffer/setup` succeeds, or this clone's exclude file (`git rev-parse --git-path info/exclude`) holds any of the lines `/CONVENTIONS.md`, `/REVIEW.md`, `/CLAUDE.md`, `/.claude/settings.json`, `/.claude/memory/` or `/.claude/scratch/`, the setup is kept out of git in this clone — by `/gaffer:init-state`, or by the removed `--git-ignore` — and a run of this command would write some of it back where git sees it. **Stop before changing anything**, and say to run `/gaffer:init-state` with no argument, which reports where the clone is and what to do next.
+   Then, if `git rev-parse -q --verify refs/gaffer/setup` succeeds, or this clone's exclude file (`git rev-parse --git-path info/exclude`) holds any of the lines `/CONVENTIONS.md`, `/REVIEW.md`, `/CLAUDE.md`, `/.claude/settings.json`, `/.claude/memory/` or `/.claude/scratch/`, the setup is kept out of git in this clone — by `/gaffer:init-state`, or by the removed `--git-ignore` — and a full run of this command would write some of it back where git sees it.
+   - **Where `/gaffer:init-state` carries it and it is in place** — `refs/gaffer/setup` exists, the current branch is `main`, and `git status --porcelain` prints nothing — run **headings only**. Ask neither question: the setup stays out of git, and no settings entry is written. Carry out steps 3 to 5 for `CONVENTIONS.md` and `REVIEW.md` alone, and do not run `setup.sh files`, since the settings, imports, memory index and scratch line are already in place in their clone-local form. Write to a file only where git will not see the change: a path git ignores (`git check-ignore -q -- <path>` succeeds), or a tracked file marked skip-worktree (`git ls-files -v -- <path>` starts with `S`). Leave any other file unchanged, and give the headings it would have gained in the report instead.
+   - **Otherwise**, **stop before changing anything**, and say to run `/gaffer:init-state` with no argument, which reports where the clone is and what to do next.
 
 2. **Ask the questions.** Ask both in one prompt, each with its options and what each means, before reading anything else. In a session where no person can answer, such as a `claude -p` run, ask nothing and take each default.
 
@@ -113,6 +117,7 @@ Keep it short:
 - where that leaves git, and what comes next:
   - *commit it here*: nothing is staged or committed, so `git status` and `git diff` show what was written, to commit or discard; name each `ignored:` file as one no commit will carry until it is un-ignored
   - *not yet*: nothing is excluded yet, so `git status` shows the setup and `/gaffer:build` refuses the tree until it is; the next step is `/gaffer:init-state`, which offers Exclude
+  - *headings only*: what was written stays out of git, so `git status` still shows nothing; name each file left unchanged, with the headings it would have gained. Where the setup is still to be offered to the owners, `/gaffer:init-state commit` on a finished feature branch carries the new headings
 - every tracker state the commands need, each marked present or missing, and that the missing ones must be created before the issue commands are used — or that the states could not be checked, quoting what the operation reported
 - a reminder to check the copied build-and-test command in particular, since `/gaffer:build` will run it as written
 

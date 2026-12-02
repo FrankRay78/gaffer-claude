@@ -156,7 +156,7 @@ Offer this when the current branch is main, init's output shows in `git status`,
    - For a tracked `.gitignore`, run `git restore -- .gitignore`.
    - For a tracked `CONVENTIONS.md` or `REVIEW.md`, run `git update-index --skip-worktree -- <path>`.
 4. **Check**: `git status --porcelain` prints nothing, and every file init wrote, other than a `.gitignore` it created, is still in the working tree. Say that `/gaffer:build` and `chain.sh` can now start.
-5. **Say what comes next**: when a feature branch is finished, run `/gaffer:init-state commit` on it before raising its pull request. A clone that keeps the setup to itself for good has nothing more to run.
+5. **Say what comes next**: when a feature branch is finished, run `/gaffer:init-state commit` on it before raising its pull request. A clone that keeps the setup to itself for good has nothing more to run; re-running `/gaffer:init` on a clean main adds any new headings without showing them to git.
 
 ## Commit
 
