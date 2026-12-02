@@ -1,24 +1,24 @@
 ---
-description: Carry /gaffer:init's output in a repository whose owners have not yet agreed to gaffer's files. Keeps that output excluded on main so /gaffer:build and chain.sh start from a clean tree, adds it as the last commit of a finished feature branch, puts it back in its excluded state when the next feature starts, retires that state once a pull request carrying it has merged, and says which of these points the clone is at. Use only when a person asks for one of these in their own words, or invokes /gaffer:init-state; never inside another gaffer command or a chain stage.
-argument-hint: "[exclude | commit | park | pull | retire | status]"
+description: Keep /gaffer:init's output out of git in a repository whose owners have not yet agreed to gaffer's files, then offer it to them in a pull request. Run with no argument to see where this clone is and what to do next. Keeps the output excluded on main so /gaffer:build and chain.sh start from a clean tree, adds it as the last commit of a finished feature branch, puts it back in its excluded state when the next feature starts, and retires that state once a pull request carrying it has merged. Use only when a person asks for one of these in their own words, or invokes /gaffer:init-state; never inside another gaffer command or a chain stage.
+argument-hint: "[exclude | commit | park | pull | retire | status] — none: where this clone is, and what to do next"
 ---
 
 # init-state
 
-`/gaffer:init` writes gaffer's setup into a repository's working tree. Where the repository's owners have not yet agreed to carry it, this command keeps that output out of the way of the chain until a pull request carrying it merges. It has five steps, and each one is offered at one point in the lifecycle:
+`/gaffer:init` writes gaffer's setup into a repository's working tree. Where the repository's owners have not yet agreed to carry it, init's *not yet* answer hands it to this command, which keeps it out of the way of the chain until a pull request carrying it merges. A clone that keeps the setup to itself for good runs Exclude once and nothing after. There are five steps, in lifecycle order, each offered at one point:
 
-| Point | Step |
-|---|---|
-| Init's output is uncommitted on main | **Exclude** |
-| A feature branch is finished and lacks the setup commit | **Commit** |
-| Back on main, or about to start the next feature, while the setup has not merged | **Park** |
-| A pull request carrying the setup has merged | **Retire** |
-| Main needs updating while the setup is excluded | **Pull** |
+| Point | Step | What it does |
+|---|---|---|
+| Init's output is uncommitted on main | **Exclude** | Hides the setup from git in this clone only, and keeps a committed copy of it for later |
+| A feature branch is finished and lacks the setup commit | **Commit** | Adds the setup as the branch's last commit, so its pull request offers it to the owners |
+| Back on main, or about to start the next feature, while the setup has not merged | **Park** | Puts the setup back on main in its hidden form, for the next feature |
+| A pull request carrying the setup has merged | **Retire** | Updates main and removes the hiding, now that the repository carries the setup itself |
+| Any time main needs updating while the setup is hidden | **Pull** | Brings main up to date without losing or exposing the hidden setup |
 
 Whatever the argument, first check that this clone is one the command can carry. Both stops below apply only while the setup has not merged, by the test under Retire, which reads `origin/main` as of the last fetch; a merged setup goes on to Status, which offers Retire for anything left to clean up. A setup exclude line is an owned line other than `/CLAUDE.local.md` and `/.claude/settings.local.json`, which a user may keep for their own reasons.
 
-- **Init has not run**: no init output in `git status`, no setup exclude line, no snapshot and no setup commit. Say that and stop: run `/gaffer:init`, without `--git-ignore`, on main first, then `/gaffer:init-state` again.
-- **Init ran with `--git-ignore`**: a setup exclude line is in place, init's output does not show in `git status`, and there is no snapshot and no setup commit. The setup is already excluded but has no committed form for this command to carry, so say that and stop.
+- **Init has not run**: no init output in `git status`, no setup exclude line, no snapshot and no setup commit. Say that and stop: run `/gaffer:init` on main and answer *not yet* to its first question, then `/gaffer:init-state` again.
+- **Excluded by hand**: a setup exclude line is in place, init's output does not show in `git status`, and there is no snapshot and no setup commit. The setup is already excluded, by something other than this command, but has no committed form for it to carry, so say that and stop.
 
 Otherwise go on.
 
@@ -52,7 +52,7 @@ Given no argument, or asked anything else, such as "what state am I in?", run **
 
 These names are used throughout:
 
-- **The exclude file**: `EXCLUDE=$(git rev-parse --git-path info/exclude)`. The command owns exactly these lines in it, which are the ones `setup.sh files --git-ignore` writes: `/CONVENTIONS.md`, `/REVIEW.md`, `/CLAUDE.md`, `/CLAUDE.local.md`, `/.claude/settings.json`, `/.claude/settings.local.json`, `/.claude/memory/` and `/.claude/scratch/`. It never touches any other line. Add a line only if it is missing:
+- **The exclude file**: `EXCLUDE=$(git rev-parse --git-path info/exclude)`. The command owns exactly these lines in it: `/CONVENTIONS.md`, `/REVIEW.md`, `/CLAUDE.md`, `/CLAUDE.local.md`, `/.claude/settings.json`, `/.claude/settings.local.json`, `/.claude/memory/` and `/.claude/scratch/`. It never touches any other line. Add a line only if it is missing:
 
   ```bash
   mkdir -p "$(dirname "$EXCLUDE")"; touch "$EXCLUDE"
@@ -98,7 +98,7 @@ These names are used throughout:
 
 ## Exclude
 
-Offer this when the current branch is main, init's output shows in `git status`, and no setup exclude line (see the check before Status) is in place yet. A user's own `/CLAUDE.local.md` or `/.claude/settings.local.json` line does not count, and step 3 keeps it. This command expects init to have run without `--git-ignore`. A clone that init set up with `--git-ignore` is already excluded but has no record of its setup in committed form, so say that and stop.
+Offer this when the current branch is main, init's output shows in `git status`, and no setup exclude line (see the check before Status) is in place yet. A user's own `/CLAUDE.local.md` or `/.claude/settings.local.json` line does not count, and step 3 keeps it. A clone already excluded some other way has no record of its setup in committed form, so the check before Status stops it.
 
 1. **Check that every change is init's.** First, the index must be empty: if `git diff --cached --quiet` fails, name the staged paths (`git diff --cached --name-only`), say to unstage them with `git restore --staged -- <paths>`, and change nothing. Then list the changes with `git status --porcelain --untracked-files=all`. Each entry must be one of the following, or the step changes nothing: name the entry, show it (`git diff HEAD -- <path>`, or its content if it is untracked), and say to commit or discard it first.
    - An untracked `CONVENTIONS.md`, `REVIEW.md` or `.claude/memory/MEMORY.md`, or an untracked `.gitignore` whose only line is `.claude/scratch/`.
@@ -156,6 +156,7 @@ Offer this when the current branch is main, init's output shows in `git status`,
    - For a tracked `.gitignore`, run `git restore -- .gitignore`.
    - For a tracked `CONVENTIONS.md` or `REVIEW.md`, run `git update-index --skip-worktree -- <path>`.
 4. **Check**: `git status --porcelain` prints nothing, and every file init wrote, other than a `.gitignore` it created, is still in the working tree. Say that `/gaffer:build` and `chain.sh` can now start.
+5. **Say what comes next**: when a feature branch is finished, run `/gaffer:init-state commit` on it before raising its pull request. A clone that keeps the setup to itself for good has nothing more to run.
 
 ## Commit
 
@@ -178,8 +179,9 @@ Offer this on a finished feature branch that is not main, whose working tree is 
    ```
 
    Then `git commit -m 'Add gaffer setup files'`. Show `git show --stat HEAD`: it lists only the setup's paths and the memory files, and `git status --porcelain` prints nothing.
-3. **Remind the user** to mention the setup in the pull request body. Suggest a line: "The last commit adds gaffer's setup, which `/gaffer:init` wrote from this repository's own files: `CONVENTIONS.md` and `REVIEW.md`, the imports in `CLAUDE.md`, the settings entries and the scratch line in `.gitignore`."
+3. **Remind the user** to mention the setup in the pull request body. Suggest a line: "The last commit adds gaffer's setup, which `/gaffer:init` wrote from this repository's own files: `CONVENTIONS.md` and `REVIEW.md`, the imports in `CLAUDE.md`, the settings entries and the scratch line in `.gitignore`." Where the setup commit adds an `extraKnownMarketplaces` entry (`git show "$S:.claude/settings.json"`), name in that line each plugin it enables and the marketplace's source, with its `ref` or as unpinned: those entries offer that source's code to everyone who clones the repository, and the owners should see that before they merge.
 4. **Offer the push.** If the branch has an upstream (`git rev-parse --abbrev-ref @{u}`), for example because `chain.sh` already pushed it, offer `git push` and push only after a yes. Otherwise leave the push to `/gaffer:raise-pr`.
+5. **Say what comes next**: back on main, or before starting the next feature, run `/gaffer:init-state park`.
 
 On this branch, `CLAUDE.local.md` and `settings.local.json` now repeat what the tracked files carry. That does no harm, and it is what lets Park find them still in place back on main.
 
@@ -208,6 +210,7 @@ Offer this when the current branch is main, or the user is about to start the ne
    - Where the setup commit changed a tracked `CLAUDE.md`, append each import line it added to `CLAUDE.local.md` if that file lacks it, and exclude the file. The lines are `git diff "$S^" "$S" -- CLAUDE.md | sed -n 's/^+\(@.*\)$/\1/p'`.
    - Where it changed a tracked `.claude/settings.json`, merge its entries into `.claude/settings.local.json` and exclude that file, using the command from Exclude with `old=$(git show "$S^:.claude/settings.json")` and `new=$(git show "$S:.claude/settings.json")`, and without the `git restore`.
 5. **Check**: `git status --porcelain` prints nothing, and the setup's files are in the working tree for the next `/gaffer:build` or `chain.sh` run to read.
+6. **Say what comes next**: when the next feature branch is finished, run `/gaffer:init-state commit` on it; once a pull request carrying the setup has merged, run `/gaffer:init-state retire`.
 
 ## Pull
 
@@ -225,6 +228,7 @@ Offer this when the user wants main brought up to date while the setup is exclud
    For each one, show the difference (`git show "$S:<path>" | diff -u - <path>`, or say that `S` lacks the file) and say that the pull will overwrite it. Pull only after the user agrees.
 3. **Clear the way for a skip-worktree file that upstream changed** (`git diff --quiet HEAD origin/main -- <path>` fails). Run `git update-index --no-skip-worktree -- <path>` and `git stash push -- <path>`, pull, then `git stash pop`. If the pop conflicts, stop and show the conflict. Otherwise mark the file skip-worktree again.
 4. **Pull**: `git merge --ff-only origin/main`. Then `git status --porcelain` prints nothing.
+5. **Say what comes next**: the clone is where it was before the pull; name the step Status now finds, if any.
 
 ## Retire
 
@@ -291,6 +295,7 @@ Ask the user to confirm that the pull request merged.
    ```
 
    That rewrites the branch, so pushing it takes `git push --force-with-lease origin "$b"`, with `b` read from the list the same way. Offer that separately. Without the drop, the branch's pull request still shows the setup files. Delete the list file when done.
+9. **Say what comes next**: nothing. The repository carries the setup itself now, and this command has nothing more to do in this clone.
 
 ## Status
 
