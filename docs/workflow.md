@@ -49,7 +49,7 @@ The confirmed issue **is** the specification. There is no separate spec, plan or
 
 ## Running the chain
 
-Every stage after the issue stage runs without prompting, so a script can take one issue from a clean `main` to an open PR. A script refuses a tree with uncommitted setup files, so an issue that carries them is built by hand. [`chain.md`](chain.md) is that script, and the runner that fires it from a timer. What it is built to do, which anything else driving the stages must do too:
+Every stage after the issue stage runs without prompting, so a script can take one issue from a clean `main` to an open PR. [`chain.md`](chain.md) is that script, and the runner that fires it from a timer. Both refuse a tree with uncommitted setup files, so an issue that carries them is built by hand. What it is built to do, which anything else driving the stages must do too:
 
 - **Run each stage as its own headless process** (`claude -p "/gaffer:build <N>"`), reaching the next only through the previous stage's verdict and the state it left on the branch.
 - **Gate on the verdict, read by position.** Start the next stage only on the previous one's success verdict; stop at the first failure, an unreadable verdict, an unknown schema version, an agent error or a timeout. [`verdict-schema.md`](verdict-schema.md) is how to read it.
