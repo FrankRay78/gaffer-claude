@@ -1,20 +1,22 @@
 #!/usr/bin/env bash
 #
-# setup.sh — the mechanical part of /gaffer:init.
+# setup.sh — the mechanical part of /gaffer:init, and of /gaffer:build carrying what init wrote.
 #
-# Wires a repository for the plugin, in the checkout as it stands: the files every command assumes.
-# The judgement part of init (reading the repository and filling CONVENTIONS.md and REVIEW.md) is
-# the command's; this script does only what a person would otherwise type from
+# `files` wires a repository for the plugin, in the checkout as it stands: the files every command
+# assumes. The judgement part of init (reading the repository and filling CONVENTIONS.md and
+# REVIEW.md) is the command's; `files` does only what a person would otherwise type from
 # docs/getting-started.md, so it can be tested without a model.
 #
 #   bash setup.sh check [<repo>]                 can init run here? Changes nothing.
 #   bash setup.sh files [--install-plugins] [<repo>]
 #                                                ensure the settings entries, the git-ignore line,
 #                                                the memory index and the CLAUDE.md imports.
+#   bash setup.sh carry [<repo>]                 may /gaffer:build commit everything uncommitted
+#                                                here onto the issue's branch? Changes nothing.
 #
-# <repo> defaults to the current directory and must be the root of a git work tree. Any branch
-# will do, clean or not, with or without a remote: nothing here commits, pushes, switches branch
-# or reaches a host.
+# <repo> defaults to the current directory and must be the root of a git work tree. Nothing here
+# stages, commits, pushes, switches branch or reaches a host. `check` and `files` run on any branch,
+# clean or not, with or without a remote.
 #
 # --install-plugins also writes the entries that offer the plugins to everyone who clones the
 # repository: the gaffer marketplace, gaffer and pr-review-toolkit. Without it they are not written,
@@ -22,9 +24,13 @@
 # is written as this machine added it, from Claude Code's record of its marketplaces, so a mirror
 # or a pinned ref carries through and no owner is assumed.
 #
-# What this writes is meant to be committed. Keeping it out of git in one clone, for a repository
-# whose owners have not agreed to it, is /gaffer:init-state's Exclude step, which starts from it.
-# So only a .gitignore rule counts as ignoring scratch, since a commit carries it to every clone.
+# What `files` writes is meant to be committed, so only a .gitignore rule counts as ignoring
+# scratch, since a commit carries it to every clone.
+#
+# `carry` allows an uncommitted path only where it is a setup file (CONVENTIONS.md, REVIEW.md,
+# CLAUDE.md or the file it links to, .gitignore, .claude/settings.json, anything under
+# .claude/memory/), it is not unmerged, and origin/main, as last fetched, has not changed it since
+# this checkout branched from it.
 #
 # OUTPUT. One line per item, `<status>: <item>`, for the command's report. `check` prints `ready`
 # or `not ready: <reason>`. `files` prints `added:` for something it puts in place and `present:`
@@ -35,17 +41,20 @@
 # it is unpinned. `missing: <plugin> (...)` names a plugin the commands need that is not installed
 # for this repository on this machine, with the command that installs it. `ignored: <path>` names
 # any file it manages that the repository git-ignores, since a commit will not carry it.
+# `carry` prints `clean`; or one `carry: <path>` per uncommitted file, then `subject: <subject>` for
+# the commit that holds them, then any `ignored:` setup file; or, refusing, only the paths in the
+# way: `other: <path> (<why>)` and `upstream: <path> (<why>)`.
 #
 # IDEMPOTENT. Anything already present is left exactly as it is, including a setting the
 # repository has deliberately turned off: a second run of `files` changes no byte. A file is only
 # rewritten when something in it is missing; .claude/settings.json is then re-serialised by jq, so
 # its entries are kept but its indentation may change.
 #
-# EXIT. 0 on success (including `ready`); 1 on `not ready`, an unreadable settings file, or
-# --install-plugins with no readable record of the gaffer marketplace, with nothing changed by the
-# step that failed; 2 on bad usage.
+# EXIT. 0 on success (including `ready`); 1 on `not ready`, an unreadable settings file,
+# --install-plugins with no readable record of the gaffer marketplace, or a `carry` refused or
+# unable to read git, with nothing changed by the step that failed; 2 on bad usage.
 #
-# Needs git and jq. Run with `bash`; nothing relies on an executable bit.
+# Needs git, and jq for `check` and `files`. Run with `bash`; nothing relies on an executable bit.
 
 set -uo pipefail
 
@@ -76,7 +85,7 @@ case "$plugin_root/" in
   *)                  LOCAL_CHECKOUT=$plugin_root ;;
 esac
 
-usage() { echo "usage: bash setup.sh check [<repo>] | files [--install-plugins] [<repo>]" >&2; exit 2; }
+usage() { echo "usage: bash setup.sh check [<repo>] | files [--install-plugins] [<repo>] | carry [<repo>]" >&2; exit 2; }
 fail() { echo "error: $*" >&2; exit 1; }
 
 [ $# -ge 1 ] || usage
@@ -298,8 +307,57 @@ report_ignored() {
   done
 }
 
+# ---------------------------------------------------------------------------------------------
+# carry
+# ---------------------------------------------------------------------------------------------
+
+# A file init writes, or anything under .claude/memory/.
+is_setup_path() {
+  case "$1" in
+    */) return 1 ;; # a nested repository, which would be committed as a gitlink
+    CONVENTIONS.md|REVIEW.md|"$IMPORTS"|.gitignore|"$SETTINGS"|.claude/memory/*) return 0 ;;
+    # init writes through a symlinked CLAUDE.md, into the file it points at.
+    *) [ -L "$IMPORTS" ] && [ ! -L "$1" ] && [ "$1" -ef "$IMPORTS" ] ;;
+  esac
+}
+
+do_carry() {
+  local list base entry path rc subject='Update gaffer setup files'
+  local -a entries=() carried=() blocked=()
+  list=$(mktemp) || fail "mktemp failed"
+  # --untracked-files=all: a clone's status.showUntrackedFiles=no would hide a file, and an
+  # untracked directory would be one path. --no-renames: a rename is a deletion and an addition.
+  git status --porcelain -z --no-renames --untracked-files=all > "$list" || { rm -f "$list"; fail "git status failed"; }
+  while IFS= read -r -d '' entry; do entries+=("$entry"); done < "$list"
+  rm -f "$list"
+  if [ ${#entries[@]} -eq 0 ]; then echo "clean"; return; fi
+  base=$(git merge-base HEAD origin/main) || fail "cannot compare with origin/main"
+  for entry in "${entries[@]}"; do
+    path=${entry:3}
+    case "${entry:0:2}" in DD|AA|U?|?U) blocked+=("other: $path (unmerged)"); continue ;; esac
+    if ! is_setup_path "$path"; then blocked+=("other: $path (not a setup file)"); continue; fi
+    # A staged change undone on disk can leave `git add -A` nothing to commit.
+    case "${entry:0:2}" in
+      'D ') [ ! -e "$path" ] ;;
+      MM|AD) ! git --literal-pathspecs diff --quiet HEAD -- "$path" ;;
+    esac || { blocked+=("other: $path (a staged change is undone on disk)"); continue; }
+    git --literal-pathspecs diff --quiet "$base" origin/main -- "$path"; rc=$?
+    case $rc in
+      # commands/build.md step 4 matches both subjects.
+      0) carried+=("carry: $path")
+         git rev-parse -q --verify "origin/main:$path" >/dev/null || subject='Add gaffer setup files' ;;
+      1) blocked+=("upstream: $path (origin/main has changed it)") ;;
+      *) fail "cannot compare $path with origin/main" ;;
+    esac
+  done
+  if [ ${#blocked[@]} -gt 0 ]; then printf '%s\n' "${blocked[@]}"; exit 1; fi
+  printf '%s\n' "${carried[@]}" "subject: $subject"
+  report_ignored "$SETTINGS" "$MEMORY_INDEX" "$IMPORTS" .gitignore CONVENTIONS.md REVIEW.md
+}
+
 case "$MODE" in
   check)  do_check ;;
   files)  do_files ;;
+  carry)  do_carry ;;
   *)      usage ;;
 esac

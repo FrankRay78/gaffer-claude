@@ -10,7 +10,7 @@
 
 ## `/gaffer:build` stops without starting
 
-It checks its starting point first: a clean tree, `main` checked out, no unpushed local commits, an open issue with no open PR, no leftover branch holding uninspected commits, and no new dependency in a library the repository marks as dependency-controlled. Its report names which failed. It never resets, stashes or deletes anything to clear its own way.
+It checks its starting point first: nothing uncommitted but the setup files `/gaffer:init` writes, none of which `origin/main` has changed, `main` checked out, no unpushed local commits, an open issue with no open PR, no leftover branch holding uninspected commits or a setup commit this run would lose, and no new dependency in a library the repository marks as dependency-controlled. Its report names which failed. It never resets, stashes or deletes anything to clear its own way.
 
 ## A reviewer subagent could not be found
 
