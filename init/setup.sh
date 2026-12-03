@@ -4,9 +4,8 @@
 #
 # `files` wires a repository for the plugin, in the checkout as it stands: the files every command
 # assumes. The judgement part of init (reading the repository and filling CONVENTIONS.md and
-# REVIEW.md) is the command's; this script does only what a person would otherwise type from
-# docs/getting-started.md, so it can be tested without a model. `carry` is here too, beside the code
-# that decides which files init writes.
+# REVIEW.md) is the command's; `files` does only what a person would otherwise type from
+# docs/getting-started.md, so it can be tested without a model.
 #
 #   bash setup.sh check [<repo>]                 can init run here? Changes nothing.
 #   bash setup.sh files [--install-plugins] [<repo>]
@@ -28,9 +27,9 @@
 # What `files` writes is meant to be committed, so only a .gitignore rule counts as ignoring
 # scratch, since a commit carries it to every clone.
 #
-# `carry` allows an uncommitted path only where it is one init writes (CONVENTIONS.md, REVIEW.md,
-# CLAUDE.md, .gitignore, .claude/settings.json, anything under .claude/memory/) and origin/main, as
-# last fetched, has not changed it since this checkout branched from it.
+# `carry` allows an uncommitted path only where it is a setup file (CONVENTIONS.md, REVIEW.md,
+# CLAUDE.md, .gitignore, .claude/settings.json, anything under .claude/memory/), it is not unmerged,
+# and origin/main, as last fetched, has not changed it since this checkout branched from it.
 #
 # OUTPUT. One line per item, `<status>: <item>`, for the command's report. `check` prints `ready`
 # or `not ready: <reason>`. `files` prints `added:` for something it puts in place and `present:`
@@ -42,8 +41,8 @@
 # for this repository on this machine, with the command that installs it. `ignored: <path>` names
 # any file it manages that the repository git-ignores, since a commit will not carry it.
 # `carry` prints `clean`; or one `carry: <path>` per uncommitted file, then `subject: <subject>` for
-# the commit that holds them; or, refusing, only the paths in the way: `other: <path> (<why>)` and
-# `upstream: <path> (<why>)`.
+# the commit that holds them, then any `ignored:` setup file; or, refusing, only the paths in the
+# way: `other: <path> (<why>)` and `upstream: <path> (<why>)`.
 #
 # IDEMPOTENT. Anything already present is left exactly as it is, including a setting the
 # repository has deliberately turned off: a second run of `files` changes no byte. A file is only
@@ -311,9 +310,10 @@ report_ignored() {
 # carry
 # ---------------------------------------------------------------------------------------------
 
-# A file init writes, whether this script or the command writes it.
+# A file init writes, or anything under .claude/memory/.
 is_setup_path() {
   case "$1" in
+    */) return 1 ;; # a nested repository, which would be committed as a gitlink
     CONVENTIONS.md|REVIEW.md|"$IMPORTS"|.gitignore|"$SETTINGS"|.claude/memory/*) return 0 ;;
     *) return 1 ;;
   esac
@@ -321,28 +321,36 @@ is_setup_path() {
 
 do_carry() {
   local list base entry path rc subject='Update gaffer setup files'
-  local -a carried=() blocked=()
+  local -a entries=() carried=() blocked=()
   list=$(mktemp) || fail "mktemp failed"
   # --untracked-files=all: a clone's status.showUntrackedFiles=no would hide a file, and an
   # untracked directory would be one path. --no-renames: a rename is a deletion and an addition.
   git status --porcelain -z --no-renames --untracked-files=all > "$list" || { rm -f "$list"; fail "git status failed"; }
-  if [ ! -s "$list" ]; then rm -f "$list"; echo "clean"; return; fi
-  base=$(git merge-base HEAD origin/main) || { rm -f "$list"; fail "cannot compare with origin/main"; }
-  while IFS= read -r -d '' entry; do
+  while IFS= read -r -d '' entry; do entries+=("$entry"); done < "$list"
+  rm -f "$list"
+  if [ ${#entries[@]} -eq 0 ]; then echo "clean"; return; fi
+  base=$(git merge-base HEAD origin/main) || fail "cannot compare with origin/main"
+  for entry in "${entries[@]}"; do
     path=${entry:3}
     case "${entry:0:2}" in DD|AA|U?|?U) blocked+=("other: $path (unmerged)"); continue ;; esac
     if ! is_setup_path "$path"; then blocked+=("other: $path (not a setup file)"); continue; fi
-    git diff --quiet "$base" origin/main -- ":(literal)$path"; rc=$?
+    # A staged change undone on disk can leave `git add -A` nothing to commit.
+    case "${entry:0:2}" in
+      'D ') [ ! -e "$path" ] ;;
+      MM|AD) ! git --literal-pathspecs diff --quiet HEAD -- "$path" ;;
+    esac || { blocked+=("other: $path (a staged change is undone on disk)"); continue; }
+    git --literal-pathspecs diff --quiet "$base" origin/main -- "$path"; rc=$?
     case $rc in
+      # commands/build.md step 4 matches both subjects.
       0) carried+=("carry: $path")
-         git cat-file -e "origin/main:$path" 2>/dev/null || subject='Add gaffer setup files' ;;
+         git rev-parse -q --verify "origin/main:$path" >/dev/null || subject='Add gaffer setup files' ;;
       1) blocked+=("upstream: $path (origin/main has changed it)") ;;
-      *) rm -f "$list"; fail "cannot compare $path with origin/main" ;;
+      *) fail "cannot compare $path with origin/main" ;;
     esac
-  done < "$list"
-  rm -f "$list"
+  done
   if [ ${#blocked[@]} -gt 0 ]; then printf '%s\n' "${blocked[@]}"; exit 1; fi
   printf '%s\n' "${carried[@]}" "subject: $subject"
+  report_ignored "$SETTINGS" "$MEMORY_INDEX" "$IMPORTS" .gitignore CONVENTIONS.md REVIEW.md
 }
 
 case "$MODE" in

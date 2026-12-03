@@ -72,7 +72,7 @@ Two named exceptions, because the project reserves them for discussion. `CONVENT
      bash "${CLAUDE_PLUGIN_ROOT}/init/setup.sh" carry
      ```
 
-     - **It exits 0**: keep its `carry:` and `subject:` lines for step 4.
+     - **It exits 0**: keep its `carry:` and `subject:` lines for step 4, and any `ignored:` line for the final report.
      - **It prints any `upstream:` line**: STOP. Name every path it printed and why it is in the way. Give no recovery steps: what to do next is the user's call. Reason: `origin/main changed an uncommitted setup file`.
      - **It prints `other:` lines only**: STOP, naming those paths: "Commit or stash your changes before building." Reason: `the working tree has uncommitted changes`.
      - **It fails any other way**, or the call is denied: STOP, quoting what it reported. Reason: `the uncommitted changes could not be checked`.
@@ -145,7 +145,7 @@ Two named exceptions, because the project reserves them for discussion. `CONVENT
 ## Final report
 
 - **How you read the issue**: where the acceptance criteria came from (an `## Acceptance criteria` checklist, or derived from the body — and if derived, the criteria themselves), and whether `**Scenario:**` labels were present to mark tests against.
-- **Setup files carried**: where step 4 committed any, the commit's subject and each file with how much it changed (lines added and removed). Leave this out where nothing was carried.
+- **Setup files carried**: where step 4 committed any, the commit's subject and each file with how much it changed (lines added and removed), and each `ignored:` file as one the commit does not hold. Leave this out where nothing was carried.
 - **RED evidence**: the failing-test output you saw before writing production code.
 - **What you changed**, at a behaviour level, and how each acceptance criterion is met.
 - **Any assumption** you made on an ambiguous point, any public-API change, and anything you deliberately left out of scope.

@@ -56,7 +56,7 @@ export PATH="$SB/bin:$PATH"
 # cannot decide a case.
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 XDG_CONFIG_HOME="$SB/xdg"
 
-# A PATH with everything setup.sh needs except jq, for the cases that check jq is required.
+# A PATH with everything setup.sh needs except jq, for the cases about whether jq is needed.
 mkdir -p "$SB/nojq"
 for t in bash git grep sed tail mktemp mv rm mkdir cat dirname env; do ln -s "$(command -v "$t")" "$SB/nojq/$t"; done
 BASH_BIN=$(command -v bash)
@@ -303,6 +303,8 @@ ok "changes, staged changes and deletions of files origin/main has → an update
 
 fresh; tracked CLAUDE.md; put CLAUDE.md two; put CONVENTIONS.md c; run carry "$R"
 ok "any carried path new to origin/main → an addition" '[ $RC = 0 ] && grep -qxF "$ADD" <<<"$OUT" && [ "$(grep -c "^carry: " <<<"$OUT")" = 2 ]'
+fresh; tracked REVIEW.md; put CONVENTIONS.md c; git -C "$R" add CONVENTIONS.md; put REVIEW.md two; run carry "$R"
+ok "a new path listed before a changed one → still an addition" '[ $RC = 0 ] && grep -qxF "$ADD" <<<"$OUT"'
 
 fresh; level; put CLAUDE.md c; OUT=$(PATH="$SB/nojq" "$BASH_BIN" "$SETUP" carry "$R" 2>&1); RC=$?
 ok "carry needs no jq" '[ $RC = 0 ] && grep -qx "carry: CLAUDE.md" <<<"$OUT"'
