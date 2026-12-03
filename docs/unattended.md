@@ -19,7 +19,7 @@ For whoever wires a gaffer command into a chain script, a scheduled runner or a 
 | `chain/chain.sh` | Build, verify, raise-pr and pre-review, in order, stopping at the first that fails. Its one write of its own: each stage's cost, added to the cost footer of the pull request raise-pr opened, after the last stage that ran; none unless raise-pr's verdict named the pull request it opened and that pull request is the checked-out branch's on origin's repository, and none when the pre-review's verdict names another ([`chain.md`](chain.md) → *The cost footer*). |
 | `chain/chain-next.sh` | Resets its own dedicated clone, runs the chain there, and on failure labels the issue `parked` with a comment, naming any draft PR a failed pre-review left open. Never pushes, merges or deletes on GitHub. |
 
-`chain.sh` and `chain-next.sh` refuse a dirty tree, so setup files `init` left uncommitted reach the repository only through a `/gaffer:build` run by hand.
+`chain.sh` refuses a dirty tree, and `chain-next.sh` builds from `origin/main` in its own clone, which it resets first, so setup files `init` left uncommitted reach the repository only through a `/gaffer:build` run by hand.
 
 No command merges a PR, closes an issue by commit message, edits a source document it drew from, or edits the plugin's own files. Every chain stage stops with `conventions missing: <heading>` rather than invent a convention it needs, the build-and-test command above all.
 

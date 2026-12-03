@@ -77,6 +77,7 @@ Two named exceptions, because the project reserves them for discussion. `CONVENT
      - **It prints `other:` lines only**: STOP, naming those paths: "Commit or stash your changes before building." Reason: `the working tree has uncommitted changes`.
      - **It fails any other way**, or the call is denied: STOP, quoting what it reported. Reason: `the uncommitted changes could not be checked`.
    - `git merge --ff-only origin/main` succeeds, bringing local `main` level with what step 4 branches from. The later stages measure the branch against local `main`, so a `main` left behind would count every upstream commit since as the branch's own. If it fails, STOP. Reason: `local main could not be fast-forwarded to origin/main`.
+   - Where the check above gave `carry:` lines, run it again: the fast-forward can change what git ignores, and so what step 4's `git add -A` takes. Unless it exits 0 with the same `carry:` lines, STOP, quoting what it reported. Reason: `the fast-forward changed what would be carried`.
 
 2. **Read the issue.**
 

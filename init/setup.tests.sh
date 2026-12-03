@@ -300,6 +300,15 @@ ok "REVIEW.md and anything under .claude/memory/, at any depth or name" '[ $RC =
 
 fresh; tracked "${SETUP_PATHS[@]}" REVIEW.md; put CLAUDE.md two; put .gitignore two; git -C "$R" add .gitignore; rm "$R/REVIEW.md"; run carry "$R"
 ok "changes, staged changes and deletions of files origin/main has → an update" '[ $RC = 0 ] && [ "$OUT" = "$(printf "carry: %s\n" .gitignore CLAUDE.md REVIEW.md; echo "$UPDATE")" ]'
+fresh; tracked REVIEW.md; git -C "$R" rm -q REVIEW.md; run carry "$R"
+ok "a staged deletion still deleted on disk is carried" '[ $RC = 0 ] && [ "$OUT" = "$(echo "carry: REVIEW.md"; echo "$UPDATE")" ]'
+fresh; level; printf '.claude/\n' > "$R/.gitignore"; run files "$R"; run carry "$R"
+ok "an ignored setup file is named, not carried" '[ $RC = 0 ] && [ "$OUT" = "$(echo "carry: .gitignore"; echo "carry: CLAUDE.md"; echo "$ADD"; echo "ignored: .claude/settings.json"; echo "ignored: .claude/memory/MEMORY.md")" ]'
+
+fresh; put AGENTS.md one; ln -s AGENTS.md "$R/CLAUDE.md"; commit tracked; level; run files "$R"; run carry "$R"
+ok "a symlinked CLAUDE.md: the file init wrote through it is carried" '[ $RC = 0 ] && grep -qxF "carry: AGENTS.md" <<<"$OUT"'
+ln -s AGENTS.md "$R/other.md"; run carry "$R"
+ok "another link to that file is not a setup file" 'refused && [ "$OUT" = "other: other.md (not a setup file)" ]'
 
 fresh; tracked CLAUDE.md; put CLAUDE.md two; put CONVENTIONS.md c; run carry "$R"
 ok "any carried path new to origin/main → an addition" '[ $RC = 0 ] && grep -qxF "$ADD" <<<"$OUT" && [ "$(grep -c "^carry: " <<<"$OUT")" = 2 ]'
@@ -318,6 +327,9 @@ for p in docs/CLAUDE.md CLAUDE.local.md .claude/settings.local.json .claude/comm
   fresh; level; put "$p" x; run carry "$R"
   ok "$p is not a setup file" 'refused && grep -qxF "other: $p (not a setup file)" <<<"$OUT"'
 done
+fresh; level; git init -q "$R/.claude/memory/nested"
+git -C "$R/.claude/memory/nested" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m n; run carry "$R"
+ok "a nested repository under .claude/memory/ → refused" 'refused && [ "$OUT" = "other: .claude/memory/nested/ (not a setup file)" ]'
 
 fresh; level; git -C "$R" config status.showUntrackedFiles no; put CLAUDE.md c; put new.txt x; run carry "$R"
 ok "an untracked file is seen even where the clone hides untracked files from status" 'refused && grep -qxF "other: new.txt (not a setup file)" <<<"$OUT"'
@@ -331,6 +343,20 @@ ok "another file renamed onto a setup file's name → refused, naming the file i
 fresh; tracked CLAUDE.md; git -C "$R" switch -qc side; put CLAUDE.md side; commit side; git -C "$R" switch -q main; put CLAUDE.md ours; commit ours; level
 git -C "$R" merge -q side >/dev/null 2>&1; run carry "$R"
 ok "an unmerged setup file → refused" 'refused && grep -qxF "other: CLAUDE.md (unmerged)" <<<"$OUT"'
+fresh; level; git -C "$R" switch -qc side; put CONVENTIONS.md side; commit side; git -C "$R" switch -q main; put CONVENTIONS.md ours; commit ours; level
+git -C "$R" merge -q side >/dev/null 2>&1; run carry "$R"
+ok "a setup file added on both sides → refused as unmerged" 'refused && [ "$OUT" = "other: CONVENTIONS.md (unmerged)" ]'
+fresh; tracked CLAUDE.md; git -C "$R" switch -qc side; git -C "$R" mv CLAUDE.md REVIEW.md; commit side; git -C "$R" switch -q main; git -C "$R" mv CLAUDE.md CONVENTIONS.md; commit ours; level
+git -C "$R" merge -q side >/dev/null 2>&1; run carry "$R"
+ok "a setup file deleted on both sides → refused as unmerged" 'refused && grep -qxF "other: CLAUDE.md (unmerged)" <<<"$OUT"'
+
+undone() { refused && [ "$OUT" = "other: $1 (a staged change is undone on disk)" ]; }
+fresh; tracked CLAUDE.md; git -C "$R" rm -q --cached CLAUDE.md; run carry "$R"
+ok "a staged deletion of a file still on disk → refused" 'undone CLAUDE.md'
+fresh; tracked CLAUDE.md; put CLAUDE.md two; git -C "$R" add CLAUDE.md; put CLAUDE.md one; run carry "$R"
+ok "a staged change put back on disk → refused" 'undone CLAUDE.md'
+fresh; level; put CONVENTIONS.md c; git -C "$R" add CONVENTIONS.md; rm "$R/CONVENTIONS.md"; run carry "$R"
+ok "a staged addition removed from disk → refused" 'undone CONVENTIONS.md'
 
 # SCENARIO: upstream changed a setup file
 fresh; tracked CLAUDE.md; upstream put CLAUDE.md theirs; put CLAUDE.md ours; before=$(state); run carry "$R"

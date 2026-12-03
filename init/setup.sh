@@ -28,8 +28,9 @@
 # scratch, since a commit carries it to every clone.
 #
 # `carry` allows an uncommitted path only where it is a setup file (CONVENTIONS.md, REVIEW.md,
-# CLAUDE.md, .gitignore, .claude/settings.json, anything under .claude/memory/), it is not unmerged,
-# and origin/main, as last fetched, has not changed it since this checkout branched from it.
+# CLAUDE.md or the file it links to, .gitignore, .claude/settings.json, anything under
+# .claude/memory/), it is not unmerged, and origin/main, as last fetched, has not changed it since
+# this checkout branched from it.
 #
 # OUTPUT. One line per item, `<status>: <item>`, for the command's report. `check` prints `ready`
 # or `not ready: <reason>`. `files` prints `added:` for something it puts in place and `present:`
@@ -315,7 +316,8 @@ is_setup_path() {
   case "$1" in
     */) return 1 ;; # a nested repository, which would be committed as a gitlink
     CONVENTIONS.md|REVIEW.md|"$IMPORTS"|.gitignore|"$SETTINGS"|.claude/memory/*) return 0 ;;
-    *) return 1 ;;
+    # init writes through a symlinked CLAUDE.md, into the file it points at.
+    *) [ -L "$IMPORTS" ] && [ ! -L "$1" ] && [ "$1" -ef "$IMPORTS" ] ;;
   esac
 }
 
