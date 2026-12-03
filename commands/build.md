@@ -1,5 +1,5 @@
 ---
-description: Build one issue to a green, committed feature branch — reads the issue's acceptance criteria, drives RED-GREEN-REFACTOR, and stops. Runs unattended; hand the result to /gaffer:verify.
+description: Build one issue to a green, committed feature branch — reads the issue's acceptance criteria, drives RED-GREEN-REFACTOR, and stops. Setup files /gaffer:init left uncommitted on main are committed first on the issue's branch. Runs unattended; hand the result to /gaffer:verify.
 argument-hint: "<issue reference>"
 ---
 
@@ -9,7 +9,7 @@ Read `CLAUDE.md` for project context, and the conventions as *Repository convent
 
 `/gaffer:build` is designed to run to completion **without prompting** once it has an issue number, so it can be driven back-to-back as well as invoked directly.
 
-**Stop-on-failure is global:** if any step fails — the tree is dirty, the issue is unbuildable as written, the RED tests do not fail, the suite will not go green — STOP at that step, report it, and do not run any later step. Never report READY over a red suite, an unimplemented acceptance criterion, or an uncommitted change.
+**Stop-on-failure is global:** if any step fails — the tree holds a change this run may not carry, the issue is unbuildable as written, the RED tests do not fail, the suite will not go green — STOP at that step, report it, and do not run any later step. Never report READY over a red suite, an unimplemented acceptance criterion, or an uncommitted change.
 
 ---
 
@@ -62,11 +62,20 @@ Two named exceptions, because the project reserves them for discussion. `CONVENT
 
 ## Steps
 
-1. **Preconditions.** All must hold. Every STOP in this step and the next is a **failure**, so each ends its report with the *Final report*'s failure verdict, carrying the reason given here, as the last line and nothing after it — the explanatory sentence for a human goes *above* it. A stop message whose last line is not the verdict reaches whatever drives the chain as the far less useful `no readable verdict` instead of the reason, and a runner that parks a failed issue then parks it with that non-reason. These stops are the ones that matter most for that: a chain deliberately does not check the fetch, unpushed commits or the issue itself, because `/gaffer:build` does.
-   - `git status --porcelain` is empty. If not, STOP: "Commit or stash your changes before building." A dirty tree would be swept into the issue's branch at step 4. Reason: `the working tree has uncommitted changes`.
+1. **Preconditions.** All must hold, checked in this order. Every STOP in this step and the next is a **failure**, so each ends its report with the *Final report*'s failure verdict, carrying the reason given here, as the last line and nothing after it — the explanatory sentence for a human goes *above* it. A stop message whose last line is not the verdict reaches whatever drives the chain as the far less useful `no readable verdict` instead of the reason, and a runner that parks a failed issue then parks it with that non-reason. These stops are the ones that matter most for that: a chain deliberately does not check the fetch, unpushed commits or the issue itself, because `/gaffer:build` does.
    - `git rev-parse --abbrev-ref HEAD` is `main`. If not, STOP: "Run /gaffer:build from main — it creates the issue's branch itself." Reason: `/gaffer:build was not run from main`.
    - `git fetch origin main` succeeds. If not, STOP. Reason: `git fetch origin main failed`.
    - `git log origin/main..main --oneline` is empty. If not, STOP: "Local main has unpushed commits — push or discard them before building." Step 4 branches from `origin/main`, so those commits would be silently absent from the issue's branch. Reason: `local main has unpushed commits`.
+   - The tree is clean, or holds nothing but setup files this run may carry. Where `git status --porcelain --untracked-files=all` prints nothing, there is nothing to carry. Otherwise run the check below, which decides that; never decide it yourself, from the paths or from what the files hold. A change it does not allow would be swept into the issue's branch at step 4.
+
+     ```bash
+     bash "${CLAUDE_PLUGIN_ROOT}/init/setup.sh" carry
+     ```
+
+     - **It exits 0**: keep its `carry:` and `subject:` lines for step 4.
+     - **It prints any `upstream:` line**: STOP. Name every path it printed and why it is in the way. Give no recovery steps: what to do next is the user's call. Reason: `origin/main changed an uncommitted setup file`.
+     - **It prints `other:` lines only**: STOP, naming those paths: "Commit or stash your changes before building." Reason: `the working tree has uncommitted changes`.
+     - **It fails any other way**, or the call is denied: STOP, quoting what it reported. Reason: `the uncommitted changes could not be checked`.
    - `git merge --ff-only origin/main` succeeds, bringing local `main` level with what step 4 branches from. The later stages measure the branch against local `main`, so a `main` left behind would count every upstream commit since as the branch's own. If it fails, STOP. Reason: `local main could not be fast-forwarded to origin/main`.
 
 2. **Read the issue.**
@@ -92,13 +101,22 @@ Two named exceptions, because the project reserves them for discussion. `CONVENT
    - If the body carries one or more `**Scenario: X**` labels, give each at least one test carrying a `SCENARIO: X` marker matching the label **exactly** — written in that test file's own comment syntax, so `// SCENARIO: X` where that file's comments open with `//` and `# SCENARIO: X` where they open with `#`. What must match character for character is the name after `SCENARIO:`, not the comment characters before it. This is the project's traceability chain — issue label → test marker — and `CONVENTIONS.md` → *Acceptance criteria* names where the project states it and how to check it. The labels are optional; an issue may carry none, and that is normal, not a defect in the issue. Markers are read from **committed** files, so a marker is only credited once it is committed; run that check to verify.
    - If there are none, add no markers. An invented label is worse than none: it looks like a traceability key and traces to nothing.
 
-4. **Branch.** Off the latest main, named for the issue:
+4. **Branch, and commit any setup.** Off the latest main, named for the issue:
 
    ```bash
    git checkout -b feature/<N>-<short-slug> origin/main
    ```
 
-   `<N>` is the branch form from step 2. (`/gaffer:raise-pr` strips the `feature/` prefix and the leading reference when it infers the PR title, so `feature/239-input-validation` titles cleanly.) If that branch already exists locally, a prior attempt left it: delete it and recreate, unless it carries commits you have not inspected — in which case STOP and report. Never commit on `main`.
+   `<N>` is the branch form from step 2. (`/gaffer:raise-pr` strips the `feature/` prefix and the leading reference when it infers the PR title, so `feature/239-input-validation` titles cleanly.) If that branch already exists locally, a prior attempt left it: delete it and recreate, unless it carries commits you have not inspected — in which case STOP and report. Where it holds a prior attempt's setup commit (subject `Add gaffer setup files` or `Update gaffer setup files`), delete and recreate it only when step 1 gave this run `carry:` lines of its own; otherwise STOP and name the branch, which may hold the only copy of that setup. Reason: `the issue's branch holds a setup commit this run would lose`. Never commit on `main`.
+
+   **Where step 1 gave `carry:` lines**, the uncommitted files have come with you onto the new branch. Commit them now, as its first commit and before any other work, as they are, whatever they hold:
+
+   ```bash
+   git add -A && git commit -m "<subject>"
+   git show --numstat --format= --no-renames HEAD
+   ```
+
+   `<subject>` is the `subject:` line's text, exactly: this one commit takes no issue reference or other prefix, whatever the commit-message form. Keep the second command's output, the lines added and removed per file, for the final report. If the commit fails, STOP. Reason: `the setup files could not be committed`. The commit is part of the branch like any other: every later step and stage sees it.
 
 5. **RED — write the failing tests first (the project's TDD rule).**
    - **First decide whether this change is production code at all.** If the acceptance criteria are satisfied by configuration, tooling, or CI — an `.editorconfig` value, a `.gitattributes` rule, a workflow step — the RED step is the *real tool or gate* failing, not a test in the project's suite. Run it, quote the failure in the final report, and go to step 6. **Never hand-roll a test that reimplements a tool which already performs the check** — it covers strictly less, carries its own bugs, and reports green when its own matching logic fails. `CONVENTIONS.md` → *Test-driven development* names where the project states this carve-out.
@@ -127,6 +145,7 @@ Two named exceptions, because the project reserves them for discussion. `CONVENT
 ## Final report
 
 - **How you read the issue**: where the acceptance criteria came from (an `## Acceptance criteria` checklist, or derived from the body — and if derived, the criteria themselves), and whether `**Scenario:**` labels were present to mark tests against.
+- **Setup files carried**: where step 4 committed any, the commit's subject and each file with how much it changed (lines added and removed). Leave this out where nothing was carried.
 - **RED evidence**: the failing-test output you saw before writing production code.
 - **What you changed**, at a behaviour level, and how each acceptance criterion is met.
 - **Any assumption** you made on an ambiguous point, any public-API change, and anything you deliberately left out of scope.

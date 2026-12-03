@@ -25,25 +25,22 @@ In a session at the repository root, on whatever branch you like:
 /gaffer:init
 ```
 
-It needs only `jq` on the path. It writes into the checkout as it stands and commits nothing, so the branch checked out and what else is uncommitted there do not matter, save for the *not yet* answer and a setup kept out of git, below. Before it reads the repository it asks two questions:
+It needs only `jq` on the path, and asks nothing. It writes into the checkout as it stands and commits nothing, so the branch checked out and what else is uncommitted there do not matter to it. Where the setup files are absent it creates them; where they are there it adds what is missing. What it writes:
 
-1. **Will the setup be committed in this repository?** *Yes* (the default) leaves what it writes for you to review and commit. *Not yet*, for a repository whose owners have not agreed to gaffer's files or a setup that is for your clone alone, writes the same files and then hands them to `/gaffer:init-state` (below). *Not yet* needs `main` checked out.
-2. **Offer gaffer and `pr-review-toolkit` to everyone who clones this repository?** *No* (the default) writes nothing that enables a plugin for other people. *Yes*, or `/gaffer:init --install-plugins`, adds the entries that do: gaffer's marketplace, as your machine added it, and both plugins enabled. Claude Code then offers that marketplace's code to everyone who trusts the project, so in an organisation's repository read *In an organisation's repository* below first.
-
-With nobody to answer, as in a `claude -p` run, it takes both defaults. What it writes:
-
-- **`.claude/settings.json` entries**: `Bash(chmod:*)` on `permissions.ask` always, and the plugin entries only on a yes to question 2. The `ask` rule is the backstop behind the plugin's `no-chmod` hook: the hook refuses the executable-bit forms with a message naming `bash script.sh`, and the rule catches the forms the hook declines to decide. When gaffer runs from a local checkout (`claude --plugin-dir <checkout>`) rather than a marketplace install, init leaves out the gaffer marketplace and plugin entries even on a yes, and reports them as `skipped:`: a session opened without that `--plugin-dir` would otherwise load the marketplace's gaffer, which may not be the checkout's, as with a clone carrying its own tracker skill ([`tracker.md`](tracker.md)). If `pr-review-toolkit` is not installed for the repository on your machine, the report says so with the command that installs it, since `/gaffer:verify` needs it.
+- **`.claude/settings.json` entries**: `Bash(chmod:*)` on `permissions.ask` always, and the plugin entries only with `--install-plugins`. The `ask` rule is the backstop behind the plugin's `no-chmod` hook: the hook refuses the executable-bit forms with a message naming `bash script.sh`, and the rule catches the forms the hook declines to decide. When gaffer runs from a local checkout (`claude --plugin-dir <checkout>`) rather than a marketplace install, init leaves out the gaffer marketplace and plugin entries even with `--install-plugins`, and reports them as `skipped:`: a session opened without that `--plugin-dir` would otherwise load the marketplace's gaffer, which may not be the checkout's, as with a clone carrying its own tracker skill ([`tracker.md`](tracker.md)). If `pr-review-toolkit` is not installed for the repository on your machine, the report says so with the command that installs it, since `/gaffer:verify` needs it.
 - **`.claude/scratch/` git-ignored**, since every command writes its working files there.
 - **`.claude/memory/MEMORY.md`**, and **`CLAUDE.md` importing it** and `CONVENTIONS.md` (once there is one), so the memory entries `/gaffer:capture-learnings` writes and the conventions are in every session's context.
 - **A `CONVENTIONS.md` and a `REVIEW.md`** with a section for each template heading the repository already answers: pointers to its CI workflows, scripts and guides, and the build, test and format commands copied word for word from the file that runs them. It writes no principle or decision; a heading with nothing to point at is left out, so the plugin's default applies.
 
-Its report names each file it wrote and the headings it filled, with the files each was filled from. It also lists the states the issue stage and the chain need the tracker to have, as the tracker skill gives them, and says which are missing. It creates none: make the missing ones yourself before the first `/gaffer:reviewissue`, which fails at its last step without them. Read what it wrote with `git status` and `git diff`, check the copied build-and-test command above all, edit anything, and commit it by whatever route the repository takes changes — or discard it.
+Its report names each file it wrote and the headings it filled, with the files each was filled from. It also lists the states the issue stage and the chain need the tracker to have, as the tracker skill gives them, and says which are missing. It creates none: make the missing ones yourself before the first `/gaffer:reviewissue`, which fails at its last step without them. Read what it wrote with `git status` and `git diff`, check the copied build-and-test command above all, and edit anything.
 
-**If you answered *not yet***, run `/gaffer:init-state` next. Its Exclude step hides init's output from git in your clone only, through `.git/info/exclude` and the clone-local `CLAUDE.local.md` and `.claude/settings.local.json`, and keeps a committed copy of it aside. `git status` then shows nothing and nobody else's clone is touched, which matters because `/gaffer:build`, `/gaffer:verify` and the chain refuse a dirty tree. To offer the setup to the owners later, it adds that copy as the last commit of a finished feature branch, parks it again for the next feature, and retires it once a pull request carrying it merges; a setup kept to your clone for good stops after Exclude. Run with no argument, it says which of those points the clone is at and which step comes next, and it asks before every change. Re-running `/gaffer:init` while init-state carries the setup, on a clean `main`, adds only the headings `CONVENTIONS.md` and `REVIEW.md` lack, and only into the copies git does not see; anywhere else it stops at once and points back at init-state.
+**You don't need to commit it.** Leave it uncommitted on `main`: the first `/gaffer:build` (step 5) commits it as the first commit on the issue's branch, and it reaches the repository with that pull request, where its owners can accept or refuse it. Committing it yourself, by whatever route the repository takes changes, works too.
+
+**Offering the plugins to every clone** is the one thing init does only when told to: `/gaffer:init --install-plugins` adds gaffer's marketplace, as your machine added it, and enables both plugins in `.claude/settings.json`. Claude Code then offers that marketplace's code to everyone who trusts the project, so in an organisation's repository read *In an organisation's repository* below first.
 
 Committing plugin entries does not install the plugins for anyone: when the project is opened and trusted, Claude Code fetches the marketplace they name, but each collaborator still runs step 1 once on their machine, and a session before that offers no `/gaffer:` commands.
 
-Run `/gaffer:init` again whenever you like, save where the setup is kept out of git, as above. On a repository already set up it touches nothing that is there, adds what is missing, and says so when nothing is.
+Run `/gaffer:init` again whenever you like. On a repository already set up it touches nothing that is there, adds what is missing, and says so when nothing is. What it adds reaches the repository the same way, through your next build's pull request.
 
 ### By hand
 
@@ -120,13 +117,17 @@ Without it, `/gaffer:build` and `/gaffer:verify` stop with the reason `conventio
 
 ## 5. Build, verify, raise
 
-Still on a clean `main`:
+Still on `main`, with nothing uncommitted but what init wrote:
 
 ```
 /gaffer:build <number>
 ```
 
-It branches as `feature/<number>-<slug>`, writes the failing tests for each acceptance criterion and watches them fail, makes them pass, updates the documents the change affects, and ends on a `ready` verdict naming the branch — or a `failed` verdict with a reason, having stopped at the first thing it could not do. It pushes nothing. Then:
+It branches as `feature/<number>-<slug>`, first committing any uncommitted setup files there (`Add gaffer setup files`, or `Update gaffer setup files` when all of them are already on `main`), then writes the failing tests for each acceptance criterion and watches them fail, makes them pass, updates the documents the change affects, and ends on a `ready` verdict naming the branch — or a `failed` verdict with a reason, having stopped at the first thing it could not do. It pushes nothing.
+
+Build carries only the files init writes: `CONVENTIONS.md`, `REVIEW.md`, `CLAUDE.md`, `.gitignore`, `.claude/settings.json` and anything under `.claude/memory/`, committed as they are, whatever they hold. Any other uncommitted change stops it before it creates a branch, as does a setup file that `origin/main` has changed since your `main`. Once a branch holds the setup, checking out `main` removes the files that `main` lacks, so until that pull request merges, run `/gaffer:init` again before building another issue. `chain.sh` and the runner carry nothing, and refuse a dirty tree: build an issue that carries setup by hand.
+
+Then:
 
 ```
 /gaffer:verify

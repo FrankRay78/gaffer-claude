@@ -25,13 +25,12 @@ Commands are typed as `/gaffer:<name>`. Each command's prompt under [`commands/`
 
 | Command | What it does | Unattended? |
 |---|---|---|
-| `init` | Sets a repository up from what it already contains: settings, git-ignore line, `CLAUDE.md` imports, and a `CONVENTIONS.md` and `REVIEW.md` pointing at its own files, written into the checkout as it stands for you to commit or discard. First asks whether the setup will be committed here (*not yet* hands it to `init-state`) and whether to offer gaffer and `pr-review-toolkit` to every clone (`--install-plugins`). Re-run, it reports what is missing. | Yes — with nobody to answer, it takes the defaults: commit here, offer no plugin |
-| `init-state` | Carries `init`'s output in a repository whose owners have not yet agreed to it: keeps it excluded on `main` so the chain starts from a clean tree, adds it as the last commit of a finished feature branch, parks it again for the next feature, and retires it once a pull request carrying it merges. With no argument, explains itself, says which of these points the clone is at and offers the step that comes next. | No — asks before every change; only the read-only status runs with nobody to answer |
+| `init` | Sets a repository up from what it already contains: settings, git-ignore line, `CLAUDE.md` imports, and a `CONVENTIONS.md` and `REVIEW.md` pointing at its own files, written into the checkout as it stands. Asks nothing and commits nothing: the next `/gaffer:build`, run by hand from `main`, commits what it wrote onto the issue's branch, and it reaches the repository with that pull request. `--install-plugins` also offers gaffer and `pr-review-toolkit` to every clone. Re-run, it adds what is missing. | Yes |
 | `draftissue` | Turns an idea, a document, a backlog item or an old issue into a needs-first GitHub issue and raises it. | No — discusses open decisions |
 | `reviewissue` | Reviews an issue before building: posts the gaps and a recommendation for each as an inline-answerable comment, labels it `needs answers`. | Yes, given an issue number |
 | `confirmissue` | Folds the answered review into *Confirmed decisions* on the issue, labels it `ready`, deletes the review comment. | Yes, given an issue number |
 | `graft` | Takes one idea or issue to `ready` in a single terminal session: drafts it if needed, has a clean-context agent review it, settles each gap with you as a conversation, then confirms it. Saves each answer to the review comment, so `/gaffer:graft #N` resumes where you stopped. | No — a conversation, gap by gap |
-| `build` | Builds one issue to a green, committed `feature/<N>-<slug>` branch — RED-GREEN-REFACTOR, docs, nothing pushed. | Yes |
+| `build` | Builds one issue to a green, committed `feature/<N>-<slug>` branch — RED-GREEN-REFACTOR, docs, nothing pushed. Setup files `init` left uncommitted on `main` become the branch's first commit. | Yes |
 | `verify` | Formats, runs the whole suite as the gate, reviews the branch once in clean context, fixes and commits. | Yes |
 | `raise-pr` | Pushes the branch and opens the pull request with a verified `Closes #N`, as a draft when passed `--draft`. | Yes |
 | `pre-review` | Runs `review-pr --dry-run --with-notes` on the branch's open pull request, fixes once what it confirms, pushes the fix over a green suite, or past a failure that does not reproduce as `verify` would, and marks a draft ready. Posts no review. | Yes |
@@ -79,7 +78,7 @@ Optionally, to offer it to everyone who clones a repository, commit this to the 
 - **`main` as the default branch**, `CLAUDE.md` for project context, and `.claude/memory/` for durable learnings, loaded by an `@.claude/memory/MEMORY.md` line in `CLAUDE.md`. Without that line no session sees an entry.
 - **A build-and-test command** under *Build, test and format* in the repository's `CONVENTIONS.md` before the build stage is used. It is the one convention with no default: `build` and `verify` stop rather than invent one.
 
-`/gaffer:init` puts all of these in place except the tools and the plugin installs, and states the build-and-test command where a file in the repository already runs one. How the repository's `CONVENTIONS.md` and `REVIEW.md` combine with the defaults is in [`docs/interfaces.md`](docs/interfaces.md); `/gaffer:init` starts them, and [`templates/`](templates/) holds every heading for the ones it leaves to you.
+`/gaffer:init` puts all of these in place except the tools and the plugin installs, and states the build-and-test command where a file in the repository already runs one. It commits none of it: the first `/gaffer:build`, run by hand, carries the files to the repository. How the repository's `CONVENTIONS.md` and `REVIEW.md` combine with the defaults is in [`docs/interfaces.md`](docs/interfaces.md); `/gaffer:init` starts them, and [`templates/`](templates/) holds every heading for the ones it leaves to you.
 
 ## Documentation
 
@@ -102,7 +101,7 @@ commands/         the slash commands
 skills/           tracker/SKILL.md, how each tracker operation is carried out — the one file to replace for another tracker — and its test matrix
 hooks/            hooks.json, no-chmod.sh and its test matrix
 chain/            chain.sh, chain-next.sh, stage-flags.sh, pr-cost-footer.sh and their test matrices — run from a clone, not from the installed plugin
-init/             setup.sh, the mechanical part of /gaffer:init, and its test matrix
+init/             setup.sh, the mechanical part of /gaffer:init and the check build makes before committing what init wrote, and its test matrix
 defaults/         the CONVENTIONS.md and REVIEW.md the commands run on when a repository says nothing
 templates/        copyable starting points for a repository's own two files
 docs/             the guides above
