@@ -271,12 +271,89 @@ ok "a name that is no marketplace name → error, nothing changed" '[ $RC = 1 ] 
 fresh; OUT=$(bash "$NOMAN/init/setup.sh" check "$R" 2>&1); RC=$?
 ok "check does not read the manifest" '[ $RC = 0 ] && [ "$OUT" = "ready" ]'
 
+echo "carry:"
+# origin/main is only ever a ref here: carry reads it and fetches nothing.
+level() { git -C "$R" update-ref refs/remotes/origin/main HEAD; }
+# put <path> <content> — a file in the repository, directories made as needed.
+put() { mkdir -p "$(dirname "$R/$1")"; printf '%s\n' "$2" > "$R/$1"; }
+commit() { git -C "$R" add -A && git -C "$R" commit -qm "$1"; }
+# tracked <path>... — each committed on main, with origin/main level.
+tracked() { local p; for p in "$@"; do put "$p" one; done; commit tracked; level; }
+# upstream <command>... — origin/main gains a commit holding what the command did; main stays behind.
+upstream() { "$@"; commit upstream; level; git -C "$R" reset -q --hard HEAD^; }
+state() { snapshot; status; git -C "$R" rev-parse HEAD; git -C "$R" branch --list; git -C "$R" ls-files -s; }
+refused() { [ "$RC" = 1 ] && ! grep -qE '^(carry|subject):|^clean$' <<<"$OUT"; }
+ADD='subject: Add gaffer setup files'
+UPDATE='subject: Update gaffer setup files'
+SETUP_PATHS=(.claude/memory/MEMORY.md .claude/settings.json .gitignore CLAUDE.md CONVENTIONS.md)
+
+fresh; level; run carry "$R"
+ok "a clean tree → clean" '[ $RC = 0 ] && [ "$OUT" = "clean" ]'
+
+# SCENARIO: first issue in a repository without the setup
+fresh; level; put CONVENTIONS.md "# Conventions"; run files "$R"; before=$(state); run carry "$R"
+ok "what init just wrote is carried, those files and no others, as an addition" '[ $RC = 0 ] && [ "$OUT" = "$(printf "carry: %s\n" "${SETUP_PATHS[@]}"; echo "$ADD")" ]'
+ok "carry changes nothing" '[ "$(state)" = "$before" ]'
+
+fresh; level; put REVIEW.md r; put .claude/memory/fact.md f; put ".claude/memory/sub/a b.md" f; run carry "$R"
+ok "REVIEW.md and anything under .claude/memory/, at any depth or name" '[ $RC = 0 ] && [ "$OUT" = "$(printf "carry: %s\n" ".claude/memory/fact.md" ".claude/memory/sub/a b.md" REVIEW.md; echo "$ADD")" ]'
+
+fresh; tracked "${SETUP_PATHS[@]}" REVIEW.md; put CLAUDE.md two; put .gitignore two; git -C "$R" add .gitignore; rm "$R/REVIEW.md"; run carry "$R"
+ok "changes, staged changes and deletions of files origin/main has → an update" '[ $RC = 0 ] && [ "$OUT" = "$(printf "carry: %s\n" .gitignore CLAUDE.md REVIEW.md; echo "$UPDATE")" ]'
+
+fresh; tracked CLAUDE.md; put CLAUDE.md two; put CONVENTIONS.md c; run carry "$R"
+ok "any carried path new to origin/main → an addition" '[ $RC = 0 ] && grep -qxF "$ADD" <<<"$OUT" && [ "$(grep -c "^carry: " <<<"$OUT")" = 2 ]'
+
+fresh; level; put CLAUDE.md c; OUT=$(PATH="$SB/nojq" "$BASH_BIN" "$SETUP" carry "$R" 2>&1); RC=$?
+ok "carry needs no jq" '[ $RC = 0 ] && grep -qx "carry: CLAUDE.md" <<<"$OUT"'
+
+# SCENARIO: something else is uncommitted too
+fresh; level; run files "$R"; echo more >> "$R/README.md"; before=$(state); run carry "$R"
+ok "setup files plus any other change → refused, naming the other path, nothing carried" 'refused && [ "$OUT" = "other: README.md (not a setup file)" ]'
+ok "and nothing is committed or changed" '[ "$(state)" = "$before" ]'
+
+for p in docs/CLAUDE.md CLAUDE.local.md .claude/settings.local.json .claude/commands/x.md .claude/memory.md CONVENTIONS.md.bak sub/.gitignore .claude/scratch.txt; do
+  fresh; level; put "$p" x; run carry "$R"
+  ok "$p is not a setup file" 'refused && grep -qxF "other: $p (not a setup file)" <<<"$OUT"'
+done
+
+fresh; level; git -C "$R" config status.showUntrackedFiles no; put CLAUDE.md c; put new.txt x; run carry "$R"
+ok "an untracked file is seen even where the clone hides untracked files from status" 'refused && grep -qxF "other: new.txt (not a setup file)" <<<"$OUT"'
+fresh; level; put new.txt x; git -C "$R" add new.txt; run carry "$R"
+ok "a staged other file → refused" 'refused && grep -qxF "other: new.txt (not a setup file)" <<<"$OUT"'
+fresh; level; rm "$R/README.md"; run carry "$R"
+ok "a deleted other file → refused" 'refused && grep -qxF "other: README.md (not a setup file)" <<<"$OUT"'
+fresh; level; git -C "$R" mv README.md REVIEW.md; run carry "$R"
+ok "another file renamed onto a setup file's name → refused, naming the file it was" 'refused && grep -qxF "other: README.md (not a setup file)" <<<"$OUT"'
+
+fresh; tracked CLAUDE.md; git -C "$R" switch -qc side; put CLAUDE.md side; commit side; git -C "$R" switch -q main; put CLAUDE.md ours; commit ours; level
+git -C "$R" merge -q side >/dev/null 2>&1; run carry "$R"
+ok "an unmerged setup file → refused" 'refused && grep -qxF "other: CLAUDE.md (unmerged)" <<<"$OUT"'
+
+# SCENARIO: upstream changed a setup file
+fresh; tracked CLAUDE.md; upstream put CLAUDE.md theirs; put CLAUDE.md ours; before=$(state); run carry "$R"
+ok "origin/main changed an uncommitted setup file → refused, naming it and why" 'refused && [ "$OUT" = "upstream: CLAUDE.md (origin/main has changed it)" ]'
+ok "and nothing is committed or changed" '[ "$(state)" = "$before" ]'
+fresh; level; upstream put CONVENTIONS.md theirs; put CONVENTIONS.md ours; run carry "$R"
+ok "origin/main added a file that is untracked here → refused" 'refused && grep -qxF "upstream: CONVENTIONS.md (origin/main has changed it)" <<<"$OUT"'
+fresh; tracked REVIEW.md; upstream rm "$R/REVIEW.md"; put REVIEW.md ours; run carry "$R"
+ok "origin/main deleted a file changed here → refused" 'refused && grep -qxF "upstream: REVIEW.md (origin/main has changed it)" <<<"$OUT"'
+fresh; tracked CLAUDE.md .gitignore; upstream eval 'put CLAUDE.md theirs; put .gitignore theirs'; put CLAUDE.md ours; put .gitignore ours; put x.txt x; run carry "$R"
+ok "every file in the way is named, each with its reason" 'refused && [ "$(grep -c "^upstream: " <<<"$OUT")" = 2 ] && grep -qxF "other: x.txt (not a setup file)" <<<"$OUT"'
+fresh; tracked CLAUDE.md REVIEW.md; upstream eval 'put REVIEW.md theirs; put README.md theirs'; put CLAUDE.md ours; run carry "$R"
+ok "origin/main changed only files that are not uncommitted here → carried" '[ $RC = 0 ] && [ "$OUT" = "$(echo "carry: CLAUDE.md"; echo "$UPDATE")" ]'
+
+fresh; put CLAUDE.md c; run carry "$R"
+ok "no origin/main to compare with → error, nothing carried" 'refused && grep -q "^error: .*origin/main" <<<"$OUT"'
+fresh; level; echo junk > "$R/.git/index"; run carry "$R"
+ok "git status failing → error, never clean" 'refused && grep -q "^error: " <<<"$OUT"'
+fresh; run carry --install-plugins "$R"; ok "--install-plugins belongs to files alone → usage" '[ $RC = 2 ]'
+
 echo "modes that are gone:"
 fresh; run labels "$R"
 ok "labels — init lists the tracker's states and creates none — is a usage error" '[ $RC = 2 ]'
-# SCENARIO: --git-ignore is gone; keeping the setup out of git is /gaffer:init-state's Exclude
 fresh; before=$(snapshot); run files --git-ignore "$R"
-ok "files --git-ignore — init-state's Exclude keeps the setup out of git now — is a usage error, nothing changed" '[ $RC = 2 ] && [ "$(snapshot)" = "$before" ] && [ -z "$(excluded)" ]'
+ok "files --git-ignore — nothing keeps the setup out of git — is a usage error, nothing changed" '[ $RC = 2 ] && [ "$(snapshot)" = "$before" ] && [ -z "$(excluded)" ]'
 
 echo "no host:"
 ok "no case called gh" '[ ! -e "$SB/gh-log" ]'
