@@ -176,15 +176,15 @@ check_bundle() {
   is_bundle "$1" || die "$1 is not a record bundle this script can keep."
 }
 
-# The findings rows of a JSON array of records, as the JSON copy holds them: every run that looked
-# for anything, in the order the runs happened, each column a count, null or "unknown". A run that
-# looked for nothing — build, raise-pr — has no row.
+# The findings rows of a JSON array of records, as the JSON copy holds them: every review run, in
+# the order the runs happened, each column a count, null or "unknown". Build and Raise PR review
+# nothing, so they have no row.
 FINDINGS_ROWS='
   sort_by(.at)
+  | map(select(.run != "Build" and .run != "Raise PR"))
   | map({run, at, commit, findings: ((.findings // {}) as $f
       | reduce ("critical", "major", "minor", "mechanical", "fixed", "left") as $c
-          ({}; .[$c] = (if ($f | has($c)) then $f[$c] else "unknown" end)))})
-  | map(select(any(.findings[]; . != null)))'
+          ({}; .[$c] = (if ($f | has($c)) then $f[$c] else "unknown" end)))})'
 
 # findings_rows_table — the Markdown table of the rows on stdin. The PR Review and follow-up rows
 # word a count above nought, as what it counts differs from the chain's rows.

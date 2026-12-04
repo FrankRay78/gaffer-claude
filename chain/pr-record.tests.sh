@@ -328,6 +328,9 @@ run findings-table r1 r2 r3 r4
 ok "the review rows, and nothing reaches GitHub" '[ "$RC" = 0 ] && [ "$(rows "$OUTPUT")" = "Verify ¹,Pre-review" ] && [ ! -f "$STUB_DIR/gh-log" ]'
 run findings-table r1 r3
 ok "runs that review nothing print no table" '[ "$RC" = 0 ] && [ -z "$OUTPUT" ]'
+made skipped --run Verify --result verify.json --findings "$(f n n n n n n)"
+run findings-table skipped
+ok "a review run that looked for nothing still has its row" '[ "$RC" = 0 ] && grep -qxF "| Verify ¹ | — | — | — | — | — | — |" <<<"$OUTPUT"'
 
 echo ""
 echo "RESULT: $pass passed, $fail failed"
