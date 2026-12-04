@@ -4,8 +4,8 @@
 # row per run, each showing the tokens and API cost the run's `claude` result reported, and a Total
 # row under them.
 #
-# chain.sh records its stages here, and a repository's review workflows their rounds, so a merged
-# pull request carries what its whole automated cycle cost. It reads and extends footers an earlier
+# pr-record.sh renders a closed pull request's cost footer with this script's table, and a
+# repository's own workflow may add rows by calling it. It reads and extends footers an earlier
 # copy of this script wrote in the same format.
 #
 # NAMES ARE THE CALLER'S. A row is added under the name it is given (`--row`), or as the next of a
@@ -326,4 +326,5 @@ main() {
   done
 }
 
-main "$@"
+# pr-record.sh sources this file for the table and the description's split.
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi

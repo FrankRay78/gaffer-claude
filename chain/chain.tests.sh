@@ -66,9 +66,10 @@ if [ -f "$STUB_DIR/rc-$n" ]; then exit "$(cat "$STUB_DIR/rc-$n")"; fi
 STUB
 # The stub gh: origin's repository as it is now named, in `repo`; the checked-out branch's pull
 # request, in `branch-pr`; and the one pull request a case's chain raises, its description in
-# pr-body.md, read by `gh pr view` and replaced by `gh pr edit --body-file`. A lookup the case gave
-# no file for fails. One log line per call to gh-log, so a case can show that nothing reached
-# GitHub. A gh-fail-edit file fails the write; any other call fails.
+# pr-body.md, read by `gh pr view` and replaced by `gh pr edit --body-file`. `gh workflow run` keeps
+# the record it was sent in `dispatched`. A lookup the case gave no file for fails. One log line per
+# call to gh-log, so a case can show that nothing reached GitHub. A gh-fail-dispatch file refuses the
+# dispatch, as GitHub does for a repository with no such workflow; any other call fails.
 cat > "$SB/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 { for a in "$@"; do printf '%s|' "$a"; done; printf '\n'; } >> "$STUB_DIR/gh-log"
@@ -79,9 +80,10 @@ case "$1 $2" in
   "pr view")
     if [ "$(opt --json)" = url ]; then cat "$STUB_DIR/branch-pr" 2>/dev/null
     else jq -n --rawfile b "$STUB_DIR/pr-body.md" '{body: $b}'; fi ;;
-  "pr edit")
-    [ -f "$STUB_DIR/gh-fail-edit" ] && { echo "gh: could not edit pull request" >&2; exit 1; }
-    cp "$(opt --body-file)" "$STUB_DIR/pr-body.md" ;;
+  "pr edit") cp "$(opt --body-file)" "$STUB_DIR/pr-body.md" ;;
+  "workflow run")
+    [ -f "$STUB_DIR/gh-fail-dispatch" ] && { printf 'HTTP 404: workflow gaffer-record.yml not found\non the default branch\n' >&2; exit 1; }
+    for a in "$@"; do case $a in record=*) printf '%s' "${a#record=}" > "$STUB_DIR/dispatched" ;; esac; done ;;
   *) echo "stub gh: unexpected call: $*" >&2; exit 1 ;;
 esac
 STUB
@@ -1163,56 +1165,82 @@ ok "report mode lists the draft and the pre-review whatever the settings say" '[
 # gh_calls / gh_writes — how many gh calls the case made, and how many of them edited a pull request.
 gh_calls() { if [ -f "$STUB_DIR/gh-log" ]; then grep -c '' "$STUB_DIR/gh-log"; else echo 0; fi; }
 gh_writes() { if [ -f "$STUB_DIR/gh-log" ]; then grep -c '^pr|edit|' "$STUB_DIR/gh-log"; else echo 0; fi; }
-# row_names [text] — the cost table's row names, in order, from the text given or the pull
-# request's description; cost_cell <row> <1=tokens|2=cost> [text] — one cell of it.
+# row_names [text] — the cost table's row names, in order, from the text given or the run's output;
+# cost_cell <row> <1=tokens|2=cost> — one cell of it.
 row_names() {
   awk -F'|' 'function t(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
-    /^\| / && NF > 3 && t($2) != "Round" && t($2) !~ /^-+$/ { print t($2) }' <<<"${1-$(cat "$STUB_DIR/pr-body.md")}" | paste -sd, -
+    /^\| / && NF == 5 && t($2) != "Round" && t($2) !~ /^-+$/ { print t($2) }' <<<"${1-$OUTPUT}" | paste -sd, -
 }
 cost_cell() {
   awk -F'|' -v r="$1" -v c="$2" 'function t(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
-    NF > 3 && t($2) == r { print t($(2 + c)); exit }' <<<"${3-$(cat "$STUB_DIR/pr-body.md")}"
+    NF == 5 && t($2) == r { print t($(2 + c)); exit }' <<<"$OUTPUT"
 }
-above_footer() { sed -n '/^<!-- pr-cost-footer -->$/q;p' "$STUB_DIR/pr-body.md"; }
+# findings_row <row> — one row of the printed findings table, which has the more cells.
+findings_row() { awk -F'|' -v r="$1" 'function t(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s } NF == 9 && t($2) == r' <<<"$OUTPUT"; }
+# sent <jq filter> — the record the chain dispatched, filtered.
+sent() { jq -c "$1" "$STUB_DIR/dispatched" 2>/dev/null; }
+dispatches() { local c; c=$(grep -c '^workflow|run|' "$STUB_DIR/gh-log" 2>/dev/null); echo "${c:-0}"; }
+untouched() { [ "$(gh_writes)" = 0 ] && [ "$(cat "$STUB_DIR/pr-body.md")" = "Closes #270." ]; }
 all_ok() { reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"; }
 all_costs() { costs 1 1000 1.00; costs 2 2000 2.50; costs 3 300 0.25; costs 4 4000 4.00; }
+# counted <outcome payload> <findings> — a success verdict carrying its findings counts.
+counted() { jq -c --argjson f "$2" '. + {findings: $f}' <<<"$1"; }
+VERIFY_FOUND='{"critical":0,"major":2,"minor":3,"mechanical":null,"fixed":2,"left":3}'
+PRE_FOUND='{"critical":0,"major":1,"minor":2,"mechanical":3,"fixed":4,"left":2}'
+all_counted() {
+  all_ok; all_costs
+  reply 2 "$(counted "$(verified)" "$VERIFY_FOUND")"; costs 2 2000 2.50
+  reply 4 "$(counted "$(pre_reviewed)" "$PRE_FOUND")"; costs 4 4000 4.00
+}
 
 # SCENARIO: Chain-built pull request carries its stage costs
-echo "The pull request the chain opened carries what each stage cost:"
+echo "The chain sends what its stages found and cost to the record workflow, and writes no description:"
 new_case
-all_ok; all_costs
+all_counted
 chain 270
 ok "exits 0, the closing line still naming the pull request" '[ "$RC" = 0 ] && [ "$(last_line)" = "chain: done — https://github.com/o/r/pull/9" ]'
-ok "the description is written once, on the pull request raise-pr opened" '[ "$(gh_writes)" = 1 ] && grep -q "^pr|edit|9|--repo|o/r|" "$STUB_DIR/gh-log"'
-ok "it ends in the footer: a row per stage, in order, then the Total" '[ "$(row_names)" = "Build,Verify,Raise PR,Pre-review,Total" ] && tail -n 1 "$STUB_DIR/pr-body.md" | grep -q "^| Total |"'
-ok "each row carries its own stage's tokens and cost" '[ "$(cost_cell Build 1)" = "1,000" ] && [ "$(cost_cell Verify 2)" = "\$2.50" ] && [ "$(cost_cell "Raise PR" 1)" = 300 ] && [ "$(cost_cell Pre-review 2)" = "\$4.00" ]'
-ok "and the Total sums them" '[ "$(cost_cell Total 1)" = "7,300" ] && [ "$(cost_cell Total 2)" = "\$7.75" ]'
-ok "the description above the footer is as raise-pr left it" '[ "$(above_footer)" = "Closes #270." ]'
-ok "the costs are in the output too" '[ "$(cost_cell Build 1 "$OUTPUT")" = "1,000" ] && [ "$(cost_cell Total 2 "$OUTPUT")" = "\$7.75" ]'
-new_case
-all_ok; all_costs
-# The pre-review rewrites the description while it runs, as its fix pass may.
-printf 'printf "Rewritten by the pre-review.\\n" > "$STUB_DIR/pr-body.md"\n' > "$STUB_DIR/act-4"
-chain 270
-ok "the footer survives the pre-review's own edit of the description, every stage present" \
-  '[ "$RC" = 0 ] && [ "$(above_footer)" = "Rewritten by the pre-review." ] && [ "$(row_names)" = "Build,Verify,Raise PR,Pre-review,Total" ]'
+ok "one dispatch, to gaffer-record.yml on origin's repository by name, for that pull request" \
+  '[ "$(dispatches)" = 1 ] && grep -q "^workflow|run|gaffer-record.yml|--repo|o/r|-f|pr=9|-f|record=" "$STUB_DIR/gh-log"'
+ok "the description is not written" 'untouched'
+ok "the record passes the shape check" 'bash "$HERE/pr-record.sh" check "$STUB_DIR/dispatched" >/dev/null'
+ok "a record per stage, in order, for that pull request" '[ "$(sent "[.pr] + [.records[].run]")" = "[9,\"Build\",\"Verify\",\"Raise PR\",\"Pre-review\"]" ]'
+ok "each carries its own stage's cost" '[ "$(sent "[.records[].cost.total_cost_usd * 100]")" = "[100,250,25,400]" ]'
+ok "verify and pre-review carry the counts their verdicts reported" \
+  '[ "$(sent ".records[1].findings")" = "$VERIFY_FOUND" ] && [ "$(sent ".records[3].findings")" = "$PRE_FOUND" ]'
+ok "build and raise-pr looked for nothing" '[ "$(sent "[.records[0, 2].findings[]] | unique")" = "[null]" ]'
+ok "the reviewing stages name the commit they started on, and each record its time" \
+  '[ "$(sent ".records[1].commit")" = "\"$(git -C "$REPO" rev-parse HEAD)\"" ] && [ "$(sent "[.records[] | select(.at)] | length")" = 4 ]'
+ok "no report text leaves the machine" '! grep -qE "\"result\":|sess-|feature/270-x" "$STUB_DIR/dispatched"'
+ok "the cost table is in the output, a row per stage and the Total" \
+  '[ "$(row_names)" = "Build,Verify,Raise PR,Pre-review,Total" ] && [ "$(cost_cell Build 1)" = "1,000" ] && [ "$(cost_cell Total 2)" = "\$7.75" ]'
+ok "and the findings table" 'findings_row "Verify ¹" | grep -qF "| 0 | 2 | 3 | — | 2 | 3 |" && findings_row Pre-review | grep -qF "| 0 | 1 | 2 | 3 | 4 | 2 |"'
 new_case
 all_ok; costs 1 1000 1.00; costs 3 300 0.25; costs 4 4000 4.00
 chain 270
 ok "a stage whose reply carried no figures still gets its row, unknown, and the Total says so" \
-  '[ "$RC" = 0 ] && [ "$(cost_cell Verify 1)" = unknown ] && [ "$(cost_cell Verify 2)" = unknown ] && [ "$(cost_cell Total 1)" = "5,300 + unknown" ] && [ "$(cost_cell Total 2)" = "\$5.25 + unknown" ]'
+  '[ "$RC" = 0 ] && [ "$(cost_cell Verify 1)" = unknown ] && [ "$(cost_cell Total 1)" = "5,300 + unknown" ] && [ "$(sent ".records | length")" = 4 ]'
 
-echo "Failing to write the footer does not fail the chain:"
+echo "Counts a verdict does not give are unknown, and change nothing else:"
 new_case
 all_ok; all_costs
-touch "$STUB_DIR/gh-fail-edit"
+reply 4 "$(counted "$(pre_reviewed)" '"three"')"
+chain 270
+ok "exits 0 as before, the closing line unchanged" '[ "$RC" = 0 ] && [ "$(last_line)" = "chain: done — https://github.com/o/r/pull/9" ]'
+ok "the verdict with no counts, and the one with unreadable ones, are recorded without any" \
+  '[ "$(sent "[.records[1, 3] | has(\"findings\")]")" = "[false,false]" ] && findings_row Pre-review | grep -qF "| unknown |"'
+
+echo "Records that cannot be kept are said so in one line, and change nothing:"
+new_case
+all_counted; touch "$STUB_DIR/gh-fail-dispatch"
 chain 270
 ok "exits 0, the closing line naming the pull request" '[ "$RC" = 0 ] && [ "$(last_line)" = "chain: done — https://github.com/o/r/pull/9" ]'
-ok "the output says the costs went unrecorded, and prints them" 'grep -q "^chain: .*unrecorded" <<<"$OUTPUT" && [ "$(cost_cell Build 1 "$OUTPUT")" = "1,000" ] && [ "$(cost_cell Total 1 "$OUTPUT")" = "7,300" ]'
-ok "and the description is unchanged" '[ "$(cat "$STUB_DIR/pr-body.md")" = "Closes #270." ]'
+ok "one line says the records were not kept, with GitHub's reason" \
+  '[ "$(grep -c "not kept" <<<"$OUTPUT")" = 1 ] && grep -q "^chain: .*not kept.*gaffer-record.yml not found on the default branch" <<<"$OUTPUT"'
+ok "both tables are printed" '[ "$(cost_cell Total 1)" = "7,300" ] && findings_row Pre-review | grep -qF "| 4 | 2 |"'
+ok "and nothing is written to the description" 'untouched'
 
 # SCENARIO: Chain fails before a pull request exists
-echo "A chain that stops before a pull request exists prints the costs and writes nothing:"
+echo "A chain that stops before a pull request exists prints the tables and sends nothing:"
 new_case
 reply 1 "$(ready)"; costs 1 1000 1.00
 reply 2 $'Suite red.\n'"$(failed 'suite red')"; costs 2 2000 2.50
@@ -1220,45 +1248,45 @@ chain 270
 ok "the closing lines are unchanged and still last" '[ "$RC" = 1 ] && closing | head -n 1 | grep -qxF "chain: FAILED at [2/4] verify — suite red" && last_line | grep -qF "claude --resume sess-2"'
 ok "nothing reached GitHub" '[ "$(gh_calls)" = 0 ]'
 ok "the output carries each stage that ran, with its figures, and their Total" \
-  '[ "$(row_names "$OUTPUT")" = "Build,Verify,Total" ] && [ "$(cost_cell Build 1 "$OUTPUT")" = "1,000" ] && [ "$(cost_cell Verify 2 "$OUTPUT")" = "\$2.50" ] && [ "$(cost_cell Total 1 "$OUTPUT")" = "3,000" ]'
+  '[ "$(row_names)" = "Build,Verify,Total" ] && [ "$(cost_cell Verify 2)" = "\$2.50" ] && [ "$(cost_cell Total 1)" = "3,000" ]'
 new_case
 reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(failed 'gh pr create failed')"; costs 1 1000 1.00; costs 2 2000 2.50; costs 3 300 0.25
 chain 270
-ok "a raise-pr failure is treated the same: costs printed, nothing written to GitHub" \
-  '[ "$RC" = 1 ] && [ "$(gh_calls)" = 0 ] && [ "$(row_names "$OUTPUT")" = "Build,Verify,Raise PR,Total" ] && closing | head -n 1 | grep -qF "FAILED at [3/4] raise-pr"'
+ok "a raise-pr failure is treated the same: costs printed, nothing sent" \
+  '[ "$RC" = 1 ] && [ "$(gh_calls)" = 0 ] && [ "$(row_names)" = "Build,Verify,Raise PR,Total" ] && closing | head -n 1 | grep -qF "FAILED at [3/4] raise-pr"'
 new_case
 echo 30 > "$STUB_DIR/sleep-1"
 CHAIN_STAGE_TIMEOUT=1 chain 270
-ok "a stage that stalled has a row of unknowns" '[ "$RC" = 1 ] && [ "$(gh_calls)" = 0 ] && [ "$(row_names "$OUTPUT")" = "Build,Total" ] && [ "$(cost_cell Build 1 "$OUTPUT")" = unknown ] && closing | grep -q stalled'
+ok "a stage that stalled has a row of unknowns" '[ "$RC" = 1 ] && [ "$(gh_calls)" = 0 ] && [ "$(row_names)" = "Build,Total" ] && [ "$(cost_cell Build 1)" = unknown ] && closing | grep -q stalled'
 new_case
 reply 1 "$(failed 'issue unbuildable as written')"; costs 1 500 0.50
 chain 270
-ok "a first stage that fails prints its own row" '[ "$RC" = 1 ] && [ "$(gh_calls)" = 0 ] && [ "$(cost_cell Build 1 "$OUTPUT")" = 500 ]'
+ok "a first stage that fails prints its own row" '[ "$RC" = 1 ] && [ "$(gh_calls)" = 0 ] && [ "$(cost_cell Build 1)" = 500 ]'
 new_case
 printf 'dirty\n' > "$REPO/x"
 chain 270
-ok "a run refused before any stage prints no costs and makes no gh call" '[ "$RC" = 1 ] && [ "$(calls)" = 0 ] && [ "$(gh_calls)" = 0 ] && [ -z "$(row_names "$OUTPUT")" ]'
+ok "a run refused before any stage prints no costs and makes no gh call" '[ "$RC" = 1 ] && [ "$(calls)" = 0 ] && [ "$(gh_calls)" = 0 ] && [ -z "$(row_names)" ]'
 
 # SCENARIO: Pre-review fails on an open draft
-echo "A chain that fails at the pre-review still records the costs on the draft:"
+echo "A chain that fails at the pre-review still sends the draft's record:"
 new_case
-all_ok; all_costs
+all_counted
 reply 4 $'Suite red after the fix.\n'"$(failed 'suite red after fixing finding 2')"; costs 4 4000 4.00
 chain 270
 ok "the run still fails at the pre-review, its closing lines last" '[ "$RC" = 1 ] && closing | head -n 1 | grep -qxF "chain: FAILED at [4/4] pre-review — suite red after fixing finding 2" && last_line | grep -qF "claude --resume sess-4"'
-ok "the draft's description gets the footer, with a row for every stage that ran" \
-  '[ "$(gh_writes)" = 1 ] && grep -q "^pr|edit|9|--repo|o/r|" "$STUB_DIR/gh-log" && [ "$(row_names)" = "Build,Verify,Raise PR,Pre-review,Total" ] && [ "$(cost_cell Total 2)" = "\$7.75" ]'
+ok "a record for every stage that ran, the failed pre-review's counts unknown" \
+  '[ "$(dispatches)" = 1 ] && [ "$(sent "[.records[].run]")" = "[\"Build\",\"Verify\",\"Raise PR\",\"Pre-review\"]" ] && [ "$(sent ".records[3] | has(\"findings\")")" = false ] && untouched'
 new_case
-all_ok; all_costs
+all_counted
 reply 4 '{"schema": 1, "outcome": "pre-reviewed", "pr": "https://github.com/o/r/pull/10"}'; costs 4 4000 4.00
 chain 270
-ok "a pre-review naming another pull request fails, and the footer is written to neither" \
-  '[ "$RC" = 1 ] && [ "$(gh_writes)" = 0 ] && [ "$(cat "$STUB_DIR/pr-body.md")" = "Closes #270." ] && closing | head -n 1 | grep -qF "FAILED at [4/4] pre-review"'
-ok "and the output says the costs went unrecorded, and prints them" 'grep -q "^chain: .*unrecorded" <<<"$OUTPUT" && [ "$(cost_cell Total 2 "$OUTPUT")" = "\$7.75" ]'
+ok "a pre-review naming another pull request fails, and no record is sent" \
+  '[ "$RC" = 1 ] && [ "$(dispatches)" = 0 ] && untouched && closing | head -n 1 | grep -qF "FAILED at [4/4] pre-review"'
+ok "and the output says the records were not kept, and prints them" 'grep -q "^chain: .*not kept" <<<"$OUTPUT" && [ "$(cost_cell Total 2)" = "\$7.75" ]'
 
-# The URL is a model's, and the write goes out under the user's account, so it is made only to the
-# pull request confirmed as this run's: on origin's repository, and the checked-out branch's there.
-echo "The footer is written only to the pull request confirmed as the checked-out branch's on origin:"
+# The URL is a model's, and the dispatch goes out under the user's account, so it is made only for
+# the pull request confirmed as this run's: on origin's repository, and the checked-out branch's.
+echo "Records are sent only for the pull request confirmed as the checked-out branch's on origin:"
 foreign() {
   reply 3 '{"schema": 1, "outcome": "raised", "pr": "https://github.com/other/repo/pull/9"}'; costs 3 300 0.25
   reply 4 '{"schema": 1, "outcome": "pre-reviewed", "pr": "https://github.com/other/repo/pull/9"}'; costs 4 4000 4.00
@@ -1266,40 +1294,40 @@ foreign() {
 new_case
 all_ok; all_costs; foreign
 chain 270
-ok "a pull request on another repository than origin's gets no write, and no pull request call at all" \
-  '[ "$RC" = 0 ] && [ "$(gh_writes)" = 0 ] && ! grep -q "^pr|" "$STUB_DIR/gh-log" && [ "$(last_line)" = "chain: done — https://github.com/other/repo/pull/9" ]'
-ok "and the output says why the costs went unrecorded, and prints them" \
-  'grep -q "^chain: .*unrecorded.*not on origin.s repository, o/r" <<<"$OUTPUT" && [ "$(cost_cell Total 2 "$OUTPUT")" = "\$7.75" ]'
+ok "a pull request on another repository than origin's gets no dispatch, and no pull request call at all" \
+  '[ "$RC" = 0 ] && [ "$(dispatches)" = 0 ] && ! grep -q "^pr|" "$STUB_DIR/gh-log" && [ "$(last_line)" = "chain: done — https://github.com/other/repo/pull/9" ]'
+ok "and the output says why the records were not kept, and prints them" \
+  'grep -q "^chain: .*not kept.*not on origin.s repository, o/r" <<<"$OUTPUT" && [ "$(cost_cell Total 2)" = "\$7.75" ]'
 new_case
 all_ok; all_costs; printf 'https://github.com/o/r/pull/8\n' > "$STUB_DIR/branch-pr"
 chain 270
-ok "a pull request that is not the checked-out branch's gets no write" \
-  '[ "$RC" = 0 ] && [ "$(gh_writes)" = 0 ] && grep -q "^pr|view|main|--repo|o/r|--json|url|" "$STUB_DIR/gh-log" && grep -q "^chain: .*unrecorded.*https://github.com/o/r/pull/8" <<<"$OUTPUT"'
+ok "a pull request that is not the checked-out branch's gets no dispatch" \
+  '[ "$RC" = 0 ] && [ "$(dispatches)" = 0 ] && grep -q "^pr|view|main|--repo|o/r|--json|url|" "$STUB_DIR/gh-log" && grep -q "^chain: .*not kept.*https://github.com/o/r/pull/8" <<<"$OUTPUT"'
 new_case
 all_ok; all_costs; rm "$STUB_DIR/branch-pr"
 chain 270
-ok "a branch gh finds no pull request for gets no write" '[ "$RC" = 0 ] && [ "$(gh_writes)" = 0 ] && grep -q "^chain: .*unrecorded.*found no pull request" <<<"$OUTPUT"'
+ok "a branch gh finds no pull request for gets no dispatch" '[ "$RC" = 0 ] && [ "$(dispatches)" = 0 ] && grep -q "^chain: .*not kept.*found no pull request" <<<"$OUTPUT"'
 new_case
 all_ok; all_costs; git -C "$REPO" remote remove origin
 chain 270
-ok "a checkout with no origin gets no write, and no gh call" '[ "$RC" = 0 ] && [ "$(gh_calls)" = 0 ] && grep -q "^chain: .*unrecorded.*no origin remote" <<<"$OUTPUT"'
+ok "a checkout with no origin gets no dispatch, and no gh call" '[ "$RC" = 0 ] && [ "$(gh_calls)" = 0 ] && grep -q "^chain: .*not kept.*no origin remote" <<<"$OUTPUT"'
 new_case
 all_ok; all_costs; git -C "$REPO" remote set-url origin https://example.invalid/o/r.git
 chain 270
-ok "an origin that is not on GitHub gets no write, and no gh call" '[ "$RC" = 0 ] && [ "$(gh_calls)" = 0 ] && grep -q "^chain: .*unrecorded.*not a GitHub repository" <<<"$OUTPUT"'
+ok "an origin that is not on GitHub gets no dispatch, and no gh call" '[ "$RC" = 0 ] && [ "$(gh_calls)" = 0 ] && grep -q "^chain: .*not kept.*not a GitHub repository" <<<"$OUTPUT"'
 new_case
 all_ok; all_costs; rm "$STUB_DIR/repo"
 chain 270
-ok "an origin gh cannot look up gets no write" '[ "$RC" = 0 ] && [ "$(gh_writes)" = 0 ] && grep -q "^chain: .*unrecorded.*could not look up origin" <<<"$OUTPUT"'
+ok "an origin gh cannot look up gets no dispatch" '[ "$RC" = 0 ] && [ "$(dispatches)" = 0 ] && grep -q "^chain: .*not kept.*could not look up origin" <<<"$OUTPUT"'
 new_case
 all_ok; all_costs; git -C "$REPO" remote set-url origin git@github.com:old-owner/old-name.git
 chain 270
 ok "an origin URL from before a rename is followed to the repository's current name" \
-  '[ "$RC" = 0 ] && grep -q "^repo|view|old-owner/old-name|" "$STUB_DIR/gh-log" && [ "$(gh_writes)" = 1 ] && grep -q "^pr|edit|9|--repo|o/r|" "$STUB_DIR/gh-log"'
+  '[ "$RC" = 0 ] && grep -q "^repo|view|old-owner/old-name|" "$STUB_DIR/gh-log" && [ "$(dispatches)" = 1 ] && grep -q "^workflow|run|gaffer-record.yml|--repo|o/r|" "$STUB_DIR/gh-log"'
 new_case
 all_ok; all_costs; printf 'O/R\n' > "$STUB_DIR/repo"
 chain 270
-ok "the repository's name is compared without regard to case" '[ "$RC" = 0 ] && [ "$(gh_writes)" = 1 ]'
+ok "the repository's name is compared without regard to case" '[ "$RC" = 0 ] && [ "$(dispatches)" = 1 ]'
 
 echo "A dry run touches nothing on GitHub:"
 new_case
