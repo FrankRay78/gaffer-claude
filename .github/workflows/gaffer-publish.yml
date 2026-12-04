@@ -5,11 +5,13 @@ name: Gaffer Publish
 # skipped, as the review workflows skip one. Reopening does nothing; a later close rebuilds the
 # tables. A pull request with no records is left as it is.
 #
-# The script comes from gaffer's main, never the pull request's copy. A failed run changes nothing
-# else, and can be re-run from the Actions tab while the records last.
+# `pull_request_target`, because GitHub starts no `pull_request` run on a pull request with a merge
+# conflict, and an abandoned one often has one. It is safe only while this job checks out and runs
+# nothing of the pull request's: it holds a write token. The script comes from gaffer's main. A
+# failed run changes nothing else, and can be re-run from the Actions tab while the records last.
 
 on:
-  pull_request:
+  pull_request_target:
     types: [closed]
 
 jobs:

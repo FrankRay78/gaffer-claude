@@ -42,7 +42,7 @@ Not configurable; a repository that differs changes the command, by an issue her
 
 ## 7. The record workflow and the published tables
 
-`chain.sh` sends what its stages found and cost to a workflow the repository holds under the fixed name `gaffer-record.yml`, by `workflow_dispatch` with the inputs `pr`, the pull request number, and `record`, a bundle `chain/pr-record.sh` made. No settings key names it: having the file is the opt-in, and a repository without it loses only its record. To receive and publish records a repository installs `gaffer-record.yml`, a workflow that publishes on `pull_request: closed`, and, for review rounds, record steps in its review workflows. Records are workflow artifacts named `gaffer-record-pr<N>`. The plugin ships none of these workflows; [`chain.md`](chain.md) → *The record* is the one statement of what each must do and what is published.
+`chain.sh` sends what its stages found and cost to a workflow the repository holds under the fixed name `gaffer-record.yml`, by `workflow_dispatch` with the inputs `pr`, the pull request number, and `record`, a bundle `chain/pr-record.sh` made. No settings key names it: having the file is the opt-in, and a repository without it loses only its record. To receive and publish records a repository installs `gaffer-record.yml`, a workflow that publishes when a pull request closes, and, for review rounds, record steps in its review workflows. Records are workflow artifacts named `gaffer-record-pr<N>`. The plugin ships none of these workflows; [`chain.md`](chain.md) → *The record* is the one statement of what each must do and what is published.
 
 ## What does not cross
 
