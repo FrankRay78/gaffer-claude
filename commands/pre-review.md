@@ -15,7 +15,7 @@ It is the stage every chain run ends with, after `/gaffer:raise-pr --draft` ([`d
 
 **The fix pass runs once, and its fix is read on the pull request.** Do not review your own fix, here or by running the dry-run review again: `/gaffer:verify` reviewed its own fixes for up to four rounds once, and the later rounds only ever reviewed text the stage had just written. The posted review reads the fix commit, as it reads verify's.
 
-**Nothing from this review reaches the posted one.** The dry run posts nothing — no review, comment, reply or label — and nothing it found is written to the pull request body, a commit message, a comment or a file the posted review reads. The posted review judges the pull request on what it sees, as verify's hand-off already requires. The one record of what this review found, fixed and left is this command's own report.
+**Nothing from this review reaches the posted one.** The dry run posts nothing — no review, comment, reply or label — and nothing it found is written to the pull request body, a commit message, a comment or a file the posted review reads. The posted review judges the pull request on what it sees, as verify's hand-off already requires. The one record of what this review found, fixed and left is this command's own report; its verdict also carries counts, with no item's text, which a chain keeps where no review reads them until the pull request closes.
 
 **Stop-on-failure is global:** if any step fails, STOP at that step, report it, and run no later step. A stop never marks the pull request ready, and never pushes anything the suite has not passed. The one red run that is not a stop is a failure step 3 carries on past. Every stop report says what state the working tree is in, whether anything was pushed, and that the pull request is still a draft where it was one.
 
@@ -45,7 +45,7 @@ A section under any other heading is read too, and applied where its text says. 
 
 1. **Review, posting nothing.** Run `/gaffer:review-pr <url> --dry-run --with-notes` in this session (the Skill tool, `gaffer:review-pr`), with the pull request's URL from step 0, so it reviews the pull request on `<R>`, and follow it to its end. With HEAD at the pull request's head it reviews this checkout in place. `--dry-run` is not optional: the run must post no review, comment, reply or label, and if you see that it posted anything, STOP. Reason: `the dry-run review posted to the pull request`. Nor is `--with-notes`: without it the review verifies no notes and prints none, and the mechanical ones would go unfixed.
 
-   From what it prints, take every **finding** (Critical or Major, verified) and every **note** (Minor or mechanical, verified), each with its `file:line`, claim and any **Pre-existing** tag. If the review stops before it composes a review, STOP with its reason.
+   From what it prints, take every **finding** (Critical or Major, verified) and every **note** (Minor or mechanical, verified), each with its `file:line`, claim and any **Pre-existing** tag. If the review stops before it composes a review, STOP with its reason. Its report ends on a `{"findings": …}` line of its own: that is the review's ending, not this command's, so go on to step 2.
 
    Drop any item about the pull request's title: this command does not check, change or report on the title, and does not fail over it, even where the title does not match a form `CONVENTIONS.md` → *Pull requests* names. Such an item is not counted, fixed or named in the report, and the title is left exactly as it is.
 
@@ -92,8 +92,10 @@ Report, in this order:
 
 **Close the report with the verdict as its last line** — one JSON object on one line, at column 1, nothing else on that line and nothing after it. Exactly one of:
 
-- `{"schema": 1, "outcome": "pre-reviewed", "pr": "<url>"}` — the review ran, every item the table says to fix is fixed and pushed over a green suite or one step 3 carried on past, and the pull request is ready for review.
+- `{"schema": 1, "outcome": "pre-reviewed", "pr": "<url>", "findings": {"critical": <n>, "major": <n>, "minor": <n>, "mechanical": <n>, "fixed": <n>, "left": <n>}}` — the review ran, every item the table says to fix is fixed and pushed over a green suite or one step 3 carried on past, and the pull request is ready for review.
 - `{"schema": 1, "outcome": "failed", "reason": "<short reason>"}` — on any failure.
+
+`findings` counts what this run reported: `critical` and `major` the review's findings of each severity, `minor` and `mechanical` its notes of each kind, `fixed` the findings and notes step 2 fixed, in the code or the body, and `left` every one it did not, Pre-existing items and mechanical notes left for either reason among them. An item about the title, which step 1 drops, is not counted. The `failed` verdict carries no `findings`.
 
 The schema is [`docs/verdict-schema.md`](../docs/verdict-schema.md) in the plugin (`${CLAUDE_PLUGIN_ROOT}/docs/verdict-schema.md`). Whatever drives the chain reads only what ends the report: nothing may follow the verdict; the `pr` URL must be bare, not an autolink or a markdown link; and nothing else may share the line. A code fence around the verdict is tolerated, a sentence after the fence is not.
 

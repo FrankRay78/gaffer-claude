@@ -4,7 +4,7 @@ Everything that crosses between gaffer and a repository goes through one of thes
 
 ## 1. The verdict schema
 
-`/gaffer:build`, `/gaffer:verify`, `/gaffer:raise-pr` and `/gaffer:pre-review` end their report on one JSON object, read by the chain under [`chain/`](../chain/). [`verdict-schema.md`](verdict-schema.md) is its one statement.
+`/gaffer:build`, `/gaffer:verify`, `/gaffer:raise-pr` and `/gaffer:pre-review` end their report on one JSON object, read by the chain under [`chain/`](../chain/). [`verdict-schema.md`](verdict-schema.md) is its one statement. It also states the findings line `review-pr` and `review-followup` end their reports on, which is not a verdict and which only a record reads.
 
 ## 2. `CONVENTIONS.md` and `REVIEW.md`
 
@@ -39,6 +39,10 @@ Not configurable; a repository that differs changes the command, by an issue her
 ## 6. The tracker skill
 
 [`skills/tracker/SKILL.md`](../skills/tracker/SKILL.md), loaded as `gaffer:tracker`, is the one way a command reaches the issue tracker. A command names an operation — `tracker: view <ref>` — with states and markers by name, never a label, a `gh` issue call or a closing keyword, and loads the skill before its first one; the skill says how to carry each out, on GitHub with `gh`. A repository whose issues live elsewhere runs a clone of the plugin with that one file replaced, and nothing else changed. [`tracker.md`](tracker.md) is its one statement — every operation and what it must yield, the states and markers, and what a headless stage needs allowed. Pull requests and reviews are outside it and stay on GitHub, as does the runner, `chain/chain-next.sh`. `chain.sh` reads no issue reference and reaches no tracker: it hands its argument to the first stage as typed.
+
+## 7. The record workflow and the published tables
+
+`chain.sh` sends what its stages found and cost to a workflow the repository holds under the fixed name `gaffer-record.yml`, by `workflow_dispatch` with the inputs `pr`, the pull request number, and `record`, a bundle `chain/pr-record.sh` made. No settings key names it: having the file is the opt-in, and a repository without it loses only its record. To receive and publish records a repository installs `gaffer-record.yml`, a workflow that publishes on `pull_request: closed`, and, for review rounds, record steps in its review workflows. Records are workflow artifacts named `gaffer-record-pr<N>`. The plugin ships none of these workflows; [`chain.md`](chain.md) → *The record* is the one statement of what each must do and what is published.
 
 ## What does not cross
 
