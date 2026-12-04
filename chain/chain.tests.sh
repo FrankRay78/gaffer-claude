@@ -1165,11 +1165,11 @@ ok "report mode lists the draft and the pre-review whatever the settings say" '[
 # gh_calls / gh_writes — how many gh calls the case made, and how many of them edited a pull request.
 gh_calls() { if [ -f "$STUB_DIR/gh-log" ]; then grep -c '' "$STUB_DIR/gh-log"; else echo 0; fi; }
 gh_writes() { if [ -f "$STUB_DIR/gh-log" ]; then grep -c '^pr|edit|' "$STUB_DIR/gh-log"; else echo 0; fi; }
-# row_names [text] — the cost table's row names, in order, from the text given or the run's output;
-# cost_cell <row> <1=tokens|2=cost> — one cell of it.
+# row_names — the cost table's row names, in order, from the run's output; cost_cell <row>
+# <1=tokens|2=cost> — one cell of it.
 row_names() {
   awk -F'|' 'function t(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
-    /^\| / && NF == 5 && t($2) != "Round" && t($2) !~ /^-+$/ { print t($2) }' <<<"${1-$OUTPUT}" | paste -sd, -
+    /^\| / && NF == 5 && t($2) != "Round" && t($2) !~ /^-+$/ { print t($2) }' <<<"$OUTPUT" | paste -sd, -
 }
 cost_cell() {
   awk -F'|' -v r="$1" -v c="$2" 'function t(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
@@ -1188,15 +1188,19 @@ counted() { jq -c --argjson f "$2" '. + {findings: $f}' <<<"$1"; }
 VERIFY_FOUND='{"critical":0,"major":2,"minor":3,"mechanical":null,"fixed":2,"left":3}'
 PRE_FOUND='{"critical":0,"major":1,"minor":2,"mechanical":3,"fixed":4,"left":2}'
 all_counted() {
-  all_ok; all_costs
-  reply 2 "$(counted "$(verified)" "$VERIFY_FOUND")"; costs 2 2000 2.50
-  reply 4 "$(counted "$(pre_reviewed)" "$PRE_FOUND")"; costs 4 4000 4.00
+  all_ok
+  reply 2 "$(counted "$(verified)" "$VERIFY_FOUND")"
+  reply 4 "$(counted "$(pre_reviewed)" "$PRE_FOUND")"
+  all_costs
 }
 
-# SCENARIO: Chain-built pull request carries its stage costs
 echo "The chain sends what its stages found and cost to the record workflow, and writes no description:"
 new_case
 all_counted
+printf 'date -u +%%Y-%%m-%%dT%%H:%%M:%%SZ > "$STUB_DIR/built-at"; sleep 2\n' > "$STUB_DIR/act-1"
+for n in 2 4; do
+  printf 'git rev-parse HEAD > "$STUB_DIR/head-%s"; git commit -q --allow-empty -m fix\n' "$n" > "$STUB_DIR/act-$n"
+done
 chain 270
 ok "exits 0, the closing line still naming the pull request" '[ "$RC" = 0 ] && [ "$(last_line)" = "chain: done — https://github.com/o/r/pull/9" ]'
 ok "one dispatch, to gaffer-record.yml on origin's repository by name, for that pull request" \
@@ -1208,8 +1212,10 @@ ok "each carries its own stage's cost" '[ "$(sent "[.records[].cost.total_cost_u
 ok "verify and pre-review carry the counts their verdicts reported" \
   '[ "$(sent ".records[1].findings")" = "$VERIFY_FOUND" ] && [ "$(sent ".records[3].findings")" = "$PRE_FOUND" ]'
 ok "build and raise-pr looked for nothing" '[ "$(sent "[.records[0, 2].findings[]] | unique")" = "[null]" ]'
-ok "the reviewing stages name the commit they started on, and each record its time" \
-  '[ "$(sent ".records[1].commit")" = "\"$(git -C "$REPO" rev-parse HEAD)\"" ] && [ "$(sent "[.records[] | select(.at)] | length")" = 4 ]'
+ok "the reviewing stages name the commit they started on, and the others none" \
+  '[ "$(sent "[.records[].commit]")" = "[null,\"$(cat "$STUB_DIR/head-2")\",null,\"$(cat "$STUB_DIR/head-4")\"]" ]'
+ok "each record is dated, from when its stage started" \
+  '[ "$(sent "[.records[] | select(.at)] | length")" = 4 ] && [ "$(sent ".records[0].at <= \"$(cat "$STUB_DIR/built-at")\"")" = true ]'
 ok "no report text leaves the machine" '! grep -qE "\"result\":|sess-|feature/270-x" "$STUB_DIR/dispatched"'
 ok "the cost table is in the output, a row per stage and the Total" \
   '[ "$(row_names)" = "Build,Verify,Raise PR,Pre-review,Total" ] && [ "$(cost_cell Build 1)" = "1,000" ] && [ "$(cost_cell Total 2)" = "\$7.75" ]'
@@ -1267,7 +1273,6 @@ printf 'dirty\n' > "$REPO/x"
 chain 270
 ok "a run refused before any stage prints no costs and makes no gh call" '[ "$RC" = 1 ] && [ "$(calls)" = 0 ] && [ "$(gh_calls)" = 0 ] && [ -z "$(row_names)" ]'
 
-# SCENARIO: Pre-review fails on an open draft
 echo "A chain that fails at the pre-review still sends the draft's record:"
 new_case
 all_counted

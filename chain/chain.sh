@@ -38,8 +38,7 @@
 # once, after the last stage that ran; they reach the description only when the pull request
 # closes. The verdict's URL is a model's, so records are sent only for a pull request confirmed as
 # the checked-out branch's on origin's repository, and not at all when the pre-review names another
-# one. Records not sent, or a dispatch refused, are reported and change no outcome; the chain
-# writes nothing to the description either way.
+# one. Records not sent, or a dispatch refused, are reported and change no outcome.
 #
 # PERMISSIONS. By default each stage runs under the repository's own permission rules, and a
 # headless session denies anything those rules do not allow — without prompting, so a stage can

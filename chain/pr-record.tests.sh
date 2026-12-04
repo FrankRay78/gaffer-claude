@@ -2,12 +2,12 @@
 #
 # pr-record.tests.sh — standalone test matrix for pr-record.sh.
 #
-# The script's job is deciding what a review run's record holds, and what a closed pull request's
+# The script's job is deciding what a run's record holds, and what a closed pull request's
 # description says once its records are published into it. Both are provable from outside with a
 # stub `gh` first on PATH, so nothing reaches GitHub and no description is really edited. The stub
 # holds one pull request's description in body.md, lists the artifacts in artifacts.json, "downloads"
 # a run's artifact by copying runs/<id>/, and applies a `gh pr edit` write to body.md. A
-# gh-fail-list, gh-fail-download or gh-fail-edit file fails that one call.
+# gh-fail-list, gh-fail-download, gh-fail-view or gh-fail-edit file fails that one call.
 #
 #   Usage:  bash chain/pr-record.tests.sh
 
@@ -37,7 +37,9 @@ case "$1 $2" in
   "run download")
     [ -f "$STUB_DIR/gh-fail-download" ] && { echo "gh: could not download" >&2; exit 1; }
     mkdir -p "$(opt --dir)" && cp "$STUB_DIR/runs/$3/"* "$(opt --dir)/" ;;
-  "pr view") jq -n --rawfile b "$STUB_DIR/body.md" '{body: $b}' ;;
+  "pr view")
+    [ -f "$STUB_DIR/gh-fail-view" ] && { echo "gh: could not view pull request" >&2; exit 1; }
+    jq -n --rawfile b "$STUB_DIR/body.md" '{body: $b}' ;;
   "pr edit")
     [ -f "$STUB_DIR/gh-fail-edit" ] && { echo "gh: could not edit pull request" >&2; exit 1; }
     cp "$(opt --body-file)" "$STUB_DIR/body.md" ;;
@@ -131,7 +133,7 @@ writes() { local c; c=$(grep -cE '^pr\|edit\|' "$STUB_DIR/gh-log" 2>/dev/null); 
 block() { sed -n '/^<!-- pr-findings -->$/,/^<!-- pr-cost-footer -->$/p' "$STUB_DIR/body.md"; }
 costs_block() { sed -n '/^<!-- pr-cost-footer -->$/,$p' "$STUB_DIR/body.md"; }
 above() { sed -n '/^<!-- pr-findings -->$/q;p' "$STUB_DIR/body.md"; }
-# rows [text] — the first column of a table's rows, comma-separated.
+# rows <text> — the first column of a table's rows, comma-separated.
 rows() {
   awk -F'|' 'function t(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
     /^\| / && t($2) != "Run" && t($2) != "Round" && t($2) !~ /^-+$/ { print t($2) }' <<<"$1" | paste -sd, -
@@ -230,6 +232,11 @@ made pr --run 'PR Review' --result nowhere.json --findings-from-report
 OUTPUT=$(cat "$STUB_DIR/pr")
 ok "with no time given, the record is dated now" 'jq -e ".at | test(\"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$\")" <<<"$OUTPUT" >/dev/null'
 
+new_case
+result a.json 10 0.10 "$(line 9 9 n n n 9)"$'\nmore prose'
+made pr --run 'PR Review' --result a.json --findings-from-report
+ok "a findings line the report only quotes is not read" 'jq -e "has(\"findings\") | not" "$STUB_DIR/pr" >/dev/null'
+
 echo "A follow-up round is named from the round it reported:"
 named() {
   new_case
@@ -310,8 +317,18 @@ publish
 ok "the others are published, and the output names both" \
   '[ "$RC" = 0 ] && [ "$(rows "$(block)")" = "Verify ¹,Pre-review" ] && [ "$(grep -c "skipped" <<<"$OUTPUT")" = 2 ]'
 
+echo "An earlier attempt's record kept beside the new one is published with it:"
+new_case
+result a.json 10 0.10
+made first --run 'PR Review' --result a.json --at 2026-12-04T09:00:00Z --findings null
+made second --run 'PR Review' --result a.json --at 2026-12-04T10:00:00Z --findings null
+kept 1 first
+(cd "$STUB_DIR" && bash "$SCRIPT" bundle 5 second </dev/null > runs/1/record-1-2.json)
+publish
+ok "both attempts have a row" '[ "$RC" = 0 ] && [ "$(rows "$(block)")" = "PR Review,PR Review" ]'
+
 echo "A failure to publish is reported and writes nothing:"
-for failure in list download edit; do
+for failure in list download view edit; do
   new_case
   chain_records; touch "$STUB_DIR/gh-fail-$failure"
   publish

@@ -275,8 +275,7 @@ jobs:
       # The round is recorded only once it is confirmed posted: a failed check above skips this and
       # the steps after it. The record is an artifact, where no reviewing run reads it, and
       # gaffer-publish.yml puts it in the description when the pull request closes. The script is
-      # gaffer's main copy. Nothing here changes the run's outcome: each step may fail, and the last
-      # says so.
+      # gaffer's main copy. Nothing here changes the run's outcome.
       - name: Make the record
         id: record
         continue-on-error: true
@@ -296,6 +295,7 @@ jobs:
       # A re-run is the same workflow run, whose artifact the upload below replaces, so what an
       # earlier attempt kept is fetched to be kept with this one.
       - name: Fetch what an earlier attempt recorded
+        id: fetch
         if: github.run_attempt > 1 && steps.record.outcome == 'success'
         continue-on-error: true
         uses: actions/download-artifact@v4
@@ -311,7 +311,7 @@ jobs:
         with:
           name: gaffer-record-pr${{ env.PR_NUMBER }}
           path: ${{ runner.temp }}/record
-          overwrite: true
+          overwrite: ${{ steps.fetch.outcome == 'success' }}
 
       - name: Say the record was not kept
         if: steps.record.outcome == 'failure' || steps.keep.outcome == 'failure'

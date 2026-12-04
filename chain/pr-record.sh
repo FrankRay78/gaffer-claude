@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# pr-record.sh — make the record of a review run, and publish a closed pull request's records into
-# its description.
+# pr-record.sh — make the record of a run, and publish a closed pull request's records into its
+# description.
 #
 # A RECORD is one run's name, time, reviewed commit, cost and findings counts. chain.sh makes one
 # per stage and a repository's review workflows one per posted round. Records are kept as workflow
@@ -10,7 +10,7 @@
 #
 # FINDINGS. An object keyed critical, major, minor, mechanical, fixed and left. In a record a whole
 # number is a count, null is "not looked for", and a missing key, or no object at all, is a count
-# that could not be read. Only publishing writes "unknown".
+# that could not be read.
 #
 # WHAT PUBLISHING OWNS. The findings block, from its marker down, and the cost footer under it
 # (pr-cost-footer.sh). The first publish keeps and extends a cost footer already there; where the
@@ -71,7 +71,7 @@ cost_of() {
 }
 
 # report_line <result-file> — the `{"findings": …}` object that ends the run's report, or nothing.
-# Read from the final non-blank line, or the line above a closing code fence, as a verdict is read.
+# Read from the final non-blank line, or the line above a closing code fence.
 report_line() {
   local report line previous='' last=''
   [ -f "$1" ] || return 0
@@ -85,7 +85,7 @@ report_line() {
   if [[ $last =~ ^\ {0,3}(\`\`\`|~~~) ]]; then last=$previous; fi
   last=$(sed -E -e 's/^ {0,3}//' -e 's/[[:space:]]+$//' -e 's/^[*_`]+//' -e 's/[*_`]+$//' <<<"$last")
   case $last in '{'*) ;; *) return 0 ;; esac
-  jq -c 'select(type == "object" and (.findings | type) == "object")' <<<"$last" 2>/dev/null || true
+  jq -s -c 'select(length == 1) | .[0] | select(type == "object" and (.findings | type) == "object")' <<<"$last" 2>/dev/null || true
 }
 
 # The readable counts of a findings object: a column the object gets wrong, or leaves out, is left
@@ -97,7 +97,7 @@ readable_findings() {
 }
 
 make_record() {
-  local run='' follow_up='' result='' at='' commit='' source='' findings='' report='' round
+  local run='' follow_up='' result='' at='' commit='' source='' findings='' report='' round=''
   while [ $# -gt 0 ]; do
     case "$1" in
       --run) [ $# -ge 2 ] || refuse "$1 needs a value"; run=$2; shift 2 ;;
@@ -127,7 +127,6 @@ make_record() {
   # stands where the report gave no such round.
   if [ -n "$follow_up" ]; then
     [[ $follow_up =~ ^[1-9][0-9]*$ ]] || refuse "--follow-up needs a whole number above nought"
-    round=''
     [ -z "$report" ] || round=$(jq -r '.round | select(type == "number" and . >= 2 and . == floor)' <<<"$report")
     [ -z "$round" ] || follow_up=$((round - 1))
     run="Review $follow_up"
@@ -148,7 +147,7 @@ bundle_records() {
 }
 
 # Whether a file is one bundle of records, with nothing in it but what a record may hold. Strict
-# because the artifact's contents end up in a description: every string is held to a pattern.
+# because the artifact's contents end up in a description: every string value is held to a pattern.
 BUNDLE_SHAPE='
   def count: type == "number" and . >= 0 and . == floor;
   def only(allowed): type == "object" and ((keys - allowed) == []);
@@ -252,6 +251,7 @@ publish() {
     fi
   done
   if [ "${#bundles[@]}" = 0 ]; then
+    [ -z "$runs" ] || die "could read none of the records kept for $url; its description is unchanged."
     say "$url has no records; its description is unchanged."
     return
   fi
