@@ -4,9 +4,10 @@
 # description.
 #
 # A RECORD is one run's name, time, reviewed commit, cost and findings counts. chain.sh makes one
-# per stage, and a repository's workflows one per posted review round and per refresh agent session. Records are kept as workflow
-# artifacts named gaffer-record-pr<N>, where no reviewing run reads them, and `publish` puts them
-# in the description once the pull request has closed. A record never holds report text.
+# per stage, and a repository's workflows one per posted review round and per refresh agent
+# session. Records are kept as workflow artifacts named gaffer-record-pr<N>, where no reviewing run
+# reads them, and `publish` puts them in the description once the pull request has closed. A
+# record never holds report text.
 #
 # FINDINGS. An object keyed critical, major, minor, mechanical, fixed and left. In a record a whole
 # number is a count, null is "not looked for", and a missing key, or no object at all, is a count

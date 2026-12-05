@@ -138,9 +138,8 @@ command -v jq >/dev/null 2>&1 || { echo "chain: refused — jq is not on PATH; n
 # and its defaults/chain.json, read next, would be blamed for a checkout that is not a plugin.
 [ -f "$PLUGIN_ROOT/.claude-plugin/plugin.json" ] \
   || config_refused "$PLUGIN_ROOT is not a plugin checkout (no .claude-plugin/plugin.json), so the stages cannot be loaded from it"
-# read_verdict, which finds the text read as the verdict; refresh-pr.sh reads with it too.
 # shellcheck source=verdict.sh
-source "$CHAIN_DIR/verdict.sh"
+source "$CHAIN_DIR/verdict.sh" || config_refused "$CHAIN_DIR/verdict.sh could not be loaded"
 
 # THE PLUGIN'S STAGE ROWS, checked whole: every stage it names has a model and an effort, since
 # a repository may leave any of them to it. Its names are the stages there are: one in the
@@ -537,9 +536,9 @@ run_stage() {
   if [ "$is_error" = true ]; then
     fail "$pos" "$name" "claude reported an error${subtype:+ ($subtype)} — ${STAGE_RESULT:-no detail}"
   fi
-  # The verdict, read by position — see HOW A STAGE'S VERDICT IS READ above — and then as the JSON it is.
-  # Anything but this stage's success outcome with its payload stops the run inside stage_verdict,
-  # with the stage's own reason where it gave one.
+  # The verdict, read by position — see HOW A STAGE'S VERDICT IS READ above — and then as the JSON
+  # it is. Anything but this stage's success outcome with its payload stops the run inside
+  # stage_verdict, with the stage's own reason where it gave one.
   read_verdict "$STAGE_RESULT"
   stage_verdict "$pos" "$name" "$success"
   # The counts of an accepted success verdict alone: a failed one carries none. They are never

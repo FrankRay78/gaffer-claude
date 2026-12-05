@@ -13,11 +13,13 @@ VERDICT_EMPHASIS='^([*_`]+)'
 # (```json); the closing one carries nothing.
 FENCE_OPEN='^ {0,3}(`{3,}|~{3,})[[:space:]]*[[:alnum:]_-]*[[:space:]]*$'
 FENCE_CLOSE='^ {0,3}(`{3,}|~{3,})[[:space:]]*$'
+
 # read_verdict <report> — the text that ends the report, left in $STAGE_VERDICT: the final
 # non-blank line with its decoration stripped, or the body of the fenced block that closes the
 # report. Empty when the report has no non-blank line at all, or ends on a closing fence nothing
 # opened — no verdict, like any other unreadable ending. Whether the text IS a verdict is decided
-# by stage_verdict below; this only chooses which text is read.
+# by the caller (chain.sh's stage_verdict, refresh-pr.sh's read_agent_verdict); this only chooses
+# which text is read.
 read_verdict() {
   local -a lines=()
   local l n i line open

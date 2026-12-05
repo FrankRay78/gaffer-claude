@@ -8,23 +8,24 @@
 #
 # MERGE, the unprivileged half, runs in a checkout of the pull request's head with full history and
 # origin/main fetched. It merges origin/main, and starts /gaffer:refresh-pr only where that
-# conflicts, with the plugin this script sits in and the model of the refresh-pr stage
+# conflicts, with the plugin this script sits in and the model and effort of the refresh-pr stage
 # (stage-flags.sh), passing on the claude flags given after `--`. It pushes nothing and calls no
 # GitHub, and fetches nothing. It leaves in <dir> refresh.json (the outcome so far), refresh.bundle
 # (the merge commit, where there is one) and result.json (claude's reply, where the agent ran:
 # what pr-record.sh makes the Refresh record from). `--before-agent` names a bash script run in the
 # checkout after a conflicting merge and before the agent, which is where a workflow puts main's
-# agent settings and rules files in place. It must leave the conflicted files alone; what else it
-# changes stays uncommitted.
+# agent settings and rules files in place. It must leave the conflicted files alone and stage
+# nothing; what else it changes stays uncommitted.
 #
 # PUSH, the credentialed half, runs in a checkout of the repository with full history, signed in to
 # push and comment. It runs nothing of the pull request's. Whatever <dir> claims, it pushes only a
-# commit that check_result accepts, onto the head the refresh started from and no other, and never
-# by rewriting: the branch only gains commits. It comments where a conflict was resolved and where
+# commit that check_result accepts, onto the head <dir> names, only while the branch is still on it,
+# and never by rewriting: the branch only gains commits. It comments where a conflict was resolved and where
 # the refresh needs the maintainer, and writes nothing else: no label, review, description edit,
 # auto-merge or merge.
 #
-# THE LAST LINE of either is `refresh-pr: <outcome> — <detail>`, the outcome one of
+# THE LAST LINE of either, a refused call aside, is `refresh-pr: <outcome> — <detail>`, the outcome
+# one of
 #   current     the branch already holds main; nothing to do
 #   updated     it was only out of date; merged with no agent
 #   resolved    it conflicted, and the agent's resolution stands
@@ -35,7 +36,7 @@
 # and every outcome but `failed` exits 0. A usage limit exits 75, as chain.sh's does. `merge` writes
 # no refresh.json when it fails, so a `push` after it writes nothing.
 #
-# Prerequisites: git 2.38 or later and jq; claude, signed in, for `merge`, with a git identity to
+# Prerequisites: git 2.43 or later and jq; claude, signed in, for `merge`, with a git identity to
 # commit as; gh, signed in, for `push`. There is no time limit here: the workflow's job sets one.
 # Tests: refresh-pr.tests.sh beside this file.
 
@@ -45,7 +46,7 @@ set -uo pipefail
 CHAIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN_ROOT="$(cd "$CHAIN_DIR/.." && pwd)"
 # shellcheck source=verdict.sh
-source "$CHAIN_DIR/verdict.sh"
+source "$CHAIN_DIR/verdict.sh" || exit 1
 
 USAGE_LIMIT_EXIT=75
 FAILED_MARKER='gaffer-refresh-failed'
@@ -70,23 +71,28 @@ need() {
 
 # check_result <commit> <starting head> — whether <commit> is one merge commit of that head and a
 # commit of main, differing from git's own merge of the two only in files that merge left
-# conflicted. Leaves those files in CONFLICTED, or why not in REFUSAL. It reads the commits alone,
-# never the working tree or what is checked out, so a result gets the same answer wherever and
-# whenever it is checked.
+# conflicted, none left with a conflict marker. Leaves those files in CONFLICTED, or why not in
+# REFUSAL. It reads commits and origin/main, never the working tree or what is checked out.
 CONFLICTED=()
 REFUSAL=
 check_result() {
-  local commit=$1 head=$2 second tree rc file known
+  local commit=$1 head=$2 parents second on_main on_head tree rc file known
   local -a words=() merged=() differing=()
   CONFLICTED=()
   REFUSAL=
-  read -r -a words <<<"$(git rev-list --parents -n 1 "$commit")"
+  parents=$(git rev-list --parents -n 1 "$commit") || die "git could not read the result"
+  read -r -a words <<<"$parents"
   if [ "${#words[@]}" != 3 ] || [ "${words[1]}" != "$head" ]; then
     REFUSAL="the result is not one merge commit of the starting head and main"
     return 1
   fi
   second=${words[2]}
-  if ! git merge-base --is-ancestor "$second" origin/main || git merge-base --is-ancestor "$second" "$head"; then
+  git merge-base --is-ancestor "$second" origin/main
+  on_main=$?
+  git merge-base --is-ancestor "$second" "$head"
+  on_head=$?
+  [ "$on_main" -le 1 ] && [ "$on_head" -le 1 ] || die "git could not check the merge's second parent"
+  if [ "$on_main" != 0 ] || [ "$on_head" = 0 ]; then
     REFUSAL="the merge's second parent is not a commit of main that the head lacked"
     return 1
   fi
@@ -108,6 +114,13 @@ check_result() {
     REFUSAL="the result changes a file that did not conflict: $file"
     return 1
   done
+  [ "${#CONFLICTED[@]}" -gt 0 ] || return 0
+  git --literal-pathspecs diff --no-ext-diff --no-textconv --no-color --text "$head" "$commit" \
+    -- "${CONFLICTED[@]}" > "$TMP/resolution" || die "git could not read the resolution"
+  if LC_ALL=C grep -qE '^\+(<{7}|\|{7}|>{7})( |$)' "$TMP/resolution"; then
+    REFUSAL="the result still holds a conflict marker"
+    return 1
+  fi
 }
 
 # ---- merge --------------------------------------------------------------------------------------
@@ -219,9 +232,10 @@ merge_mode() {
   printf 'refresh-pr: conflicted: %s\n' "${conflicted[@]}"
 
   if [ -n "$hook" ]; then
-    local before line i
+    local before line i index index_after
     local -a after=()
     before=$(fingerprint "${conflicted[@]}")
+    index=$(git ls-files --stage) || die "git could not read the index"
     bash "$hook" </dev/null || die "the before-agent script failed"
     mapfile -t after < <(fingerprint "${conflicted[@]}")
     i=0
@@ -231,6 +245,8 @@ merge_mode() {
     done <<<"$before"
     mapfile -d '' still < <(git diff --name-only --diff-filter=U -z)
     [ "${still[*]}" = "${conflicted[*]}" ] || die "the before-agent script changed the merge's conflicts"
+    index_after=$(git ls-files --stage) || die "git could not read the index"
+    [ "$index_after" = "$index" ] || die "the before-agent script staged a change"
   fi
   # What differs from the index before the agent starts is not the agent's.
   mapfile -d '' overlay < <(git diff --name-only --diff-filter=u -z)
@@ -248,12 +264,15 @@ merge_mode() {
   printf '%s\n' "$reply" > "$OUT/result.json"
 
   # None of these says anything about the conflict, so none is reported on the pull request.
+  local cause
+  cause=$(jq -r '[.subtype, .result] | map(strings) | join(" — ")' 2>/dev/null <<<"$reply") || cause=$reply
+  cause=${cause:-no detail}
   [ "$(jq -r '.api_error // empty' 2>/dev/null <<<"$reply")" != usage_limit_reached ] \
-    || die "the Claude usage limit was reached" "$USAGE_LIMIT_EXIT"
-  [ "$rc" = 0 ] || die "claude exited with $rc"
+    || die "the Claude usage limit was reached: $cause" "$USAGE_LIMIT_EXIT"
+  [ "$rc" = 0 ] || die "claude exited with $rc: $cause"
   [ "$(jq -r 'type' 2>/dev/null <<<"$reply")" = object ] || die "claude's reply was not a JSON object"
   [ "$(jq -r '.is_error // false' <<<"$reply")" != true ] \
-    || die "claude reported an error: $(jq -r '.subtype // .result // "no detail"' <<<"$reply")"
+    || die "claude reported an error: $cause"
   local report
   report=$(jq -r '.result // empty' <<<"$reply")
   printf '%s\n' "$report"
@@ -268,7 +287,8 @@ merge_mode() {
   # made it pass.
   local file known
   local -a changed=()
-  mapfile -d '' changed < <(git diff --name-only -z HEAD)
+  git diff --name-only -z HEAD > "$TMP/changed" || die "git could not read the checkout"
+  mapfile -d '' changed < "$TMP/changed"
   for file in "${changed[@]}"; do
     for known in ${overlay[@]+"${overlay[@]}"}; do
       [ "$file" != "$known" ] || continue 2
@@ -293,12 +313,13 @@ fence_for() {
 post_comment() { gh pr comment "$NUMBER" --repo "$REPO" --body-file "$1" </dev/null >/dev/null; }
 
 # give_up <reason> — comment that the pull request needs the maintainer, and end unresolved. The
-# marker is the first line, where a workflow reads it, and the reason, which a model wrote, is
-# fenced and unable to open a comment of its own, so it can neither forge a marker nor mention
-# anyone.
+# marker is the first line, where a workflow reads it, and the reason, which a model or the branch
+# may have worded, is fenced and unable to open a comment of its own, so it can neither forge a
+# marker nor mention anyone.
 give_up() {
   local reason fence
   reason=$(flatten "$1")
+  reason=${reason:0:2000}
   reason=${reason//<!--/<! --}
   printf '%s\n' "$reason" > "$TMP/reason"
   fence=$(fence_for "$TMP/reason")
@@ -369,12 +390,20 @@ push_mode() {
   local pr
   pr=$(gh pr view "$NUMBER" --repo "$REPO" --json state,isDraft,isCrossRepository,baseRefName,headRefName </dev/null) \
     || die "$url could not be read; nothing was pushed or commented"
-  jq -e '.state == "OPEN" and .isDraft == false and .isCrossRepository == false and .baseRefName == "main"' <<<"$pr" >/dev/null \
-    || finish skipped "$url is not an open, ready pull request from this repository into main; nothing was pushed or commented"
+  jq -e '.state == "OPEN" and .isDraft == false and .isCrossRepository == false and .baseRefName == "main"' <<<"$pr" >/dev/null
+  case $? in
+    0) ;;
+    1) finish skipped "$url is not an open, ready pull request from this repository into main; nothing was pushed or commented" ;;
+    *) die "$url could not be read; nothing was pushed or commented" ;;
+  esac
   BRANCH=$(jq -r .headRefName <<<"$pr")
   git check-ref-format "refs/heads/$BRANCH" || die "$url names no usable head branch"
   read_remote_head
-  [ "$NOW" = "$HEAD_SHA" ] || moved
+  # A branch already on the result's commit was pushed by an earlier run, which may still owe the
+  # comment.
+  local claimed
+  claimed=$(jq -r '.commit // "none"' "$file")
+  [ "$NOW" = "$HEAD_SHA" ] || [ "$NOW" = "$claimed" ] || moved
   [ "$outcome" != unresolved ] || give_up "$(jq -r '.reason // "no reason was given"' "$file")"
 
   local commit why
@@ -383,13 +412,16 @@ push_mode() {
   commit=$(git rev-parse FETCH_HEAD) || die "the merge commit could not be read from $dir; nothing was pushed"
   check_result "$commit" "$HEAD_SHA" || give_up "$REFUSAL"
 
-  # The lease makes the push land only on the starting head, even one that moved since the check
-  # above. The check has made that head the commit's first parent, so nothing is rewritten.
-  if ! why=$(git push -q --force-with-lease="refs/heads/$BRANCH:$HEAD_SHA" origin "$commit:refs/heads/$BRANCH" 2>&1); then
-    read_remote_head
-    [ "$NOW" = "$HEAD_SHA" ] || moved
+  # The lease refuses the push if the head has moved since it was read. check_result has made the
+  # starting head the commit's first parent, so nothing is rewritten.
+  if [ "$NOW" != "$commit" ] \
+    && ! why=$(git push -q --force-with-lease="refs/heads/$BRANCH:$HEAD_SHA" origin "$commit:refs/heads/$BRANCH" 2>&1); then
     printf '%s\n' "$why"
-    die "the push to $BRANCH was refused; nothing was pushed"
+    read_remote_head
+    if [ "$NOW" != "$commit" ]; then
+      [ "$NOW" = "$HEAD_SHA" ] || moved
+      die "the push to $BRANCH was refused; nothing was pushed"
+    fi
   fi
 
   # Which comment is owed is read from the commits, not from what the merge half claimed.

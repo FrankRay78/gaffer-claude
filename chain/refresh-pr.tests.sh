@@ -8,8 +8,9 @@
 # the unprivileged `merge` mode and another for the credentialed `push` mode, so git is real and
 # nothing leaves the temp directory. `claude` and `gh` are stubs first on PATH: the stub claude
 # runs the case's agent.sh in the checkout and replies with the case's verdict, and the stub gh
-# answers `pr view` and keeps each `pr comment` body. A `race` file makes the stub git move the
-# branch on origin just before a push.
+# answers `pr view`, keeps the last `pr comment` body and counts them. The stub git moves the
+# branch on origin just before a push where there is a `race` file, fails the call a `git-fail`
+# file names, and fails a push after it lands where there is a `push-lands` file.
 #
 #   Usage:  bash chain/refresh-pr.tests.sh
 
@@ -68,6 +69,12 @@ if [ -n "${STUB_DIR:-}" ] && [ -f "$STUB_DIR/race" ]; then
     fi
   done
 fi
+if [ -n "${STUB_DIR:-}" ] && [ -f "$STUB_DIR/git-fail" ]; then
+  case "$*" in "$(cat "$STUB_DIR/git-fail")"*) exit 128 ;; esac
+fi
+if [ -n "${STUB_DIR:-}" ] && [ -f "$STUB_DIR/push-lands" ]; then
+  case " $* " in *" push "*) "$REAL_GIT" "$@"; echo "stub git: connection lost" >&2; exit 128 ;; esac
+fi
 exec "$REAL_GIT" "$@"
 STUB
 chmod +x "$SB/bin/claude" "$SB/bin/gh" "$SB/bin/git"
@@ -81,7 +88,7 @@ BRANCH=feature/7-x
 commit_all() { git -C "$1" add -A && git -C "$1" commit -q -m "$2"; }
 
 # new_case — origin with main and the pull request's branch at one commit, a seed clone to move
-# them with, and nothing else.
+# them with, and an open, ready pr.json.
 new_case() {
   cases=$((cases+1))
   export STUB_DIR="$SB/case$cases"
@@ -106,7 +113,6 @@ on() {
   commit_all "$SEED" "$1 changes $2"
   git -C "$SEED" push -q origin "$1"
 }
-# A branch that is behind main, with no conflict.
 behind() { new_case; on "$BRANCH" feature.txt 'feature\n'; on main other.txt 'main moved\n'; checkouts; }
 # A branch that conflicts with main in a prose file and a generated one.
 conflicting() {
@@ -201,6 +207,12 @@ run_merge --before-agent "$STUB_DIR/hook.sh"
 ok "so does one that fails" '[ "$RC" != 0 ] && [ "$(claude_calls)" = 0 ] && [ ! -f "$OUT/refresh.json" ]'
 
 # SCENARIO: A conflict that cannot be resolved
+conflicting
+agent "$RESOLVE"
+printf '%s\n' 'echo "rules of main" > CONVENTIONS.md; git add CONVENTIONS.md' > "$STUB_DIR/hook.sh"
+run_merge --before-agent "$STUB_DIR/hook.sh"
+ok "and so does one that stages a change" '[ "$RC" != 0 ] && [ "$(claude_calls)" = 0 ] && [ ! -f "$OUT/refresh.json" ] && grep -q "staged" <<<"$OUTPUT"'
+
 echo "A conflict that cannot be resolved:"
 conflicting
 agent 'true' 'The suite fails either way.
@@ -213,6 +225,18 @@ ok "one comment says it needs the maintainer, and why" '[ "$(comments)" = 1 ] &&
 ok "its first line is the marker naming the head it failed on" '[ "$(head -n 1 "$STUB_DIR/comment.md")" = "<!-- gaffer-refresh-failed head=$HEAD_SHA -->" ]'
 ok "and the reason cannot write a second marker" '[ "$(grep -c "<!--" "$STUB_DIR/comment.md")" = 1 ]'
 
+conflicting
+agent 'true' '{"schema": 1, "outcome": "failed", "reason": "see ``` @someone"}'
+run_merge
+run_push
+ok "a reason holding a fence stays inside a longer one" '[ "$(grep -cxF "\`\`\`\`text" "$STUB_DIR/comment.md")" = 1 ] && [ "$(tail -n 1 "$STUB_DIR/comment.md")" = "\`\`\`\`" ]'
+
+conflicting
+agent 'true' "{\"schema\": 1, \"outcome\": \"failed\", \"reason\": \"$(printf 'x%.0s' {1..70000})\"}"
+run_merge
+run_push
+ok "a reason too long for a comment is cut to fit one" '[ "$RC" = 0 ] && [ "$(comments)" = 1 ] && [ "$(wc -c < "$STUB_DIR/comment.md")" -lt 65536 ]'
+
 # unresolved <name> <agent script> [report] [text the reason holds]
 unresolved() {
   conflicting
@@ -220,7 +244,7 @@ unresolved() {
   run_merge
   ok "$1: unresolved" '[ "$RC" = 0 ] && outcome unresolved && grep -qF -- "'"${4:-}"'" <<<"$(result reason)" && [ ! -f "$OUT/refresh.bundle" ]'
   run_push
-  ok "$1: nothing pushed, and the comment says why" '[ "$RC" = 0 ] && unpushed && [ "$(comments)" = 1 ]'
+  ok "$1: nothing pushed, and the comment says why" '[ "$RC" = 0 ] && unpushed && [ "$(comments)" = 1 ] && grep -qF -- "'"${4:-}"'" "$STUB_DIR/comment.md"'
 }
 unresolved "a report that ends on no verdict" "$RESOLVE" 'All done.' 'no readable verdict'
 unresolved "another stage's success word" "$RESOLVE" '{"schema": 1, "outcome": "ready", "branch": "b"}' 'no readable verdict'
@@ -232,6 +256,12 @@ unresolved "a merge the agent never committed" 'true' "$READY" 'not one merge co
 unresolved "an edit outside the conflicted files" "echo sneaky > other.txt; git add other.txt; $RESOLVE" "$READY" 'other.txt'
 unresolved "a second commit on top of the merge" "$RESOLVE; echo more >> guide.md; git commit -qam more" "$READY" 'not one merge commit'
 unresolved "a tracked change left uncommitted" "$RESOLVE; echo regenerated > other.txt" "$READY" 'uncommitted'
+unresolved "conflict markers committed" 'git add guide.md help.snap; git commit -q --no-edit' "$READY" 'conflict marker'
+conflicting
+agent "$RESOLVE; echo regenerated > other.txt"
+echo 'diff --name-only -z HEAD' > "$STUB_DIR/git-fail"
+run_merge
+ok "git failing to list uncommitted changes fails the run" '[ "$RC" != 0 ] && [ ! -f "$OUT/refresh.json" ]'
 
 echo "A reply that is a fault of the run, not of the conflict, leaves no result:"
 conflicting
@@ -249,6 +279,12 @@ agent 'true'; echo '{"type": "result", "is_error": true, "api_error": "usage_lim
 run_merge
 ok "a usage limit exits 75" '[ "$RC" = 75 ] && [ ! -f "$OUT/refresh.json" ]'
 ok "and the reply is still kept for the cost record" '[ -s "$OUT/result.json" ]'
+for exit_code in 0 1; do
+  conflicting
+  agent 'true'; echo '{"type": "result", "is_error": true, "subtype": "success", "result": "API Error: 401"}' > "$STUB_DIR/reply.json"; echo "$exit_code" > "$STUB_DIR/claude-exit"
+  run_merge
+  ok "claude's own account of an error is reported, exit $exit_code" '[ "$RC" = 1 ] && grep -q "API Error: 401" <<<"$(closing)"'
+done
 
 echo "A head that moves while a refresh runs:"
 for kind in updated resolved unresolved; do
@@ -291,6 +327,7 @@ forged() {
 forged "an edit outside the conflicted files" 'echo evil > other.txt; git commit -qa --amend --no-edit' 'other.txt'
 forged "a new file" 'echo evil > new.txt; git add new.txt; git commit -q --amend --no-edit' 'new.txt'
 forged "a commit that is not a merge" 'echo x >> guide.md; git commit -qam x' 'not one merge commit'
+forged "a first parent that is not the starting head" 'git reset -q --soft "$(git commit-tree "HEAD^{tree}" -p HEAD^1~1 -p HEAD^2 -m rewritten)"' 'not one merge commit'
 forged "a second parent that is not on main" 'tree=$(git rev-parse HEAD^{tree}); side=$(git commit-tree "HEAD^2^{tree}" -p HEAD^2 -m side); git reset -q --soft "$(git commit-tree "$tree" -p HEAD^1 -p "$side" -m forged)"' 'not a commit of main'
 
 conflicting
@@ -299,6 +336,29 @@ run_merge
 on main later.txt 'main moved again\n'
 run_push
 ok "main moving on meanwhile does not stop the push" '[ "$RC" = 0 ] && outcome resolved && merged_onto_head'
+
+conflicting
+agent "$RESOLVE"
+run_merge
+jq '.outcome = "updated"' "$OUT/refresh.json" > "$OUT/new" && mv "$OUT/new" "$OUT/refresh.json"
+run_push
+ok "a resolution claimed as only an update is still commented" '[ "$RC" = 0 ] && outcome resolved && [ "$(comments)" = 1 ]'
+
+new_case
+on "$BRANCH" .gitattributes 'guide.md -merge\n'
+on "$BRANCH" guide.md 'branch one\ntwo\nthree\n'
+on main guide.md 'one\ntwo\nmain three\n'
+checkouts
+agent 'printf "branch one\ntwo\nmain three\n" > guide.md; git add guide.md; git commit -q --no-edit'
+run_merge
+run_push
+ok "the check reads the head's attributes, so its conflict is commented" '[ "$RC" = 0 ] && outcome resolved && [ "$(comments)" = 1 ]'
+
+behind
+run_merge
+echo 'merge-base --is-ancestor' > "$STUB_DIR/git-fail"
+run_push
+ok "git failing during the check fails the run, with no comment" '[ "$RC" != 0 ] && unpushed && [ "$(comments)" = 0 ]'
 
 echo "A pull request the refresh does not touch:"
 for change in '.state = "CLOSED"' '.state = "MERGED"' '.isDraft = true' '.isCrossRepository = true' '.baseRefName = "release"'; do
@@ -333,11 +393,25 @@ run_merge
 touch "$STUB_DIR/gh-fail-comment"
 run_push
 ok "a failed comment fails the run, saying the commit was pushed" '[ "$RC" != 0 ] && merged_onto_head && grep -q "pushed" <<<"$(closing)"'
+rm "$STUB_DIR/gh-fail-comment"
+run_push
+ok "and running it again posts that comment" '[ "$RC" = 0 ] && outcome resolved && [ "$(comments)" = 1 ]'
+conflicting
+agent "$RESOLVE"
+run_merge
+touch "$STUB_DIR/push-lands"
+run_push
+ok "a push that lands but reports failure is read as pushed" '[ "$RC" = 0 ] && outcome resolved && merged_onto_head && [ "$(comments)" = 1 ]'
 behind
 run_merge
 touch "$STUB_DIR/gh-fail-view"
 run_push
 ok "an unreadable pull request fails the run and pushes nothing" '[ "$RC" != 0 ] && unpushed'
+behind
+run_merge
+echo 'not json' > "$STUB_DIR/pr.json"
+run_push
+ok "so does a reply about it that is not JSON" '[ "$RC" != 0 ] && unpushed'
 
 echo "Wrong starting points and calls:"
 behind
