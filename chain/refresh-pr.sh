@@ -117,7 +117,8 @@ check_result() {
   [ "${#CONFLICTED[@]}" -gt 0 ] || return 0
   git --literal-pathspecs diff --no-ext-diff --no-textconv --no-color --text "$head" "$commit" \
     -- "${CONFLICTED[@]}" > "$TMP/resolution" || die "git could not read the resolution"
-  if LC_ALL=C grep -qE '^\+(<{7}|\|{7}|>{7})( |$)' "$TMP/resolution"; then
+  # Seven characters at least: a conflict-marker-size attribute makes them longer.
+  if LC_ALL=C grep -qE '^\+(<{7,}|\|{7,}|>{7,})( |$)' "$TMP/resolution"; then
     REFUSAL="the result still holds a conflict marker"
     return 1
   fi
@@ -158,9 +159,11 @@ fingerprint() {
 # read_agent_verdict <report> — where the verdict says resolved, leaves its commit in COMMIT;
 # anything else ends the run unresolved, as docs/verdict-schema.md reads a verdict.
 read_agent_verdict() {
-  local schema outcome reason
+  local schema outcome reason verdict_type
   read_verdict "$1"
-  [ "$(jq -r 'type' 2>/dev/null <<<"$STAGE_VERDICT")" = object ] \
+  # jq prints the first value's type before failing on text after it, so its exit status decides.
+  verdict_type=$(jq -e -r 'type' 2>/dev/null <<<"$STAGE_VERDICT") || verdict_type=''
+  [ "$verdict_type" = object ] \
     || unresolved "no readable verdict — the agent's report does not end with a JSON verdict"
   schema=$(jq -r 'if .schema == null then empty else (.schema | tojson) end' <<<"$STAGE_VERDICT")
   [ -n "$schema" ] || unresolved "no readable verdict — it carries no schema version"
@@ -170,7 +173,9 @@ read_agent_verdict() {
     reason=$(jq -r '.reason | strings' <<<"$STAGE_VERDICT")
     unresolved "${reason:-the agent reported a failure with no reason}"
   fi
-  [ "$outcome" = resolved ] || unresolved "no readable verdict — its outcome is neither resolved nor failed"
+  [ -n "$outcome" ] || unresolved "no readable verdict — the verdict names no outcome"
+  [ "$outcome" = resolved ] \
+    || unresolved "no readable verdict — the verdict's outcome is $(jq -r '.outcome | tojson' <<<"$STAGE_VERDICT"), not \"resolved\" or \"failed\""
   [ "$(jq -r 'has("reason")' <<<"$STAGE_VERDICT")" = false ] \
     || unresolved "no readable verdict — a resolved verdict that also carries a reason contradicts itself"
   COMMIT=$(jq -r '.commit | strings' <<<"$STAGE_VERDICT")
@@ -312,15 +317,21 @@ fence_for() {
 
 post_comment() { gh pr comment "$NUMBER" --repo "$REPO" --body-file "$1" </dev/null >/dev/null; }
 
+# A zero-width space after every `@`. The push credential may post as the maintainer, whose comment
+# a mention workflow matching `@claude` as plain text would answer, fence or no fence.
+ZWSP=$'\xe2\x80\x8b'
+unmention() { LC_ALL=C sed "s/@/@$ZWSP/g"; }
+
 # give_up <reason> — comment that the pull request needs the maintainer, and end unresolved. The
 # marker is the first line, where a workflow reads it, and the reason, which a model or the branch
-# may have worded, is fenced and unable to open a comment of its own, so it can neither forge a
-# marker nor mention anyone.
+# may have worded, is fenced, unable to open a comment of its own and unmentioned, so it can
+# neither forge a marker nor mention anyone.
 give_up() {
   local reason fence
   reason=$(flatten "$1")
   reason=${reason:0:2000}
   reason=${reason//<!--/<! --}
+  reason=$(unmention <<<"$reason")
   printf '%s\n' "$reason" > "$TMP/reason"
   fence=$(fence_for "$TMP/reason")
   {
@@ -337,7 +348,7 @@ give_up() {
 resolved_comment() {
   local commit=$1 fence cut=''
   GIT_ATTR_SOURCE=$HEAD_SHA git -c core.quotePath=false show --remerge-diff --format= --no-color \
-    --no-ext-diff --no-textconv "$commit" > "$TMP/diff" || return 1
+    --no-ext-diff --no-textconv "$commit" | unmention > "$TMP/diff" || return 1
   # Bytes, so the limit holds whatever the diff's encoding; whole lines, so none is split.
   LC_ALL=C awk -v limit="$DIFF_LIMIT" '{ n += length($0) + 1; if (n > limit) exit; print }' \
     "$TMP/diff" > "$TMP/shown"

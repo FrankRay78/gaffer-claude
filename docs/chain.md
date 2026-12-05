@@ -63,6 +63,7 @@ The plugin ships no workflow; this repository's own are the working examples. [`
 - [`gaffer-record.yml`](../.github/workflows/gaffer-record.yml), under that name: a `workflow_dispatch` with inputs `pr` and `record`, which runs `pr-record.sh check` on the record and uploads it as the artifact `gaffer-record-pr<N>`. It receives the chain's records.
 - [`gaffer-publish.yml`](../.github/workflows/gaffer-publish.yml): on `pull_request_target: closed`, since GitHub starts no `pull_request` run on a pull request with a merge conflict, and checking out nothing of the pull request's; skipping forks, `pr-record.sh publish <pull-request-url>`, with `actions: read` and `pull-requests: write`, in the reviews' concurrency group with the queue kept, so a review in flight is recorded first.
 - The record steps after the post-condition check in [`review-pr.yml`](../.github/workflows/review-pr.yml) and [`review-followup.yml`](../.github/workflows/review-followup.yml): `pr-record.sh make`, `bundle` and `check`, then the upload.
+- The record steps after the first job of a refresh workflow, where `<dir>/result.json` exists: `pr-record.sh make --run Refresh --result <dir>/result.json --no-findings`, `bundle` and `check`, then the upload ([`unattended.md`](unattended.md) → *A refresh workflow*).
 
 `publish` reads only artifacts of runs on the repository's own commits, and refuses a record holding anything but the fields above. A failed record or publish step is reported in its own run and changes no review's posting or exit code.
 
