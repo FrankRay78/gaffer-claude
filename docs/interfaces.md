@@ -4,7 +4,7 @@ Everything that crosses between gaffer and a repository goes through one of thes
 
 ## 1. The verdict schema
 
-`/gaffer:build`, `/gaffer:verify`, `/gaffer:raise-pr` and `/gaffer:pre-review` end their report on one JSON object, read by the chain under [`chain/`](../chain/). [`verdict-schema.md`](verdict-schema.md) is its one statement. It also states the findings line `review-pr` and `review-followup` end their reports on, which is not a verdict and which only a record reads.
+`/gaffer:build`, `/gaffer:verify`, `/gaffer:raise-pr`, `/gaffer:pre-review` and `/gaffer:refresh-pr` end their report on one JSON object, read by the scripts under [`chain/`](../chain/). [`verdict-schema.md`](verdict-schema.md) is its one statement. It also states the findings line `review-pr` and `review-followup` end their reports on, which is not a verdict and which only a record reads.
 
 ## 2. `CONVENTIONS.md` and `REVIEW.md`
 
@@ -34,7 +34,7 @@ Not configurable; a repository that differs changes the command, by an issue her
 - The setup files are `CONVENTIONS.md`, `REVIEW.md`, `CLAUDE.md`, `.gitignore`, `.claude/settings.json` and anything under `.claude/memory/`, plus the file a symlinked `CLAUDE.md` points at: what `/gaffer:init` writes. Where uncommitted changes to them are the only ones on `main`, `build` commits them first on the issue's branch, with the subject `Add gaffer setup files` when any of them is new to `origin/main` and `Update gaffer setup files` otherwise, and no issue reference. `init/setup.tests.sh` is the specification of that check.
 - `main` is the default branch; `build` branches from `origin/main` and names branches `feature/<N>-<slug>`, where `<N>` is the issue reference in the tracker's branch form, which `raise-pr` reads back.
 - The commands speak of three tracker states (§6): `needs-answers` and `ready` carry the issue stage's state, and `parked` the runner's. On GitHub they are the labels `needs answers`, `ready` and `parked`, which the tracker skill names. No command creates one: `/gaffer:init` lists them and says which are missing. `audit-codebase` puts its issue in no state, never `ready` or `parked`, because automation reacts to them.
-- Markers let the commands find each other's output: the tracker's `review` and `confirmed-decisions` markers on issues (on GitHub `<!-- speckit:review -->` and `<!-- confirmed-decisions -->`), and `<!-- review-pr -->` on pull request reviews, which `review-followup` takes as a round only from an account `REVIEW.md` → *Where it runs* names or the account it posts as.
+- Markers let the commands find each other's output: the tracker's `review` and `confirmed-decisions` markers on issues (on GitHub `<!-- speckit:review -->` and `<!-- confirmed-decisions -->`), and `<!-- review-pr -->` on pull request reviews, which `review-followup` takes as a round only from an account `REVIEW.md` → *Where it runs* names or the account it posts as. A refresh that gives up marks its pull request comment `<!-- gaffer-refresh-failed head=<sha> -->`, which the repository's refresh workflow reads ([`unattended.md`](unattended.md) → *A refresh workflow*).
 
 ## 6. The tracker skill
 
@@ -42,7 +42,11 @@ Not configurable; a repository that differs changes the command, by an issue her
 
 ## 7. The record workflow and the published tables
 
-`chain.sh` sends what its stages found and cost to a workflow the repository holds under the fixed name `gaffer-record.yml`, by `workflow_dispatch` with the inputs `pr`, the pull request number, and `record`, a bundle `chain/pr-record.sh` made. No settings key names it: having the file is the opt-in, and a repository without it loses only its record. To receive and publish records a repository installs `gaffer-record.yml`, a workflow that publishes when a pull request closes, and, for review rounds, record steps in its review workflows. Records are workflow artifacts named `gaffer-record-pr<N>`. The plugin ships none of these workflows; [`chain.md`](chain.md) → *The record* is the one statement of what each must do and what is published.
+`chain.sh` sends what its stages found and cost to a workflow the repository holds under the fixed name `gaffer-record.yml`, by `workflow_dispatch` with the inputs `pr`, the pull request number, and `record`, a bundle `chain/pr-record.sh` made. No settings key names it: having the file is the opt-in, and a repository without it loses only its record. To receive and publish records a repository installs `gaffer-record.yml`, a workflow that publishes when a pull request closes, and, for review rounds and refreshes, record steps in the workflows that run them. Records are workflow artifacts named `gaffer-record-pr<N>`. The plugin ships none of these workflows; [`chain.md`](chain.md) → *The record* is the one statement of what each must do and what is published.
+
+## 8. The refresh script
+
+A repository that wants its open pull requests kept level with `main` runs `chain/refresh-pr.sh` from its own workflow: `merge` where the agent runs, then `push` where the push credential is. The two share nothing but the directory `merge` writes. The script's header is the one statement of its arguments, outcomes and exit codes, and [`unattended.md`](unattended.md) → *A refresh workflow* of what the workflow must provide.
 
 ## What does not cross
 

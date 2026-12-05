@@ -36,13 +36,14 @@ Commands are typed as `/gaffer:<name>`. Each command's prompt under [`commands/`
 | `pre-review` | Runs `review-pr --dry-run --with-notes` on the branch's open pull request, fixes once what it confirms, pushes the fix over a green suite, or past a failure that does not reproduce as `verify` would, and marks a draft ready. Posts no review. | Yes |
 | `review-pr` | Multi-pass verified review of an open PR: triage map, specialist passes, inline comments, risk tier, how much human review it needs. | Yes |
 | `review-followup` | A later round on a reviewed PR: evaluates replies, verifies fixes, re-reviews only the new diff. Caps at three rounds. | Yes |
+| `refresh-pr` | Brings one open pull request that conflicts with `main` level with it: resolves inside the conflict markers only, runs the suite and commits the merge. Pushes nothing; `chain/refresh-pr.sh` starts it, only on a conflict, then pushes and comments from a step that holds the credential. | Yes, given a PR number |
 | `review-slop` | Reviews a branch diff for AI-generated slop and emits a cleaned diff. | No prompts, no side effects |
 | `audit-codebase` | Whole-tree audit across five lenses, every finding challenged before it is reported, raised as one issue. | Once given a `<since-ref>` |
 | `audit-deadcode` | Dead-code audit from the real entry points, producing `DEADCODE.md`. | No prompts, no side effects |
 | `capture-learnings` | Mines a session and a branch for durable learnings and applies the approved ones. | No — you pick candidates |
 | `context-gardening` | Prunes `CLAUDE.md`, its linked docs and `.claude/memory/`. | No — you pick candidates |
 
-Plus the **`no-chmod` hook**, which refuses a `chmod` that would set the executable bit and names `bash script.sh` instead, so an unattended run is redirected rather than stalled on a permission prompt, and **the chain** under [`chain/`](chain/): `chain.sh` runs the build stages for one issue, ending in the pre-review, and `chain-next.sh` picks the next ready issue from a timer and parks the ones that fail. Both are run from a clone of this repository, not from the installed plugin ([`docs/chain.md`](docs/chain.md)).
+Plus the **`no-chmod` hook**, which refuses a `chmod` that would set the executable bit and names `bash script.sh` instead, so an unattended run is redirected rather than stalled on a permission prompt, and **the chain** under [`chain/`](chain/): `chain.sh` runs the build stages for one issue, ending in the pre-review, `chain-next.sh` picks the next ready issue from a timer and parks the ones that fail, and `refresh-pr.sh` brings an open pull request level with `main` from a repository's workflow. All are run from a clone of this repository, not from the installed plugin ([`docs/chain.md`](docs/chain.md)).
 
 ## Installing
 
@@ -100,7 +101,7 @@ Optionally, to offer it to everyone who clones a repository, commit this to the 
 commands/         the slash commands
 skills/           tracker/SKILL.md, how each tracker operation is carried out — the one file to replace for another tracker — and its test matrix
 hooks/            hooks.json, no-chmod.sh and its test matrix
-chain/            chain.sh, chain-next.sh, stage-flags.sh, pr-cost-footer.sh, pr-record.sh and their test matrices — run from a clone, not from the installed plugin
+chain/            chain.sh, chain-next.sh, refresh-pr.sh, stage-flags.sh, pr-cost-footer.sh, pr-record.sh, the verdict reader and their test matrices — run from a clone, not from the installed plugin
 init/             setup.sh, the mechanical part of /gaffer:init and the check build makes before committing what init wrote, and its test matrix
 defaults/         the CONVENTIONS.md and REVIEW.md the commands run on when a repository says nothing
 templates/        copyable starting points for a repository's own two files

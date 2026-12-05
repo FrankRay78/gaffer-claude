@@ -187,7 +187,7 @@ echo "This repository's plugin file, workflows and scripts:"
 PLUGIN_FILE="$ROOT/defaults/chain.json"
 OUTPUT=$(jq -r '.stages | to_entries[] | select((.value | type) != "object" or ((.value.model | type) != "string" or (.value.model | length) == 0) or ((.value.effort | IN("low", "medium", "high", "xhigh", "max")) | not)) | .key' "$PLUGIN_FILE" 2>&1); RC=$?
 ok "the plugin's defaults/chain.json gives every stage it names a model and an effort" '[ "$RC" = 0 ] && [ -z "$OUTPUT" ]'
-for stage in build verify raise-pr pre-review review-pr; do
+for stage in build verify raise-pr pre-review review-pr refresh-pr; do
   OUTPUT=$stage; RC=
   ok "it names the chain's stage $stage" 'jq -e --arg s "$stage" ".stages | has(\$s)" "$PLUGIN_FILE" >/dev/null'
 done

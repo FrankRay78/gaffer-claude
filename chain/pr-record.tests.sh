@@ -389,6 +389,16 @@ refused "make with a follow-up round that is not a number" make --follow-up two 
 refused "bundle with a pull request number that is not one" bundle x rec
 refused "bundle with no record" bundle 5
 
+echo "A refresh's record has a cost row and no findings row:"
+new_case
+chain_records
+result refresh.json 100 0.25
+made rf --run Refresh --result refresh.json --at 2026-12-04T20:00:00Z --no-findings
+kept 9 rf
+publish
+ok "it is accepted, and shown as Refresh in the cost table" '[ "$RC" = 0 ] && grep -qxF "| Refresh | 100 | \$0.25 |" "$STUB_DIR/body.md"'
+ok "and not in the findings table, since it reviews nothing" '[ "$(rows "$(block)")" = "Verify ¹,Pre-review" ]'
+
 echo "The findings table can be printed without a pull request:"
 new_case
 chain_records
