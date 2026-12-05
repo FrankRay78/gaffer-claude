@@ -357,6 +357,7 @@ echo "A plugin whose own defaults/chain.json is unusable stops the run before an
 # A copy of the chain in a sandbox plugin, beside a defaults/chain.json the case writes.
 mkdir -p "$SB/plugin/chain" "$SB/plugin/defaults" "$SB/plugin/.claude-plugin"
 cp "$CHAIN" "$SB/plugin/chain/chain.sh"
+cp "$HERE/verdict.sh" "$SB/plugin/chain/verdict.sh"
 printf '{}' > "$SB/plugin/.claude-plugin/plugin.json"
 for bad in \
   '{"stages": {"build": {"model": "p"}, "verify": {"model": "p", "effort": "high"}, "raise-pr": {"model": "p", "effort": "high"}, "pre-review": {"model": "p", "effort": "high"}}}' \
@@ -406,6 +407,7 @@ reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_r
 SPACED="$SB/case$cases/my plugin"
 mkdir -p "$SPACED/chain" "$SPACED/.claude-plugin" "$SPACED/defaults"
 cp "$CHAIN" "$SPACED/chain/chain.sh"
+cp "$HERE/verdict.sh" "$SPACED/chain/verdict.sh"
 cp "$PLUGIN_ROOT/defaults/chain.json" "$SPACED/defaults/chain.json"
 cp "$PLUGIN_ROOT/.claude-plugin/plugin.json" "$SPACED/.claude-plugin/plugin.json"
 CHAIN="$SPACED/chain/chain.sh" chain 270
