@@ -124,11 +124,12 @@ make_record() {
   esac
 
   # A follow-up is the command's round 2 or later, so `Review 1` is round 2. The caller's number
-  # stands where the report gave no such round.
+  # stands where the report gave no such round, or one written so (`2.0`, `1e30`) that it is not
+  # plain digits once jq prints it.
   if [ -n "$follow_up" ]; then
     [[ $follow_up =~ ^[1-9][0-9]*$ ]] || refuse "--follow-up needs a whole number above nought"
-    [ -z "$report" ] || round=$(jq -r '.round | select(type == "number" and . >= 2 and . == floor)' <<<"$report")
-    [ -z "$round" ] || follow_up=$((round - 1))
+    [ -z "$report" ] || round=$(jq -r '.round | select(type == "number" and . >= 2 and . == floor) | floor | tostring' <<<"$report")
+    [[ $round =~ ^[1-9][0-9]{0,3}$ ]] && follow_up=$((round - 1))
     run="Review $follow_up"
   fi
   [ -n "$run" ] || refuse "make needs --run or --follow-up"

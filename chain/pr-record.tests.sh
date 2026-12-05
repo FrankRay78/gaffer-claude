@@ -163,7 +163,14 @@ ok "and it passes the shape check" '[ "$RC" = 0 ]'
 
 echo "The shape check refuses anything else:"
 good="$(cat "$STUB_DIR/runs/1/record-1-1.json")"
-refuses() { jq -c "$2" <<<"$good" > "$STUB_DIR/bad.json"; run check "$STUB_DIR/bad.json"; ok "$1" '[ "$RC" != 0 ] && [ -n "$OUTPUT" ]'; }
+# refuses <what> <mutation> — the good bundle, changed by a jq filter that must itself succeed, so a
+# mutation that errors cannot pass as a refusal of an empty file.
+refuses() {
+  if ! jq -c "$2" <<<"$good" > "$STUB_DIR/bad.json" || ! jq -e . "$STUB_DIR/bad.json" >/dev/null 2>&1; then
+    RC=; OUTPUT="the mutation '$2' did not run"; ok "$1" false; return
+  fi
+  run check "$STUB_DIR/bad.json"; ok "$1" '[ "$RC" != 0 ] && [ -n "$OUTPUT" ]'
+}
 refuses "an unknown run name" '.records[0].run = "Review x"'
 refuses "a run name carrying a second line" '.records[0].run = "Verify\n| x |"'
 refuses "a time that is not one" '.records[0].at = "yesterday -->"'
@@ -176,6 +183,18 @@ refuses "an extra key on the record" '.records[0].report = "text"'
 refuses "no records" '.records = []'
 refuses "no pull request number" 'del(.pr)'
 refuses "a schema this script does not know" '.schema = 2'
+refuses "an extra top-level key" '.report = "text"'
+refuses "a pull request number of nought" '.pr = 0'
+refuses "a cost that is not a result" '.records[0].cost.type = "assistant"'
+refuses "an unknown key among the usage figures" '.records[0].cost.usage.server_tool_use = 0'
+refuses "text among the usage figures" '.records[0].cost.usage.input_tokens = "text"'
+refuses "a total cost that is text" '.records[0].cost.total_cost_usd = "$1.00"'
+refuses "a negative count" '.records[0].findings.major = -1'
+refuses "findings that are null" '.records[0].findings = null'
+refuses "findings that are not an object" '.records[0].findings = [1, 2]'
+printf '%s\n%s\n' "$good" "$good" > "$STUB_DIR/bad.json"
+run check "$STUB_DIR/bad.json"
+ok "a file holding two bundles" '[ "$RC" != 0 ] && [ -n "$OUTPUT" ]'
 
 # SCENARIO: a chain-opened pull request closes with its full record
 echo "A chain-opened pull request closes with its full record:"
@@ -255,6 +274,8 @@ named '{"findings": {"critical": 0}, "round": 3}'; ok "round 3 is Review 2" '[ "
 named '`{"findings": {"critical": 0}, "round": 3}`'; ok "a line wrapped in backticks is read" '[ "$OUTPUT" = "Review 2" ]'
 named 'no line at all'; ok "with no readable round, the number the caller gave" '[ "$OUTPUT" = "Review 2" ]'
 named '{"findings": {"critical": 0}, "round": 1}'; ok "round 1 is not a follow-up, so the caller's number stands" '[ "$OUTPUT" = "Review 2" ]'
+named '{"findings": {"critical": 0}, "round": 3.0}'; ok "a whole round written with a decimal point is read as that round" '[ "$OUTPUT" = "Review 2" ]'
+named '{"findings": {"critical": 0}, "round": 1e30}'; ok "a round too large to name a run, the caller's number" '[ "$OUTPUT" = "Review 2" ]'
 
 # SCENARIO: an abandoned pull request keeps its record
 echo "A pull request closed without merging keeps its record:"
