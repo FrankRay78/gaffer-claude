@@ -4,16 +4,16 @@
 # row per run, each showing the tokens and API cost the run's `claude` result reported, and a Total
 # row under them.
 #
-# chain.sh records its stages here, and a repository's review workflows their rounds, so a merged
-# pull request carries what its whole automated cycle cost. It reads and extends footers an earlier
+# pr-record.sh renders a closed pull request's cost footer with this script's table, and a
+# repository's own workflow may add rows by calling it. It reads and extends footers an earlier
 # copy of this script wrote in the same format.
 #
 # NAMES ARE THE CALLER'S. A row is added under the name it is given (`--row`), or as the next of a
 # numbered series (`--series Review` adds `Review 3` after `Review 2`), and a row is never replaced:
 # a repeated name is a second row.
 #
-# WHAT IT NEVER TOUCHES. Everything above the footer is the author's, and is written back unchanged
-# bar trailing blank lines and carriage returns, and a closing line for a code fence it left open. Everything from the footer down belongs to this
+# WHAT IT NEVER TOUCHES. Everything above the footer is written back unchanged bar trailing blank
+# lines and carriage returns, and a closing line for a code fence left open there. Everything from the footer down belongs to this
 # script and is regenerated, which is what keeps a description from collecting two footers.
 #
 # UNKNOWN IS A REAL ANSWER. A result file whose shape this script does not recognise, that cannot be
@@ -124,8 +124,8 @@ total_cell() {
   fi
 }
 
-# The two halves of a description: everything before the footer is the author's, everything from
-# the footer down belongs to this script and is regenerated.
+# The two halves of a description, split at MARKER: everything before it is kept, everything from
+# it down is regenerated.
 #
 # The footer is identified by the shape this script writes it in — the marker line, a blank line,
 # then the horizontal rule — outside any fenced code block, and the last such occurrence wins. A
@@ -326,4 +326,5 @@ main() {
   done
 }
 
-main "$@"
+# pr-record.sh sources this file for the table and the description's split.
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi

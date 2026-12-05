@@ -28,17 +28,17 @@
 # one named issue. The chain itself never resets, cleans, stashes, checks out or pushes, and
 # writes no file in the repository; the branch and working tree are always exactly as the last
 # stage left them, unless a stalled stage left background work of its own still running (see the
-# time-limit note below). Its one write of its own is the cost footer (see COSTS).
+# time-limit note below). Its one write of its own is the record dispatch (see RECORDS).
 #
-# COSTS. Each stage's reply carries the tokens and API cost of its run. Every stage that started
-# gets a row — unknown where its reply carried no figures — and the chain prints the table before
-# it stops, success or failure. Where raise-pr's verdict named the pull request it opened, it also
-# adds the rows to that pull request's cost footer, through pr-cost-footer.sh beside this file,
-# once, after the last stage that ran: so the footer lands after the pre-review's own edits to the
-# description, and on the open draft when the pre-review fails. The verdict's URL is a model's, so
-# the write is made only to a pull request confirmed as the checked-out branch's on origin's
-# repository, and not at all when the pre-review names another one. A write not made, or one that
-# fails, is reported and changes no outcome.
+# RECORDS. Each stage's reply carries the tokens and API cost of its run, and the verify and
+# pre-review verdicts their findings counts. Every stage that started gets a record — unknown where
+# its reply carried no figures — and the chain prints the cost and findings tables before it stops,
+# success or failure. Where raise-pr's verdict named the pull request it opened, it also sends the
+# records to the repository's gaffer-record.yml workflow, through pr-record.sh beside this file,
+# once, after the last stage that ran; they reach the description only when the pull request
+# closes. The verdict's URL is a model's, so records are sent only for a pull request confirmed as
+# the checked-out branch's on origin's repository, and not at all when the pre-review names another
+# one. Records not sent, or a dispatch refused, are reported and change no outcome.
 #
 # PERMISSIONS. By default each stage runs under the repository's own permission rules, and a
 # headless session denies anything those rules do not allow — without prompting, so a stage can
@@ -486,7 +486,7 @@ branch_state() {
 # leave commits or uncommitted edits behind — so the closing output has to say whether there is
 # work on the branch before anyone continues it by hand.
 fail() {
-  report_costs
+  report_records
   branch_state
   echo "chain: FAILED at [$1/$STAGE_COUNT] $2 — $3"
   if [ -n "${STAGE_SESSION:-}" ]; then
@@ -512,6 +512,11 @@ run_stage() {
   # failure, a reply that is not JSON — does not leave the previous stage's id in place and send
   # the reader to an already-finished session. Empty is the "no session id was captured" fallback.
   STAGE_SESSION=
+  # Read before the stage runs: the record says when it ran and, for a stage that reviews, the
+  # commit it started on.
+  local at commit=
+  at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  case $name in verify|pre-review) commit=$(git rev-parse HEAD 2>/dev/null) || commit= ;; esac
   echo "chain: [$pos/$STAGE_COUNT] $name — starting"
   # The prompt must be the positional straight after -p, and stdin must be redirected, or the
   # call stalls on the terminal. The prompt stays quoted because a variadic flag would otherwise
@@ -528,7 +533,7 @@ run_stage() {
   reply=$(CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 timeout --kill-after=60 "$limit" "${cmd[@]}" </dev/null)
   rc=$?
   elapsed=$((SECONDS - started))
-  record_cost "$pos" "$name" "$reply"
+  record_stage "$pos" "$name" "$reply" "$at" "$commit"
   # 124 is timeout's own report that the limit was reached. 137 is the stage killed by SIGKILL,
   # which `timeout --kill-after` also produces once its TERM has gone unheeded — so the elapsed
   # time, not the exit code, is what tells a stall from a kill that arrived from outside (an
@@ -592,35 +597,47 @@ run_stage() {
   # with the stage's own reason where it gave one.
   read_verdict "$STAGE_RESULT"
   stage_verdict "$pos" "$name" "$success"
+  # The counts of an accepted success verdict alone: a failed one carries none. They are never
+  # checked here, so a missing or unreadable field changes nothing about the stage.
+  STAGE_FINDINGS[pos]=$(jq -c '.findings' <<<"$STAGE_VERDICT")
   echo "chain: [$pos/$STAGE_COUNT] $name — ok"
 }
 
-# The stages that started and the files their replies were kept in, for the cost table: rows of
-# pr-cost-footer.sh arguments, appended by run_stage and read by report_costs.
+# The stages that started, by position: their rows for the cost table and what each one's record is
+# made from. Filled by run_stage and read by report_records.
 COST_ROWS=()
+STAGE_ROW=()
+STAGE_AT=()
+STAGE_COMMIT=()
+STAGE_FINDINGS=()
 COST_DIR=
 raised_pr=
+# The repository's workflow that keeps what the chain sends it (docs/interfaces.md).
+RECORD_WORKFLOW=gaffer-record.yml
 
-# record_cost <position> <name> <reply> — keep a started stage's reply as its cost row. A reply
+# record_stage <position> <name> <reply> <time> <commit> — keep a started stage's reply. A reply
 # that could not be kept is a row of unknowns, which is what pr-cost-footer.sh makes of a missing
 # file.
-record_cost() {
+record_stage() {
   local row
   case $2 in
     build) row=Build ;; verify) row=Verify ;; raise-pr) row='Raise PR' ;; pre-review) row=Pre-review ;;
     *) row=$2 ;;
   esac
   printf '%s' "$3" 2>/dev/null > "$COST_DIR/$1.json"
+  STAGE_ROW[$1]=$row
+  STAGE_AT[$1]=$4
+  STAGE_COMMIT[$1]=$5
   COST_ROWS+=(--row "$row" "$COST_DIR/$1.json")
 }
 
-# Set to why the footer must not be written, where the run itself has found a reason: the
-# pre-review naming another pull request than raise-pr's leaves neither one trusted.
-cost_refusal=
+# Set to why no record must be sent, where the run itself has found a reason: the pre-review naming
+# another pull request than raise-pr's leaves neither one trusted.
+record_refusal=
 
 # unconfirmed_pr <url> — prints why <url> is not confirmed as this run's pull request and returns 1,
 # or prints nothing and returns 0 when it is. The URL arrives through a model's verdict and the
-# footer is written under the user's account, so it is written only to a pull request on origin's
+# records are sent under the user's account, so they are sent only for a pull request on origin's
 # repository, under its current name, that gh finds there for the checked-out branch. Origin is
 # looked up rather than read from its URL, which still works after a rename or transfer but names
 # the old repository; every pull request call names it, because `gh`, left to choose, looks on the
@@ -651,24 +668,74 @@ unconfirmed_pr() {
     || { echo "the checked-out branch's pull request is $branch_pr, not $url"; return 1; }
 }
 
-# report_costs — print the cost table, and add it to the pull request raise-pr's verdict named,
-# where there is one and it is confirmed as this run's (unconfirmed_pr). Called once, as the run
-# ends, before the closing lines, which must stay last. Never changes the run's outcome: a footer
-# that is not written is said so, with why, the table above it being the record.
-report_costs() {
-  local why
+# make_records — a record file per started stage, their paths left in $RECORD_FILES. Fails where
+# one could not be made.
+make_records() {
+  local pos file
+  local -a findings
+  RECORD_FILES=()
+  for pos in "${!STAGE_ROW[@]}"; do
+    case ${STAGE_ROW[pos]} in
+      # `null` where no counts were read, which the record keeps as unreadable.
+      Verify|Pre-review) findings=(--findings "${STAGE_FINDINGS[pos]:-null}") ;;
+      *) findings=(--no-findings) ;;
+    esac
+    file="$COST_DIR/record-$pos.json"
+    bash "$CHAIN_DIR/pr-record.sh" make --run "${STAGE_ROW[pos]}" --result "$COST_DIR/$pos.json" \
+      --at "${STAGE_AT[pos]}" --commit "${STAGE_COMMIT[pos]}" "${findings[@]}" </dev/null > "$file" || return 1
+    RECORD_FILES+=("$file")
+  done
+}
+
+# send_records <url> — dispatch this run's records for the pull request at <url>, or print why they
+# were not kept and return 1. The shape is checked before sending, and an accepted dispatch is
+# taken as kept: the chain does not wait for the workflow, which fails its own run otherwise.
+send_records() {
+  local url=$1 repo number bundle why
+  unconfirmed_pr "$url" || return 1
+  [[ $url =~ ^https://github\.com/([^[:space:]/]+/[^[:space:]/]+)/pull/([0-9]+)$ ]]
+  repo=${BASH_REMATCH[1]} number=${BASH_REMATCH[2]}
+  bundle="$COST_DIR/bundle.json"
+  if ! bash "$CHAIN_DIR/pr-record.sh" bundle "$number" "${RECORD_FILES[@]}" </dev/null > "$bundle" 2>/dev/null \
+    || ! bash "$CHAIN_DIR/pr-record.sh" check "$bundle" </dev/null >/dev/null 2>&1; then
+    echo "the record made is malformed"
+    return 1
+  fi
+  # The repository is named, so a fork clone never dispatches to its upstream.
+  if ! why=$(gh workflow run "$RECORD_WORKFLOW" --repo "$repo" -f "pr=$number" -f "record=$(cat "$bundle")" </dev/null 2>&1); then
+    echo "$repo did not take the dispatch of $RECORD_WORKFLOW: $(tr -s '[:space:]' ' ' <<<"$why")"
+    return 1
+  fi
+}
+
+# report_records — print the cost and findings tables, and send the records for the pull request
+# raise-pr's verdict named, where there is one and it is confirmed as this run's (unconfirmed_pr).
+# Called once, as the run ends, before the closing lines, which must stay last. Never changes the
+# run's outcome: records not kept are said so, with why, the tables above being their record.
+report_records() {
+  local why made=1 findings
   [ "${#COST_ROWS[@]}" -gt 0 ] || return 0
   echo "chain: what each stage cost:"
   bash "$CHAIN_DIR/pr-cost-footer.sh" --print "${COST_ROWS[@]}" </dev/null \
     || echo "chain: the stage costs could not be read."
+  make_records || made=0
+  if [ "$made" = 1 ] && findings=$(bash "$CHAIN_DIR/pr-record.sh" findings-table "${RECORD_FILES[@]}" </dev/null); then
+    if [ -n "$findings" ]; then printf 'chain: what each review found:\n%s\n' "$findings"; fi
+  else
+    echo "chain: the findings counts could not be read."
+  fi
   if [ -z "$raised_pr" ]; then
-    echo "chain: raise-pr handed over no pull request, so the stage costs were written nowhere else."
-  elif [ -n "$cost_refusal" ]; then
-    echo "chain: the stage costs went unrecorded — $cost_refusal; the table above is their only record."
-  elif ! why=$(unconfirmed_pr "$raised_pr"); then
-    echo "chain: the stage costs went unrecorded — $why; the table above is their only record."
-  elif ! bash "$CHAIN_DIR/pr-cost-footer.sh" "$raised_pr" "${COST_ROWS[@]}" </dev/null; then
-    echo "chain: the stage costs went unrecorded on $raised_pr; the table above is their only record."
+    echo "chain: raise-pr handed over no pull request, so no records were sent."
+  else
+    if [ -n "$record_refusal" ]; then why=$record_refusal
+    elif [ "$made" = 0 ]; then why="a record could not be made"
+    elif why=$(send_records "$raised_pr"); then why=
+    fi
+    if [ -n "$why" ]; then
+      echo "chain: the records were not kept — $why; the tables above are their only record."
+    else
+      echo "chain: sent the records of $raised_pr to $RECORD_WORKFLOW; they are published when it closes."
+    fi
   fi
   COST_ROWS=()
 }
@@ -707,11 +774,11 @@ run_stage 4 pre-review /gaffer:pre-review pre-reviewed "$PRE_REVIEW_LIMIT" "$PRE
 # The pre-review works on the pull request raise-pr opened, found from the branch; a verdict
 # naming another one means it worked on something else.
 if [ "$STAGE_PAYLOAD" != "$raised_pr" ]; then
-  cost_refusal="the pre-review named $STAGE_PAYLOAD and raise-pr $raised_pr, so neither is trusted with them"
+  record_refusal="the pre-review named $STAGE_PAYLOAD and raise-pr $raised_pr, so neither is trusted with them"
   fail 4 pre-review "the pre-review verdict names $STAGE_PAYLOAD, not the pull request raise-pr opened ($raised_pr)"
 fi
 
-report_costs
+report_records
 # The payload the last stage's verdict was accepted on, so the URL reported is demonstrably the
 # one this script just checked against the pull request shape.
 echo "chain: done — $STAGE_PAYLOAD"

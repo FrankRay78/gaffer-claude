@@ -14,6 +14,7 @@ Every stage command in the build chain — `/gaffer:build`, `/gaffer:verify`, `/
 | `outcome` | string | always | What the stage concluded: `ready`, `verified`, `raised`, `pre-reviewed` or `failed`. Matched exactly, lowercase. |
 | `branch` | string | with `ready` and `verified` | The branch the stage left its work on. Non-empty, no whitespace. |
 | `pr` | string | with `raised` and `pre-reviewed` | The pull request this run opened, or for `pre-reviewed` the one it reviewed, fixed and left ready for review, as a bare URL: `https://github.com/<owner>/<repo>/pull/<n>`. Not an autolink, not a markdown link, nothing after it. |
+| `findings` | object | with `verified` and `pre-reviewed` | What the stage's review counted: `critical`, `major`, `minor`, `mechanical`, `fixed` and `left`, each a whole number, or `null` where the run did not look for that kind of item. Added to version 1: a reader that does not know it behaves as without it, and a missing or unreadable one changes no outcome. A `failed` verdict carries none. |
 | `reason` | string | with `failed` | Why the stage stopped, as one short line of prose. A reader passes it on with outer whitespace stripped and any line break or run of whitespace inside it flattened to one space, so it lands on one line; nothing else is changed. |
 
 Each command has one success outcome, and all four share the failure outcome:
@@ -21,9 +22,9 @@ Each command has one success outcome, and all four share the failure outcome:
 | Command | Success | Failure |
 |---|---|---|
 | `/gaffer:build` | `{"schema": 1, "outcome": "ready", "branch": "<branch>"}` | `{"schema": 1, "outcome": "failed", "reason": "<short reason>"}` |
-| `/gaffer:verify` | `{"schema": 1, "outcome": "verified", "branch": "<branch>"}` | `{"schema": 1, "outcome": "failed", "reason": "<short reason>"}` |
+| `/gaffer:verify` | `{"schema": 1, "outcome": "verified", "branch": "<branch>", "findings": {…}}` | `{"schema": 1, "outcome": "failed", "reason": "<short reason>"}` |
 | `/gaffer:raise-pr` | `{"schema": 1, "outcome": "raised", "pr": "<url>"}` | `{"schema": 1, "outcome": "failed", "reason": "<short reason>"}` |
-| `/gaffer:pre-review` | `{"schema": 1, "outcome": "pre-reviewed", "pr": "<url>"}` | `{"schema": 1, "outcome": "failed", "reason": "<short reason>"}` |
+| `/gaffer:pre-review` | `{"schema": 1, "outcome": "pre-reviewed", "pr": "<url>", "findings": {…}}` | `{"schema": 1, "outcome": "failed", "reason": "<short reason>"}` |
 
 A success verdict is written only for work the run did: `raised` names a pull request this run opened, `ready` and `verified` describe a suite this run saw pass, and `pre-reviewed` names a pull request this run reviewed, whose fixes it pushed over a passing suite and which it left ready for review — save that `verified` and `pre-reviewed` may carry on past a failure that did not reproduce in a test file the branch, or pre-review's fix, left untouched, or whose file the output did not show, which the report names. A success verdict that also carries a `reason` contradicts itself and is not read as a success.
 
@@ -48,6 +49,16 @@ A success verdict is written only for work the run did: `raised` names a pull re
 9. Otherwise the stage succeeded, with its payload.
 
 The two failure directions are not equal in cost, and the rules above fail safe in the cheap one: a false stop costs the rest of one run, a false success opens a pull request off unverified work.
+
+## The findings line
+
+`/gaffer:review-pr` and `/gaffer:review-followup` write **no verdict**. Each ends its report on a findings line instead, which is not a verdict: it has no `schema` and no `outcome`, says nothing about success, and nothing gates on it. A review run's success is the review it posted ([`unattended.md`](unattended.md) → *Checking the result*).
+
+```json
+{"findings": {"critical": 0, "major": 1, "minor": null, "mechanical": null, "fixed": 2, "left": 1}, "round": 2}
+```
+
+`findings` has the six fields of the verdict's `findings` above. `round` is `/gaffer:review-followup`'s alone: the command's number for the round, in which the first review is round 1 and the first follow-up round 2. [`chain/pr-record.sh`](../chain/pr-record.sh) reads the line to record the run ([`chain.md`](chain.md) → *The record*), taking it from the report's final non-blank line, or the line above a closing code fence, with only an indent and wrapping `*`, `_` or backticks stripped; a count it cannot read is recorded as unknown.
 
 ## Changing the schema
 
