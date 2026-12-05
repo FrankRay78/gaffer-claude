@@ -7,7 +7,7 @@ argument-hint: "[PR number or URL] [--dry-run] [--with-notes]"
 
 Run a follow-up round on a pull request already reviewed with `/gaffer:review-pr`. It closes the loop with the author without the reviewer hand-writing replies: each open thread gets evaluated and answered, fixes get verified against the new commits, and only the new diff gets re-reviewed. Review must converge — this command never re-litigates the whole PR. Like `/gaffer:review-pr`, it runs unattended from start to post and never stops for confirmation.
 
-The usual way to start a round is the CI trigger (`REVIEW.md` → *Where it runs* names it), which runs this command in CI and records the round's cost and findings counts, published in the PR description when the PR closes. Running it here instead does the same review and records nothing.
+The usual way to start a round is the CI trigger, where `REVIEW.md` → *Where it runs* names one; a repository that records review rounds ([`docs/chain.md`](../docs/chain.md) → *The record*) records each round's cost and findings counts there, published in the PR description when the PR closes. Running it here instead does the same review and records nothing.
 
 ## User Input
 

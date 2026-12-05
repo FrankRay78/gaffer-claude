@@ -231,6 +231,12 @@ new_case
 made pr --run 'PR Review' --result nowhere.json --findings-from-report
 OUTPUT=$(cat "$STUB_DIR/pr")
 ok "with no time given, the record is dated now" 'jq -e ".at | test(\"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$\")" <<<"$OUTPUT" >/dev/null'
+printf 'killed mid-reply {"type": "res\n' > "$STUB_DIR/cut.json"
+run make --run Pre-review --result "$STUB_DIR/cut.json" --no-findings
+ok "a reply that is not JSON still makes a record, with no figures" '[ "$RC" = 0 ] && [ "$(jq -c .cost <<<"$OUTPUT")" = "{\"type\":\"result\"}" ]'
+result a.json 10 0.10
+run make --run Verify --result a.json --findings '{"blocker": 1, "major": 0}'
+ok "a column the record does not have is dropped, and the rest kept" '[ "$RC" = 0 ] && [ "$(jq -c .findings <<<"$OUTPUT")" = "{\"major\":0}" ]'
 
 new_case
 result a.json 10 0.10 "$(line 9 9 n n n 9)"$'\nmore prose'
@@ -317,6 +323,15 @@ publish
 ok "the others are published, and the output names both" \
   '[ "$RC" = 0 ] && [ "$(rows "$(block)")" = "Verify ¹,Pre-review" ] && [ "$(grep -c "skipped" <<<"$OUTPUT")" = 2 ]'
 
+new_case
+mkdir -p "$STUB_DIR/runs/400"; printf 'not json\n' > "$STUB_DIR/runs/400/record-400-1.json"; artifact 400
+result a.json 1 0.01
+made other --run 'PR Review' --result a.json --findings null
+mkdir -p "$STUB_DIR/runs/500"; (cd "$STUB_DIR" && bash "$SCRIPT" bundle 6 other > runs/500/record-500-1.json); artifact 500
+publish
+ok "where records were kept but none can be read, it exits non-zero, says so, and writes nothing" \
+  '[ "$RC" != 0 ] && grep -q "^pr-record: could read none" <<<"$OUTPUT" && [ "$(writes)" = 0 ] && [ "$(now)" = "Closes #7." ]'
+
 echo "An earlier attempt's record kept beside the new one is published with it:"
 new_case
 result a.json 10 0.10
@@ -337,6 +352,21 @@ done
 new_case
 run publish https://example.invalid/o/r/pull/5
 ok "a URL that is not a pull request's is refused before any call" '[ "$RC" != 0 ] && [ ! -f "$STUB_DIR/gh-log" ]'
+
+echo "Wrong invocation of make and bundle is refused, making nothing:"
+new_case
+result a.json 1 0.01
+refused() { local name=$1; shift; run "$@"; ok "$name" '[ "$RC" != 0 ] && grep -q "^pr-record: " <<<"$OUTPUT" && ! grep -q "^{" <<<"$OUTPUT"'; }
+refused "make with no --result" make --run Verify --findings null
+refused "make not told where the findings come from" make --run Verify --result a.json
+refused "make with an unknown argument" make --run Verify --result a.json --no-findings --colour
+refused "make with an option missing its value" make --run Verify --result
+refused "make with no run named" make --result a.json --no-findings
+refused "make with follow-up round nought" make --follow-up 0 --result a.json --no-findings
+refused "make with a follow-up round that is not a number" make --follow-up two --result a.json --no-findings
+(cd "$STUB_DIR" && bash "$SCRIPT" make --run Verify --result a.json --no-findings </dev/null > rec)
+refused "bundle with a pull request number that is not one" bundle x rec
+refused "bundle with no record" bundle 5
 
 echo "The findings table can be printed without a pull request:"
 new_case

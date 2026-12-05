@@ -32,7 +32,7 @@ Every chain run reviews its own pull request with the repository's own review be
 
 ## The record
 
-Every review run on a pull request leaves a record of what it found and what it cost, kept where no reviewing run reads it and published into the pull request's description when it closes. While the pull request is open, no count or cost is in its description, comments or reviews, or in the repository's files or branches.
+Every automated review run on a pull request leaves a record of what it found and what it cost, kept where no reviewing run reads it and published into the pull request's description when it closes. While the pull request is open, no count or cost recorded for it is in its description, comments or reviews, or in the repository's files or branches, save the tables an earlier close published, which a reopened pull request keeps.
 
 **What a record holds:** which run it was, when it ran, the commit it reviewed, the run's tokens and cost, and its findings counts — `critical`, `major`, `minor`, `mechanical`, `fixed` and `left`, each a number, "not looked for", or unreadable. The cost is a result object holding only the figures the cost table reads, so no report text leaves the machine. The counts are a model's own report; the costs come from Claude Code.
 
