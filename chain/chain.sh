@@ -138,7 +138,7 @@ command -v jq >/dev/null 2>&1 || { echo "chain: refused — jq is not on PATH; n
 # and its defaults/chain.json, read next, would be blamed for a checkout that is not a plugin.
 [ -f "$PLUGIN_ROOT/.claude-plugin/plugin.json" ] \
   || config_refused "$PLUGIN_ROOT is not a plugin checkout (no .claude-plugin/plugin.json), so the stages cannot be loaded from it"
-# read_verdict, which refresh-pr.sh reads its verdict with too.
+# read_verdict, which finds the text read as the verdict; refresh-pr.sh reads with it too.
 # shellcheck source=verdict.sh
 source "$CHAIN_DIR/verdict.sh"
 
@@ -537,7 +537,7 @@ run_stage() {
   if [ "$is_error" = true ]; then
     fail "$pos" "$name" "claude reported an error${subtype:+ ($subtype)} — ${STAGE_RESULT:-no detail}"
   fi
-  # The verdict, read by position — see the block above read_verdict — and then as the JSON it is.
+  # The verdict, read by position — see HOW A STAGE'S VERDICT IS READ above — and then as the JSON it is.
   # Anything but this stage's success outcome with its payload stops the run inside stage_verdict,
   # with the stage's own reason where it gave one.
   read_verdict "$STAGE_RESULT"

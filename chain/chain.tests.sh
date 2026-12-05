@@ -972,7 +972,7 @@ new_case
 reply 1 $'Built it.\n```'
 chain 270
 ok "a report ending on a closing fence that nothing opened is unreadable" '[ "$RC" = 1 ] && [ "$(calls)" = 1 ] && closing | grep -q "no readable verdict"'
-# A report that produced nothing at all. chain.sh documents the empty case at read_verdict; without
+# A report that produced nothing at all. verdict.sh documents the empty case at read_verdict; without
 # a case, a reading that could ever accept the empty string would turn it into a passing stage.
 new_case
 reply 1 ''

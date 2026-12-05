@@ -219,14 +219,14 @@ merge_mode() {
   printf 'refresh-pr: conflicted: %s\n' "${conflicted[@]}"
 
   if [ -n "$hook" ]; then
-    local before i
+    local before line i
     local -a after=()
     before=$(fingerprint "${conflicted[@]}")
     bash "$hook" </dev/null || die "the before-agent script failed"
     mapfile -t after < <(fingerprint "${conflicted[@]}")
     i=0
-    while IFS= read -r status; do
-      [ "$status" = "${after[i]}" ] || die "the before-agent script changed the conflicted file ${conflicted[i]}"
+    while IFS= read -r line; do
+      [ "$line" = "${after[i]}" ] || die "the before-agent script changed the conflicted file ${conflicted[i]}"
       i=$((i + 1))
     done <<<"$before"
     mapfile -d '' still < <(git diff --name-only --diff-filter=U -z)
