@@ -35,6 +35,8 @@ The confirmed issue **is** the specification. There is no separate spec, plan or
 
 **Periodic**, not per feature: `/gaffer:capture-learnings` at a supervised checkpoint after several features; `/gaffer:audit-codebase` and `/gaffer:audit-deadcode` after a batch of merges or before a release; `/gaffer:context-gardening` quarterly.
 
+**After a merge**, where a repository sets it up: `chain/refresh-pr.sh`, run by the repository's own workflow when `main` moves, brings an open pull request level with it, and starts `/gaffer:refresh-pr` only where the two conflict. It merges `main` into the branch, so nothing reviewed is rewritten, and it never merges the pull request: its checks and the person who merges take it from there ([`unattended.md`](unattended.md) → *A refresh workflow*).
+
 ## Why it is shaped this way
 
 - **Specify the problem, not the solution.** Acceptance criteria are outcomes an outside observer can check, which hold under any reasonable implementation. Mechanism in a criterion produces tests that mirror the implementation and lock the code to its current shape.

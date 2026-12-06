@@ -4,9 +4,10 @@
 # description.
 #
 # A RECORD is one run's name, time, reviewed commit, cost and findings counts. chain.sh makes one
-# per stage and a repository's review workflows one per posted round. Records are kept as workflow
-# artifacts named gaffer-record-pr<N>, where no reviewing run reads them, and `publish` puts them
-# in the description once the pull request has closed. A record never holds report text.
+# per stage, and a repository's workflows one per posted review round and per refresh agent
+# session. Records are kept as workflow artifacts named gaffer-record-pr<N>, where no reviewing run
+# reads them, and `publish` puts them in the description once the pull request has closed. A
+# record never holds report text.
 #
 # FINDINGS. An object keyed critical, major, minor, mechanical, fixed and left. In a record a whole
 # number is a count, null is "not looked for", and a missing key, or no object at all, is a count
@@ -160,7 +161,7 @@ BUNDLE_SHAPE='
     and ((has("total_cost_usd") | not) or (.total_cost_usd | type == "number"));
   def matches(pattern): type == "string" and test(pattern);
   def record: only(["run", "at", "commit", "cost", "findings"])
-    and (.run | matches("\\A(Build|Verify|Raise PR|Pre-review|PR Review|Review [1-9][0-9]{0,3})\\z"))
+    and (.run | matches("\\A(Build|Verify|Raise PR|Pre-review|PR Review|Refresh|Review [1-9][0-9]{0,3})\\z"))
     and (.at | matches("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z"))
     and (.commit == null or (.commit | matches("\\A[0-9a-f]{7,64}\\z")))
     and (.cost == null or (.cost | cost))
@@ -177,11 +178,11 @@ check_bundle() {
 }
 
 # The findings rows of a JSON array of records, as the JSON copy holds them: every review run, in
-# the order the runs happened, each column a count, null or "unknown". Build and Raise PR review
-# nothing, so they have no row.
+# the order the runs happened, each column a count, null or "unknown". Build, Raise PR and Refresh
+# review nothing, so they have no row.
 FINDINGS_ROWS='
   sort_by(.at)
-  | map(select(.run != "Build" and .run != "Raise PR"))
+  | map(select(.run | IN("Build", "Raise PR", "Refresh") | not))
   | map({run, at, commit, findings: ((.findings // {}) as $f
       | reduce ("critical", "major", "minor", "mechanical", "fixed", "left") as $c
           ({}; .[$c] = (if ($f | has($c)) then $f[$c] else "unknown" end)))})'

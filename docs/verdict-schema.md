@@ -1,6 +1,6 @@
 # The verdict schema
 
-Every stage command in the build chain — `/gaffer:build`, `/gaffer:verify`, `/gaffer:raise-pr` and `/gaffer:pre-review` — ends its report with a verdict: one JSON object, the last thing in the report, saying whether the stage succeeded and what it produced. The human-readable report sits above it. The verdict is the contract between the commands and whatever drives them — a chain script in the consuming repository that starts the next stage only on a success verdict and stops on anything else. This file is the one place the schema is stated: the commands show the verdict they write and a repository's chain says how it reads it, and both point here for the fields.
+Every stage command in the build chain — `/gaffer:build`, `/gaffer:verify`, `/gaffer:raise-pr` and `/gaffer:pre-review` — and `/gaffer:refresh-pr` ends its report with a verdict: one JSON object, the last thing in the report, saying whether the stage succeeded and what it produced. The human-readable report sits above it. The verdict is the contract between the commands and whatever drives them — a chain script that starts the next stage only on a success verdict and stops on anything else, or the refresh script that accepts a resolution only on one. This file is the one place the schema is stated: the commands show the verdict they write and a repository's chain says how it reads it, and both point here for the fields.
 
 ## Version 1
 
@@ -11,13 +11,14 @@ Every stage command in the build chain — `/gaffer:build`, `/gaffer:verify`, `/
 | Field | Type | Present | Meaning |
 |---|---|---|---|
 | `schema` | number | always | The version of this schema the verdict follows. `1`. |
-| `outcome` | string | always | What the stage concluded: `ready`, `verified`, `raised`, `pre-reviewed` or `failed`. Matched exactly, lowercase. |
+| `outcome` | string | always | What the stage concluded: `ready`, `verified`, `raised`, `pre-reviewed`, `resolved` or `failed`. Matched exactly, lowercase. |
 | `branch` | string | with `ready` and `verified` | The branch the stage left its work on. Non-empty, no whitespace. |
 | `pr` | string | with `raised` and `pre-reviewed` | The pull request this run opened, or for `pre-reviewed` the one it reviewed, fixed and left ready for review, as a bare URL: `https://github.com/<owner>/<repo>/pull/<n>`. Not an autolink, not a markdown link, nothing after it. |
+| `commit` | string | with `resolved` | The merge commit that resolves the conflicts, as its hexadecimal object name. |
 | `findings` | object | with `verified` and `pre-reviewed` | What the stage's review counted: `critical`, `major`, `minor`, `mechanical`, `fixed` and `left`, each a whole number, or `null` where the run did not look for that kind of item. Added to version 1: a reader that does not know it behaves as without it, and a missing or unreadable one changes no outcome. A `failed` verdict carries none. |
 | `reason` | string | with `failed` | Why the stage stopped, as one short line of prose. A reader passes it on with outer whitespace stripped and any line break or run of whitespace inside it flattened to one space, so it lands on one line; nothing else is changed. |
 
-Each command has one success outcome, and all four share the failure outcome:
+Each command has one success outcome, and all five share the failure outcome:
 
 | Command | Success | Failure |
 |---|---|---|
@@ -25,8 +26,9 @@ Each command has one success outcome, and all four share the failure outcome:
 | `/gaffer:verify` | `{"schema": 1, "outcome": "verified", "branch": "<branch>", "findings": {…}}` | `{"schema": 1, "outcome": "failed", "reason": "<short reason>"}` |
 | `/gaffer:raise-pr` | `{"schema": 1, "outcome": "raised", "pr": "<url>"}` | `{"schema": 1, "outcome": "failed", "reason": "<short reason>"}` |
 | `/gaffer:pre-review` | `{"schema": 1, "outcome": "pre-reviewed", "pr": "<url>", "findings": {…}}` | `{"schema": 1, "outcome": "failed", "reason": "<short reason>"}` |
+| `/gaffer:refresh-pr` | `{"schema": 1, "outcome": "resolved", "commit": "<sha>"}` | `{"schema": 1, "outcome": "failed", "reason": "<short reason>"}` |
 
-A success verdict is written only for work the run did: `raised` names a pull request this run opened, `ready` and `verified` describe a suite this run saw pass, and `pre-reviewed` names a pull request this run reviewed, whose fixes it pushed over a passing suite and which it left ready for review — save that `verified` and `pre-reviewed` may carry on past a failure that did not reproduce in a test file the branch, or pre-review's fix, left untouched, or whose file the output did not show, which the report names. A success verdict that also carries a `reason` contradicts itself and is not read as a success.
+A success verdict is written only for work the run did: `raised` names a pull request this run opened, `ready` and `verified` describe a suite this run saw pass, and `pre-reviewed` names a pull request this run reviewed, whose fixes it pushed over a passing suite and which it left ready for review, and `resolved` a merge commit this run made and saw the suite pass on — save that `verified` and `pre-reviewed` may carry on past a failure that did not reproduce in a test file the branch, or pre-review's fix, left untouched, or whose file the output did not show, which the report names. A success verdict that also carries a `reason` contradicts itself and is not read as a success.
 
 **Fields a reader does not recognise are ignored.** A verdict of version 1 may carry more than the fields above, and a reader of version 1 behaves exactly as it would without them. That is what lets a command add to its verdict — assumptions, deferred findings — without a version bump and without touching anything that reads it.
 
@@ -45,10 +47,10 @@ A success verdict is written only for work the run did: `raised` names a pull re
 5. The `outcome` is `failed`: the stage failed, with its `reason`. An empty or missing reason is reported as a failure with no reason, never as a dangling dash.
 6. The `outcome` is not the one this stage succeeds with: no readable verdict, naming the outcome found. Another stage's success, `unverified`, `Ready` — none is this stage's success.
 7. The success outcome also carries a `reason`: no readable verdict — the verdict contradicts itself.
-8. The success outcome's payload is missing, empty or the wrong shape — a `branch` with whitespace, a `pr` that is not a bare pull request URL: no readable verdict, naming the missing payload.
+8. The success outcome's payload is missing, empty or the wrong shape — a `branch` with whitespace, a `pr` that is not a bare pull request URL, a `commit` that is not an object name: no readable verdict, naming the missing payload.
 9. Otherwise the stage succeeded, with its payload.
 
-The two failure directions are not equal in cost, and the rules above fail safe in the cheap one: a false stop costs the rest of one run, a false success opens a pull request off unverified work.
+The two failure directions are not equal in cost, and the rules above fail safe in the cheap one: a false stop costs the rest of one run, a false success opens a pull request off unverified work. [`chain/refresh-pr.sh`](../chain/refresh-pr.sh) reads `/gaffer:refresh-pr`'s verdict by these rules, and reports one it cannot read as a conflict it could not resolve.
 
 ## The findings line
 
@@ -63,4 +65,4 @@ The two failure directions are not equal in cost, and the rules above fail safe 
 ## Changing the schema
 
 - **Adding a field** needs no version bump. Document it in the table above; readers ignore it until they are taught it.
-- **A change a version-1 reader would misread** — renaming or removing a field, changing an outcome word, changing what the payload means — is version 2. Bump the number here and in every reader first, because a reader stops loudly on a version it does not know; then change the writers. The readers are the chain scripts of the repositories that consume this plugin, which track its `main`, so every reader is taught the new version and that change lands before the one that changes the writers; the four command prompts are the writers.
+- **A change a version-1 reader would misread** — renaming or removing a field, changing an outcome word, changing what the payload means — is version 2. Bump the number here and in every reader first, because a reader stops loudly on a version it does not know; then change the writers. The readers are the plugin's own `chain/chain.sh` and `chain/refresh-pr.sh`, run from a checkout of its `main`, so every reader is taught the new version and that change lands before the one that changes the writers; the five command prompts are the writers.
