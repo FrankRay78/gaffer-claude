@@ -1221,7 +1221,7 @@ ok "each record is dated, from when its stage started" \
 ok "no report text leaves the machine" '! grep -qE "\"result\":|sess-|feature/270-x" "$STUB_DIR/dispatched"'
 ok "the cost table is in the output, a row per stage and the Total" \
   '[ "$(row_names)" = "Build,Verify,Raise PR,Pre-review,Total" ] && [ "$(cost_cell Build 1)" = "1,000" ] && [ "$(cost_cell Total 2)" = "\$7.75" ]'
-ok "and the findings table" 'findings_row "Verify ¹" | grep -qF "| 0 | 2 | 3 | — | 2 | 3 |" && findings_row Pre-review | grep -qF "| 0 | 1 | 2 | 3 | 4 | 2 |"'
+ok "and the findings table" 'findings_row "Verify" | grep -qF "| 0 | 2 | 3 | — | 2 | 3 |" && findings_row Pre-review | grep -qF "| 0 | 1 | 2 | 3 | 4 | 2 |"'
 new_case
 all_ok; costs 1 1000 1.00; costs 3 300 0.25; costs 4 4000 4.00
 chain 270

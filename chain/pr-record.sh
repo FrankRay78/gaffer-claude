@@ -196,7 +196,7 @@ findings_rows_table() {
     "| --- | --- | --- | --- | --- | --- | --- |",
     (.[] | (.run | startswith("Review ")) as $round | (.run == "PR Review") as $first
       | (if $round then "new" else "" end) as $new
-      | "| \(.run)\(if .run == "Verify" then " ¹" else "" end) | \(.findings
+      | "| \(.run) | \(.findings
           | [ (.critical, .major, .minor, .mechanical | cell($new)),
               (.fixed | cell(if $round then "resolved" else "" end)),
               (.left | cell(if $first then "open" else "" end)) ]
@@ -207,8 +207,7 @@ findings_block() {
   local rows=$1
   printf '%s\n\n---\n\n' "$FINDINGS_MARKER"
   findings_rows_table <<<"$rows"
-  printf '\n¹ Verify rates on its own scale: Blocker is shown as Critical, Important as Major, Suggestion as Minor. It has no mechanical category.\n'
-  printf '\nCounts are each run'\''s own report. The same defect may appear in more than one row, so there is no total. `—` means the run did not look for that kind of item — verify has no mechanical category, and a review run without notes looks for no Minor or mechanical ones — which is not the same as `0`.\n'
+  printf '\nKey: `—` not looked for · `0` looked, none found\n'
   printf '\n%s\n%s\n-->\n' "$DATA_MARKER" "$(jq -c '{schema: 1, rows: .}' <<<"$rows")"
 }
 
