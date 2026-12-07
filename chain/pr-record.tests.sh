@@ -143,6 +143,9 @@ cells() {
   awk -F'|' -v r="$1" 'function t(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
     t($2) == r { print t($3) "/" t($4) "/" t($5) "/" t($6) "/" t($7) "/" t($8); exit }' <<<"$(block)"
 }
+# under_table — the non-blank lines between the findings table and its hidden JSON copy.
+under_table() { block | awk '/^<!-- pr-findings-data$/ { exit } seen && NF && !/^\|/ { print } /^\|/ { seen = 1 }'; }
+KEY='Key: `—` not looked for · `0` looked, none found'
 # data <jq filter> — the findings block's hidden JSON copy, filtered.
 data() { sed -n '/^<!-- pr-findings-data$/,/^-->$/p' "$STUB_DIR/body.md" | sed '1d;$d' | jq -c "$1"; }
 count() { grep -cF "$1" "$STUB_DIR/body.md"; }
@@ -203,15 +206,15 @@ chain_records; review_record; followup_record
 publish
 ok "exits 0 after one write" '[ "$RC" = 0 ] && [ "$(writes)" = 1 ]'
 ok "the findings table has Verify, Pre-review, PR Review and Review 1 rows, and no row for a stage that reviews nothing" \
-  '[ "$(rows "$(block)")" = "Verify ¹,Pre-review,PR Review,Review 1" ]'
+  '[ "$(rows "$(block)")" = "Verify,Pre-review,PR Review,Review 1" ]'
 ok "under the columns Run, Critical, Major, Minor, Mechanical, Fixed and Left" \
   'grep -qxF "| Run | Critical | Major | Minor | Mechanical | Fixed | Left |" "$STUB_DIR/body.md"'
-ok "verify's row has no mechanical category" '[ "$(cells "Verify ¹")" = "0/2/3/—/2/3" ]'
+ok "verify's row has no mechanical category" '[ "$(cells "Verify")" = "0/2/3/—/2/3" ]'
 ok "pre-review's row gives what it found, fixed and left" '[ "$(cells Pre-review)" = "0/1/2/3/4/2" ]'
 ok "the posted review's findings are all left open" '[ "$(cells "PR Review")" = "1/1/—/—/—/2 open" ]'
 ok "a follow-up round says what is new, resolved and left" '[ "$(cells "Review 1")" = "0/1 new/—/—/2 resolved/1" ]'
-ok "with the verify-scale footnote and the note on overlapping rows and the dash" \
-  'grep -q "^¹ .*Blocker.*Critical.*Important.*Major.*Suggestion.*Minor" "$STUB_DIR/body.md" && grep -q "same defect may appear in more than one row" "$STUB_DIR/body.md"'
+ok "followed by the one-line key and nothing else" '[ "$(under_table)" = "$KEY" ]'
+ok "with no footnote marker anywhere in the table" '! block | grep -q "¹"'
 ok "the JSON copy carries the same rows, with the counts as numbers and nulls" \
   '[ "$(data "[.rows[].run]")" = "[\"Verify\",\"Pre-review\",\"PR Review\",\"Review 1\"]" ] && [ "$(data ".rows[0].findings")" = "{\"critical\":0,\"major\":2,\"minor\":3,\"mechanical\":null,\"fixed\":2,\"left\":3}" ] && [ "$(data ".rows[3].findings.fixed")" = 2 ]'
 ok "the cost table follows, with a row for every chain stage, PR Review and Review 1" \
@@ -226,7 +229,7 @@ made early --run Verify --result a.json --at 2026-12-04T09:00:00Z --findings "$(
 made mid --run 'PR Review' --result a.json --at 2026-12-04T12:00:00Z --findings "$(f 0 0 n n n 0)"
 kept 1 late; kept 2 mid; kept 3 early
 publish
-ok "ordered by when each ran, not by when it was kept" '[ "$(rows "$(block)")" = "Verify ¹,PR Review,Verify ¹" ] && [ "$(data ".rows[0].findings.critical")" = 1 ]'
+ok "ordered by when each ran, not by when it was kept" '[ "$(rows "$(block)")" = "Verify,PR Review,Verify" ] && [ "$(data ".rows[0].findings.critical")" = 1 ]'
 ok "and the cost rows with them" '[ "$(rows "$(costs_block)")" = "Verify,PR Review,Verify,Total" ]'
 ok "a count of nought is a nought" '[ "$(cells "PR Review")" = "0/0/—/—/—/0" ]'
 
@@ -244,7 +247,7 @@ publish
 ok "the run whose report gave no counts has a row saying unknown" '[ "$RC" = 0 ] && [ "$(cells "PR Review")" = "unknown/unknown/unknown/unknown/unknown/unknown" ]'
 ok "and the JSON says the same" '[ "$(data ".rows[] | select(.run == \"PR Review\") | [.findings[]] | unique")" = "[\"unknown\"]" ]'
 ok "one unreadable or missing count is unknown on its own, beside a nought and a not looked for" \
-  '[ "$(cells "Verify ¹")" = "0/unknown/unknown/—/0/unknown" ] && [ "$(data ".rows[0].findings")" = "{\"critical\":0,\"major\":\"unknown\",\"minor\":\"unknown\",\"mechanical\":null,\"fixed\":0,\"left\":\"unknown\"}" ]'
+  '[ "$(cells "Verify")" = "0/unknown/unknown/—/0/unknown" ] && [ "$(data ".rows[0].findings")" = "{\"critical\":0,\"major\":\"unknown\",\"minor\":\"unknown\",\"mechanical\":null,\"fixed\":0,\"left\":\"unknown\"}" ]'
 ok "a run with no reply has unknown costs too" '[ "$(cells Pre-review)" = "unknown/unknown/unknown/unknown/unknown/unknown" ] && grep -qxF "| Pre-review | unknown | unknown |" "$STUB_DIR/body.md"'
 new_case
 made pr --run 'PR Review' --result nowhere.json --findings-from-report
@@ -283,7 +286,7 @@ new_case
 chain_records; review_record
 publish
 ok "both tables are written, as for a merged one: publishing asks nothing about the merge" \
-  '[ "$RC" = 0 ] && [ "$(rows "$(block)")" = "Verify ¹,Pre-review,PR Review" ] && [ "$(rows "$(costs_block)")" = "Build,Verify,Raise PR,Pre-review,PR Review,Total" ] && ! grep -qE "merged|state" "$STUB_DIR/gh-log"'
+  '[ "$RC" = 0 ] && [ "$(rows "$(block)")" = "Verify,Pre-review,PR Review" ] && [ "$(rows "$(costs_block)")" = "Build,Verify,Raise PR,Pre-review,PR Review,Total" ] && ! grep -qE "merged|state" "$STUB_DIR/gh-log"'
 
 echo "A close that finds no records leaves the description unchanged:"
 new_case
@@ -314,14 +317,22 @@ result live.json 77 0.77
 (cd "$STUB_DIR" && PATH="$SB/bin:$PATH" bash "$FOOTER" "$PR" --row Live live.json </dev/null >/dev/null 2>&1)
 OUTPUT=$(now)
 ok "a row added live after publishing goes in the footer, the findings block untouched" \
-  '[ "$(rows "$(costs_block)")" = "PR Review,Review 1,Build,Verify,Raise PR,Pre-review,Live,Total" ] && [ "$(rows "$(block)")" = "Verify ¹,Pre-review" ]'
+  '[ "$(rows "$(costs_block)")" = "PR Review,Review 1,Build,Verify,Raise PR,Pre-review,Live,Total" ] && [ "$(rows "$(block)")" = "Verify,Pre-review" ]'
 review_record
 publish
 ok "one findings table and one cost table, holding every run recorded and only those" \
-  '[ "$RC" = 0 ] && [ "$(count "<!-- pr-findings -->")" = 1 ] && [ "$(count "<!-- pr-cost-footer -->")" = 1 ] && [ "$(rows "$(block)")" = "Verify ¹,Pre-review,PR Review" ] && [ "$(rows "$(costs_block)")" = "Build,Verify,Raise PR,Pre-review,PR Review,Total" ] && [ "$(above)" = "Closes #7." ]'
+  '[ "$RC" = 0 ] && [ "$(count "<!-- pr-findings -->")" = 1 ] && [ "$(count "<!-- pr-cost-footer -->")" = 1 ] && [ "$(rows "$(block)")" = "Verify,Pre-review,PR Review" ] && [ "$(rows "$(costs_block)")" = "Build,Verify,Raise PR,Pre-review,PR Review,Total" ] && [ "$(above)" = "Closes #7." ]'
 first="$(now)"
 publish
 ok "closing again with the same records writes the same description" '[ "$RC" = 0 ] && [ "$(now)" = "$first" ]'
+
+echo "A pull request reviewed only in CI has the same columns and key:"
+new_case
+review_record
+publish
+ok "one PR Review row, under the seven columns" \
+  '[ "$RC" = 0 ] && [ "$(rows "$(block)")" = "PR Review" ] && block | grep -qxF "| Run | Critical | Major | Minor | Mechanical | Fixed | Left |"'
+ok "followed by the one-line key and no footnote" '[ "$(under_table)" = "$KEY" ] && ! block | grep -q "¹"'
 
 echo "A description's own fences and quoted markers are left alone:"
 new_case
@@ -342,7 +353,7 @@ made other --run 'PR Review' --result a.json --findings null
 mkdir -p "$STUB_DIR/runs/500"; (cd "$STUB_DIR" && bash "$SCRIPT" bundle 6 other > runs/500/record-500-1.json); artifact 500
 publish
 ok "the others are published, and the output names both" \
-  '[ "$RC" = 0 ] && [ "$(rows "$(block)")" = "Verify ¹,Pre-review" ] && [ "$(grep -c "skipped" <<<"$OUTPUT")" = 2 ]'
+  '[ "$RC" = 0 ] && [ "$(rows "$(block)")" = "Verify,Pre-review" ] && [ "$(grep -c "skipped" <<<"$OUTPUT")" = 2 ]'
 
 new_case
 mkdir -p "$STUB_DIR/runs/400"; printf 'not json\n' > "$STUB_DIR/runs/400/record-400-1.json"; artifact 400
@@ -397,18 +408,18 @@ made rf --run Refresh --result refresh.json --at 2026-12-04T20:00:00Z --no-findi
 kept 9 rf
 publish
 ok "it is accepted, and shown as Refresh in the cost table" '[ "$RC" = 0 ] && grep -qxF "| Refresh | 100 | \$0.25 |" "$STUB_DIR/body.md"'
-ok "and not in the findings table, since it reviews nothing" '[ "$(rows "$(block)")" = "Verify ¹,Pre-review" ]'
+ok "and not in the findings table, since it reviews nothing" '[ "$(rows "$(block)")" = "Verify,Pre-review" ]'
 
 echo "The findings table can be printed without a pull request:"
 new_case
 chain_records
 run findings-table r1 r2 r3 r4
-ok "the review rows, and nothing reaches GitHub" '[ "$RC" = 0 ] && [ "$(rows "$OUTPUT")" = "Verify ¹,Pre-review" ] && [ ! -f "$STUB_DIR/gh-log" ]'
+ok "the review rows, and nothing reaches GitHub" '[ "$RC" = 0 ] && [ "$(rows "$OUTPUT")" = "Verify,Pre-review" ] && [ ! -f "$STUB_DIR/gh-log" ]'
 run findings-table r1 r3
 ok "runs that review nothing print no table" '[ "$RC" = 0 ] && [ -z "$OUTPUT" ]'
 made skipped --run Verify --result verify.json --findings "$(f n n n n n n)"
 run findings-table skipped
-ok "a review run that looked for nothing still has its row" '[ "$RC" = 0 ] && grep -qxF "| Verify ¹ | — | — | — | — | — | — |" <<<"$OUTPUT"'
+ok "a review run that looked for nothing still has its row" '[ "$RC" = 0 ] && grep -qxF "| Verify | — | — | — | — | — | — |" <<<"$OUTPUT"'
 
 echo ""
 echo "RESULT: $pass passed, $fail failed"
