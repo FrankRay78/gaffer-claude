@@ -51,10 +51,36 @@ Every automated review run on a pull request leaves a record of what it found an
 
 **Publishing** is a workflow that runs when the pull request closes, so it needs no build machine. Merged or not, a pull request that is not from a fork gains two blocks at the end of its description, save one closed unmerged while it conflicts with `main` (*Installing it in a repository*, below):
 
-- **The findings table** — a `<!-- pr-findings -->` marker, a horizontal rule, then `Run | Critical | Major | Minor | Mechanical | Fixed | Left`, a row for each review run in the order the runs happened, a repeated run a row of its own. `—` is not looked for, which is not `0`; `unknown` is a count that could not be read. Verify's Blocker, Important and Suggestion are shown as Critical, Major and Minor. There is no total, since a defect may appear in several rows. A hidden `<!-- pr-findings-data` comment holds the same rows as JSON, `{"schema": 1, "rows": [{"run", "at", "commit", "findings"}]}`, with `null` for not looked for and `"unknown"` for unreadable.
+- **The findings table** — a `<!-- pr-findings -->` marker, a horizontal rule, then `Run | Critical | Major | Minor | Mechanical | Fixed | Left`, a row for each review run in the order the runs happened, a repeated run a row of its own, and one line under it: ``Key: `—` not looked for · `0` looked, none found``. The columns are the same whatever the rows, and *Reading the findings table*, below, says what each cell means; the table does not link to it. A hidden `<!-- pr-findings-data` comment holds the same rows as JSON, `{"schema": 1, "rows": [{"run", "at", "commit", "findings"}]}`, with `null` for not looked for and `"unknown"` for unreadable.
 - **The cost table** (*The cost footer*, below), a row for each run that recorded a cost.
 
 Reopening does nothing, so the published tables stay while the pull request is open again. A later close that finds records removes both blocks and rebuilds them from the records alone, which loses cost rows written into the footer by other means. A close that finds no records changes nothing. A record lost before the close leaves its run unknown or without a row: artifacts last at most 90 days on a public repository.
+
+### Reading the findings table
+
+Each row is one run's own report of what it found, in the run's own terms. A cell holds one of three things:
+
+- **A number** — the run looked for that kind of item and counted this many. `0` means it looked and found none.
+- **`—`** — the run did not look for that kind of item, which is not the same as `0`: it says nothing about whether there are any.
+- **`unknown`** — the run should have given a count and it could not be read: its report ended without a readable one, the run failed, or its record was lost. A row of `unknown` is a run whose report gave no counts at all.
+
+**What the columns count.** Critical and Major are findings of each severity. Minor and Mechanical are notes: observations below a finding, split into those needing a judgement call and mechanical ones. Fixed is the items the run fixed and committed, and Left the items it counted and did not fix.
+
+**Verify rates on its own scale.** Its Blocker is shown as Critical, Important as Major, and Suggestion as Minor.
+
+**Each row's own wording.** The `PR Review` row says `open` after a Left count above nought, as every item it counts is left on the pull request for the author. A follow-up round, `Review 1` onwards, says `new` after a Critical or Major count above nought, since it counts only the findings new in that round; `resolved` after Fixed, the earlier findings that round recorded fixed or justified and accepted; and its Left is every finding still open after it, new ones included.
+
+**Which `—` cells come from the type of run**, and are `—` on every pull request:
+
+- **Fixed on `PR Review`** — a review posts findings and fixes nothing.
+- **Mechanical on `Verify` and every follow-up round** — verify has no mechanical category, and a follow-up round does not split its notes into Minor and mechanical.
+
+**Which `—` cells come from a choice**, and so do not mean there are none:
+
+- **Minor and Mechanical on `PR Review`, and Minor on a follow-up round**, when the run was started without `--with-notes`: it looked for no notes. The chain's `Pre-review` always passes it; this repository's review workflows do not.
+- **Every cell on `Verify`**, when none of its reviewers ran, as where the repository's conventions give a branch's diff no code review.
+
+**There is no total.** The rows overlap: pre-review can find again what verify left, and the posted review what pre-review left, so the same defect may appear in more than one row and a sum would count it twice.
 
 ### Installing it in a repository
 
