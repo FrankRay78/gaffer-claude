@@ -91,6 +91,10 @@ for bad in 'del(.repo) | .schema = 1' '.records[0].run = "Deploy"' '.records[0].
   ok "refused: $bad" '[ "$RC" != 0 ] && [ -n "$OUTPUT" ] && [ ! -e "$ROOT/records" ]'
 done
 new_case
+printf '{"schema": 1, "pr": 5, "records": [{"run": "Verify", "at": "2026-12-07T10:00:00Z", "commit": null, "cost": null}]}\n' > "$ROOT/bad.json"
+run store bad.json
+ok "refused: a schema 1 bundle the shape check keeps" '[ "$RC" != 0 ] && bash "$HERE/pr-record.sh" check "$ROOT/bad.json" && [ ! -e "$ROOT/records" ]'
+new_case
 bundle o/r 5 "$(rec Verify 2026-12-07T10:00:00Z 1 m high)"
 sed 's/"pr":5,/"pr":5.0,/' "$ROOT/bundle.json" > "$ROOT/bad.json"
 run store bad.json
@@ -193,9 +197,21 @@ cp "$ROOT/$one" "$ROOT/records/o/r/7/copy.json"; refused_build "a record kept tw
 cp "$ROOT/$one" "$ROOT/records/o/r/stray.json"; refused_build "a file outside a pull request's directory" records/o/r/stray.json; rm "$ROOT/records/o/r/stray.json"
 printf 'x\n' > "$ROOT/records/o/r/7/notes.txt"; refused_build "a file that is not .json" notes.txt; rm "$ROOT/records/o/r/7/notes.txt"
 mkdir -p "$ROOT/records/o/r/7/sub" && cp "$ROOT/$one" "$ROOT/records/o/r/7/sub/"; refused_build "a file below a pull request's directory" records/o/r/7/sub; rm -r "$ROOT/records/o/r/7/sub"
+cp "$ROOT/$one" "$ROOT/records/o/r/7/.hidden.json"; refused_build "a hidden file" records/o/r/7/.hidden.json; rm "$ROOT/records/o/r/7/.hidden.json"
 mkdir "$ROOT/records/o/r/11"; refused_build "a pull request's directory with no record" records/o/r/11; rmdir "$ROOT/records/o/r/11"
 run build
 ok "and with each put right it builds again" '[ "$RC" = 0 ]'
+
+echo "Pull requests of the same number in two repositories are two rows:"
+new_case
+bundle o/r 4 "$(rec Build 2026-12-01T10:00:00Z 1 m high)" "$(closed 2026-12-02T09:00:00Z true 'In r' 1 0 0 0 0 0)"
+bash "$SCRIPT" store "$ROOT/bundle.json" "$ROOT" >/dev/null
+bundle p/s 4 "$(rec Build 2026-12-01T10:00:00Z 2 m high)" "$(closed 2026-12-02T09:00:00Z true 'In s' 3 0 0 0 0 0)"
+bash "$SCRIPT" store "$ROOT/bundle.json" "$ROOT" >/dev/null
+run build
+ok "each with its own link, title, lines and cost" \
+  '[ "$RC" = 0 ] && grep -qF "| [r#4](https://github.com/o/r/pull/4) | In r | 2026-12-02 | 1 |" "$ROOT/out/costs.md" && grep -qF "| [s#4](https://github.com/p/s/pull/4) | In s | 2026-12-02 | 3 |" "$ROOT/out/costs.md" && [ "$(row "r#4" | sed "s|https://github.com/o/r/pull/4||" | cut -d/ -f9)" = "\$1.00" ] && [ "$(row "s#4" | sed "s|https://github.com/p/s/pull/4||" | cut -d/ -f9)" = "\$2.00" ]'
+ok "and records.jsonl keeps them apart" '[ "$(jq -r "\"\(.repo)#\(.pr) \(.run)\"" "$ROOT/out/records.jsonl" | paste -sd,)" = "o/r#4 Build,o/r#4 Closed,p/s#4 Build,p/s#4 Closed" ]'
 
 echo "Costs are shown as they can be read, and text as it can be shown:"
 new_case

@@ -151,7 +151,7 @@ build() {
   # Each pull request's records are checked as one bundle, and a refused one file by file, to name
   # the file at fault.
   if [ -d "$root/records" ]; then
-    stray=$(cd "$root" && find records -mindepth 1 ! -type d \( -empty -o ! -name '*.json' -o ! -path 'records/*/*/*/*' -o -path 'records/*/*/*/*/*' \) | sort | head -1)
+    stray=$(cd "$root" && find records -mindepth 1 ! -type d \( -empty -o -name '.*' -o ! -name '*.json' -o ! -path 'records/*/*/*/*' -o -path 'records/*/*/*/*/*' \) | sort | head -1)
     [ -z "$stray" ] || die "$stray is not a record file at records/<owner>/<repo>/<pr>/<name>.json; out/ is unchanged."
   fi
   local dir repo pr file dupe
