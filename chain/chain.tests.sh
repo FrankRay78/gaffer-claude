@@ -69,7 +69,9 @@ STUB
 # pr-body.md, read by `gh pr view` and replaced by `gh pr edit --body-file`. `gh workflow run` keeps
 # the record it was sent in `dispatched`. A lookup the case gave no file for fails. One log line per
 # call to gh-log, so a case can show that nothing reached GitHub. A gh-fail-dispatch file refuses the
-# dispatch, as GitHub does for a repository with no such workflow; any other call fails.
+# dispatch, as GitHub does for a repository with no such workflow. Main's settings, read through the
+# API, are main-settings, or not found where there is none, in a repository that is there; a
+# gh-fail-settings file fails the read. Any other call fails.
 cat > "$SB/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 { for a in "$@"; do printf '%s|' "$a"; done; printf '\n'; } >> "$STUB_DIR/gh-log"
@@ -81,6 +83,11 @@ case "$1 $2" in
     if [ "$(opt --json)" = url ]; then cat "$STUB_DIR/branch-pr" 2>/dev/null
     else jq -n --rawfile b "$STUB_DIR/pr-body.md" '{body: $b}'; fi ;;
   "pr edit") cp "$(opt --body-file)" "$STUB_DIR/pr-body.md" ;;
+  "api repos/o/r") echo '{}' ;;
+  "api repos/o/r/contents/.gaffer/chain.json?ref=main")
+    [ -f "$STUB_DIR/gh-fail-settings" ] && { echo "gh: HTTP 502" >&2; exit 1; }
+    [ -f "$STUB_DIR/main-settings" ] || { echo '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    cat "$STUB_DIR/main-settings" ;;
   "workflow run")
     [ -f "$STUB_DIR/gh-fail-dispatch" ] && { printf 'HTTP 404: workflow gaffer-record.yml not found\non the default branch\n' >&2; exit 1; }
     for a in "$@"; do case $a in record=*) printf '%s' "${a#record=}" > "$STUB_DIR/dispatched" ;; esac; done ;;
@@ -1250,6 +1257,64 @@ ok "one line says the records were not kept, with GitHub's reason" \
   '[ "$(grep -c "not kept" <<<"$OUTPUT")" = 1 ] && grep -q "^chain: .*not kept.*gaffer-record.yml not found on the default branch" <<<"$OUTPUT"'
 ok "both tables are printed" '[ "$(cost_cell Total 1)" = "7,300" ] && findings_row Pre-review | grep -qF "| 4 | 2 |"'
 ok "and nothing is written to the description" 'untouched'
+
+echo "Where main names a stats repository, the records go there instead, as schema 2:"
+new_case
+all_counted
+printf '{"stats": {"repo": "FrankRay78/NetPace-stats"}}\n' > "$STUB_DIR/main-settings"
+chain 270
+ok "exits 0, the closing line naming the pull request" '[ "$RC" = 0 ] && [ "$(last_line)" = "chain: done — https://github.com/o/r/pull/9" ]'
+ok "one dispatch, to the stats repository's gaffer-record.yml, and none to origin's" \
+  '[ "$(dispatches)" = 1 ] && grep -q "^workflow|run|gaffer-record.yml|--repo|FrankRay78/NetPace-stats|-f|pr=9|-f|record=" "$STUB_DIR/gh-log"'
+ok "a schema 2 bundle naming origin's repository and the pull request, which passes the shape check" \
+  '[ "$(sent "[.schema, .repo, .pr]")" = "[2,\"o/r\",9]" ] && bash "$HERE/pr-record.sh" check "$STUB_DIR/dispatched" >/dev/null'
+ok "each stage's record names the model and effort it was configured with, and the variant control" \
+  '[ "$(sent "[.records[] | \"\\(.run) \\(.model) \\(.effort) \\(.variant)\"]")" = "[\"Build $DEFAULT_BUILD control\",\"Verify $DEFAULT_VERIFY control\",\"Raise PR $DEFAULT_RAISE_PR control\",\"Pre-review $DEFAULT_PRE_REVIEW control\"]" ]'
+ok "and carries the cost and counts as before" \
+  '[ "$(sent "[.records[].cost.total_cost_usd * 100]")" = "[100,250,25,400]" ] && [ "$(sent ".records[1].findings")" = "$VERIFY_FOUND" ]'
+ok "one line says where they went" 'grep -qx "chain: sent the records of https://github.com/o/r/pull/9 to FrankRay78/NetPace-stats." <<<"$OUTPUT"'
+ok "the findings table is printed as before" 'findings_row Pre-review | grep -qF "| 0 | 1 | 2 | 3 | 4 | 2 |"'
+new_case
+all_counted
+printf '{"clone": "~/x"}\n' > "$STUB_DIR/main-settings"
+chain 270
+ok "main's settings with no stats entry: the dispatch to origin's record workflow, schema 1" \
+  '[ "$(dispatches)" = 1 ] && grep -q "^workflow|run|gaffer-record.yml|--repo|o/r|" "$STUB_DIR/gh-log" && [ "$(sent .schema)" = 1 ]'
+ok "and its line says they are published when the pull request closes" \
+  'grep -qx "chain: sent the records of https://github.com/o/r/pull/9 to gaffer-record.yml; they are published when it closes." <<<"$OUTPUT"'
+for entry in '{"stats": {}}' '{"stats": "FrankRay78/NetPace-stats"}' '{"stats": {"repo": "not a repo"}}'; do
+  new_case
+  all_counted
+  printf '%s\n' "$entry" > "$STUB_DIR/main-settings"
+  chain 270
+  ok "a stats entry naming no repository, $entry: no dispatch, and one line giving the reason" \
+    '[ "$RC" = 0 ] && [ "$(dispatches)" = 0 ] && [ "$(grep -c "not kept" <<<"$OUTPUT")" = 1 ] && grep -q "^chain: .*not kept.*pr-record: main.s .gaffer/chain.json in o/r" <<<"$OUTPUT" && untouched'
+done
+new_case
+all_counted
+printf '{"stats": {"repo": "FrankRay78/NetPace-stats"}}\n' > "$STUB_DIR/main-settings"
+CHAIN_MODEL=test-model chain 270
+ok "the records name the model a stage ran on, an override included" \
+  '[ "$(sent "[.records[].model] | unique")" = "[\"test-model\"]" ]'
+new_case
+all_counted
+printf '{"stats": {"repo": "FrankRay78/NetPace-stats"}}\n' > "$STUB_DIR/main-settings"
+CHAIN_MODEL="claude+opus" chain 270
+ok "a model name a schema 2 record cannot hold: no dispatch, and one line naming it" \
+  '[ "$RC" = 0 ] && [ "$(dispatches)" = 0 ] && grep -q "^chain: .*not kept.*schema 2 record.*could not be made: pr-record: .claude+opus. is not a model name" <<<"$OUTPUT"'
+new_case
+all_counted
+touch "$STUB_DIR/gh-fail-settings"
+chain 270
+ok "main's settings that cannot be read: no dispatch, one line giving gh's reason, and the run's outcome unchanged" \
+  '[ "$RC" = 0 ] && [ "$(dispatches)" = 0 ] && [ "$(grep -c "not kept" <<<"$OUTPUT")" = 1 ] && grep -q "^chain: .*not kept.*HTTP 502" <<<"$OUTPUT" && [ "$(last_line)" = "chain: done — https://github.com/o/r/pull/9" ] && untouched'
+new_case
+all_counted
+printf '{"stats": {"repo": "FrankRay78/NetPace-stats"}}\n' > "$STUB_DIR/main-settings"
+touch "$STUB_DIR/gh-fail-dispatch"
+chain 270
+ok "a dispatch the stats repository refuses: one line saying so, and the outcome unchanged" \
+  '[ "$RC" = 0 ] && [ "$(grep -c "not kept" <<<"$OUTPUT")" = 1 ] && grep -q "^chain: .*not kept.*FrankRay78/NetPace-stats" <<<"$OUTPUT" && [ "$(dispatches)" = 1 ] && ! grep -q "^workflow|run|.*|--repo|o/r|" "$STUB_DIR/gh-log"'
 
 # SCENARIO: Chain fails before a pull request exists
 echo "A chain that stops before a pull request exists prints the tables and sends nothing:"
