@@ -1,0 +1,80 @@
+name: Gaffer Record
+
+# Keeps the records a source repository ships here, and rebuilds out/ from every record kept
+# (gaffer's docs/chain.md → Setting up a stats repository). A source repository's shipping job, or
+# the chain, dispatches this workflow by this file's name with a schema 2 bundle. Each record is
+# written to records/<owner>/<repo>/<pr>/ by gaffer's chain/stats.sh, a record already kept is left
+# alone, and out/ is rebuilt and committed in this same job: a commit pushed with GITHUB_TOKEN
+# starts no other workflow, so no push-triggered rebuild would ever run.
+#
+# One concurrency group, shared with gaffer-rebuild.yml, with every pending run kept in its queue
+# (`queue: max`), so commits land one at a time and no dispatched record is dropped.
+
+run-name: Gaffer record for PR ${{ inputs.pr }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: The pull request number
+        required: true
+        type: string
+      record:
+        description: The schema 2 record bundle gaffer's chain/pr-record.sh made
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: gaffer-stats
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the stats repository
+        uses: actions/checkout@v4
+
+      - name: Load gaffer from its main
+        run: |
+          set -euo pipefail
+          git clone -q --depth 1 --branch main https://github.com/FrankRay78/gaffer-claude.git "$RUNNER_TEMP/gaffer"
+          echo "gaffer $(git -C "$RUNNER_TEMP/gaffer" rev-parse HEAD)"
+
+      # The inputs come through the environment, never interpolated into the script.
+      - name: Check and store the record
+        env:
+          PR_NUMBER: ${{ inputs.pr }}
+          RECORD: ${{ inputs.record }}
+        run: |
+          set -euo pipefail
+          file="$RUNNER_TEMP/record.json"
+          printf '%s' "$RECORD" > "$file"
+          bash "$RUNNER_TEMP/gaffer/chain/pr-record.sh" check "$file"
+          [ "$(jq -r .pr "$file")" = "$PR_NUMBER" ] \
+            || { echo "::error::The record is not for pull request $PR_NUMBER."; exit 1; }
+          bash "$RUNNER_TEMP/gaffer/chain/stats.sh" store "$file" .
+
+      - name: Rebuild out/
+        run: bash "$RUNNER_TEMP/gaffer/chain/stats.sh" build .
+
+      - name: Commit
+        env:
+          PR_NUMBER: ${{ inputs.pr }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A records out
+          if git diff --cached --quiet; then
+            echo "Every record was already kept; nothing to commit."
+            exit 0
+          fi
+          git commit -q -m "Record $(jq -r .repo "$RUNNER_TEMP/record.json")#$PR_NUMBER"
+          git push -q origin HEAD

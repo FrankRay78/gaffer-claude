@@ -72,12 +72,12 @@ The three that run Claude pin `anthropics/claude-code-action` to a full commit, 
 commands/         the slash commands, one markdown file each
 skills/           tracker/SKILL.md, the one skill: how each tracker operation is carried out, and the matrix that keeps its calls there
 hooks/            hooks.json, no-chmod.sh and its test matrix
-chain/            chain.sh, chain-next.sh, refresh-pr.sh, stage-flags.sh, pr-cost-footer.sh, pr-record.sh and their test matrices, and verdict.sh, which chain.sh and refresh-pr.sh read a verdict with
+chain/            chain.sh, chain-next.sh, refresh-pr.sh, stage-flags.sh, pr-cost-footer.sh, pr-record.sh, stats.sh and their test matrices, and verdict.sh, which chain.sh and refresh-pr.sh read a verdict with
 init/             setup.sh and its test matrix
 defaults/         the CONVENTIONS.md and REVIEW.md the commands run on when a repository says nothing, and chain.json, every unattended stage's model and effort
-templates/        copyable starting points for a repository's own two files
+templates/        copyable starting points for a repository's own two files; stats-repo/, the two workflows a stats repository copies
 docs/             the guides
-.github/          workflows/, this repository's own CI (it ships to no consuming repository); scripts/, the scripts a workflow runs and their test matrices; the ruleset-*.json files
+.github/          workflows/, this repository's own CI, and ship-record.yml, the one workflow a consuming repository calls; scripts/, the scripts a workflow runs and their test matrices; the ruleset-*.json files
 ```
 
 Commands are kept as `commands/*.md` rather than skills: each is a workflow a person invokes by name, with no supporting files, and the move from a repository's `.claude/commands/` was a move, not a rewrite. The tracker is the one skill, because commands load it; a person may also invoke it, as `/gaffer:tracker <operation>`.
