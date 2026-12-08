@@ -8,7 +8,8 @@
 # holds one pull request's description in body.md, lists the artifacts in artifacts.json, "downloads"
 # a run's artifact by copying runs/<id>/, and applies a `gh pr edit` write to body.md. For `close`
 # it answers with pull.json, files.json and settings.json, whose absence is GitHub's Not Found, or
-# with no-main its answer for a missing branch. A gh-fail-list, gh-fail-download, gh-fail-view,
+# with no-main its answer for a missing branch, or with no-repo its answer for a repository it
+# cannot find. A gh-fail-list, gh-fail-download, gh-fail-view,
 # gh-fail-edit, gh-fail-pull, gh-fail-files or gh-fail-settings file fails that one call.
 #
 #   Usage:  bash chain/pr-record.tests.sh
@@ -39,6 +40,9 @@ case "$1 $2" in
         jq -c "$(opt --jq)" "$STUB_DIR/files.json" ;;
       *) echo "stub gh: unexpected path: $3" >&2; exit 1 ;;
     esac ;;
+  "api repos/o/r")
+    [ -f "$STUB_DIR/no-repo" ] && { echo '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    echo '{}' ;;
   "api repos/o/r/pulls/5")
     [ -f "$STUB_DIR/gh-fail-pull" ] && { echo "gh: HTTP 502" >&2; exit 1; }
     if [ -n "$(opt --jq)" ]; then jq -c "$(opt --jq)" "$STUB_DIR/pull.json"; else cat "$STUB_DIR/pull.json"; fi ;;
@@ -665,14 +669,21 @@ ok "with no stats entry nothing is printed, and that is no failure" '[ "$RC" = 0
 rm "$STUB_DIR/settings.json"
 run stats-repo o/r
 ok "and so with no settings file on main" '[ "$RC" = 0 ] && [ -z "$OUTPUT" ]'
-for bad in '{"stats": {"repo": "no-owner"}}' '{"stats": "o/stats"}' '{"stats": {"lines": {}}}' 'not json'; do
+for bad in '{"stats": {"repo": "no-owner"}}' '{"stats": {"repo": ""}}' '{"stats": "o/stats"}' '{"stats": {"lines": {}}}' 'not json'; do
   printf '%s\n' "$bad" > "$STUB_DIR/settings.json"
   run stats-repo o/r
   ok "a stats entry that names no repository is refused, printing none: $bad" '[ "$RC" != 0 ] && grep -q "^pr-record: " <<<"$OUTPUT" && ! grep -qv "^pr-record: \|^usage\|^ " <<<"$OUTPUT"'
 done
-rm "$STUB_DIR/settings.json"; touch "$STUB_DIR/gh-fail-settings"
-run stats-repo o/r
-ok "a settings file that cannot be read is a failure, not an absent entry" '[ "$RC" != 0 ] && grep -q "^pr-record: " <<<"$OUTPUT"'
+ok "and a file that is not JSON is called that" 'grep -qF "is not a JSON object" <<<"$OUTPUT"'
+rm "$STUB_DIR/settings.json"
+for fault in gh-fail-settings no-main no-repo; do
+  touch "$STUB_DIR/$fault"
+  run stats-repo o/r
+  ok "$fault: a failure, not an absent entry" '[ "$RC" != 0 ] && grep -q "^pr-record: " <<<"$OUTPUT" && [ -z "$(grep -v "^pr-record: \|^gh: " <<<"$OUTPUT")" ]'
+  rm "$STUB_DIR/$fault"
+done
+refused "stats-repo with no repository" stats-repo
+refused "ship with no bundle" ship FrankRay78/NetPace-stats
 run stats-repo not-a-repo
 ok "a repository that is not owner/name is refused" '[ "$RC" != 0 ] && grep -q "^pr-record: " <<<"$OUTPUT"'
 
@@ -683,12 +694,12 @@ made rec --run Verify --result a.json --at 2026-12-04T11:00:00Z --findings "$(f 
 (cd "$STUB_DIR" && bash "$SCRIPT" bundle --repo o/r 5 rec </dev/null > b2.json)
 run ship FrankRay78/NetPace-stats b2.json
 ok "the dispatch names gaffer-record.yml in the stats repository" '[ "$RC" = 0 ] && grep -qF "workflow|run|gaffer-record.yml|--repo|FrankRay78/NetPace-stats|" "$STUB_DIR/gh-log"'
-ok "with the pull request number and the bundle as its inputs" '[ "$(head -1 "$STUB_DIR/dispatched")" = "pr=5" ] && [ "$(sed -n "2p" "$STUB_DIR/dispatched" | sed "s/^record=//" | jq -c .)" = "$(jq -c . "$STUB_DIR/b2.json")" ]'
+ok "with the pull request number and the bundle as its inputs" '[ "$(head -1 "$STUB_DIR/dispatched")" = "pr=5" ] && [ "$(sed -n "2s/^record=//p" "$STUB_DIR/dispatched" | jq -c .)" = "$(jq -c . "$STUB_DIR/b2.json")" ]'
 (cd "$STUB_DIR" && bash "$SCRIPT" bundle 5 rec </dev/null > b1.json)
 rm -f "$STUB_DIR/gh-log"
-for case in "a schema 1 bundle:b1.json" "a file that is no bundle:a.json" "a missing file:nothing.json"; do
-  run ship FrankRay78/NetPace-stats "${case#*:}"
-  ok "${case%%:*} is refused, and nothing is dispatched" '[ "$RC" != 0 ] && grep -q "^pr-record: " <<<"$OUTPUT" && ! grep -q "^workflow|" "$STUB_DIR/gh-log" 2>/dev/null'
+for refused in "a schema 1 bundle:b1.json" "a file that is no bundle:a.json" "a missing file:nothing.json"; do
+  run ship FrankRay78/NetPace-stats "${refused#*:}"
+  ok "${refused%%:*} is refused, and nothing is dispatched" '[ "$RC" != 0 ] && grep -q "^pr-record: " <<<"$OUTPUT" && ! grep -q "^workflow|" "$STUB_DIR/gh-log" 2>/dev/null'
 done
 run ship no-owner b2.json
 ok "a stats repository that is not owner/name is refused" '[ "$RC" != 0 ] && ! grep -q "^workflow|" "$STUB_DIR/gh-log" 2>/dev/null'

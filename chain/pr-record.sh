@@ -220,13 +220,14 @@ GLOB_REGEX='
 
 # main_settings <owner>/<name> — that repository's .gaffer/chain.json as main holds it, read through
 # the API so nothing is checked out; {} where main has no such file. Fails on any other error,
-# printing gh's, and on a file that is not one JSON object. GitHub answers Not Found both for no
-# file and for no main branch; only the first is {}.
+# printing gh's, and on a file that is not one JSON object. GitHub answers 404 for no file, for no
+# main branch and for a repository it cannot find; only the first is {}.
 main_settings() {
   local err out
   err=$(mktemp)
   if ! out=$(gh api "repos/$1/contents/.gaffer/chain.json?ref=main" -H "Accept: application/vnd.github.raw" </dev/null 2>"$err"); then
-    if grep -qF '(HTTP 404)' "$err" && jq -e '.message == "Not Found"' <<<"$out" >/dev/null 2>&1; then
+    if grep -qF '(HTTP 404)' "$err" && jq -e '.message == "Not Found"' <<<"$out" >/dev/null 2>&1 \
+      && gh api "repos/$1" --silent </dev/null >/dev/null 2>"$err"; then
       out='{}'
     else
       cat "$err" >&2
@@ -235,7 +236,8 @@ main_settings() {
     fi
   fi
   rm -f "$err"
-  jq -e -s 'length == 1 and (.[0] | type == "object")' <<<"$out" >/dev/null 2>&1 || return 1
+  jq -e -s 'length == 1 and (.[0] | type == "object")' <<<"$out" >/dev/null 2>&1 \
+    || { echo "pr-record: main's .gaffer/chain.json in $1 is not a JSON object." >&2; return 1; }
   printf '%s\n' "$out"
 }
 
@@ -295,23 +297,23 @@ close_record() {
 }
 
 # stats_repo <owner>/<name> — the stats repository that repository's main .gaffer/chain.json names,
-# printed as the setting spells it, or nothing where it names none.
+# printed as the setting spells it, or nothing where main has no stats entry.
 stats_repo() {
   [ $# -eq 1 ] || refuse "stats-repo needs one repository"
   matches "$1" "$REPO_REGEX" || refuse "'$1' is not a repository: <owner>/<name>"
   local settings stats
   settings=$(main_settings "$1") || die "could not read main's .gaffer/chain.json in $1."
-  stats=$(jq -r 'if .stats == null then "" elif (.stats | type) == "object" and (.stats.repo | type) == "string" then .stats.repo else error("x") end' <<<"$settings" 2>/dev/null) \
+  stats=$(jq -r 'if .stats == null then "" elif (.stats | type) == "object" and (.stats.repo | type) == "string" and (.stats.repo | length > 0) then .stats.repo else error("x") end' <<<"$settings" 2>/dev/null) \
     || die "main's .gaffer/chain.json in $1 has a stats entry that names no repository."
-  [ -z "$stats" ] || matches "$stats" "$REPO_REGEX" || die "main's .gaffer/chain.json in $1 names '$stats' as the stats repository, which is not <owner>/<name>."
-  [ -z "$stats" ] || printf '%s\n' "$stats"
+  [ -n "$stats" ] || return 0
+  matches "$stats" "$REPO_REGEX" || die "main's .gaffer/chain.json in $1 names '$stats' as the stats repository, which is not <owner>/<name>."
+  printf '%s\n' "$stats"
 }
 
 # A workflow dispatch's inputs together are capped at about 65,000 characters.
 DISPATCH_LIMIT=60000
 
-# ship <stats-repo> <bundle-file> — dispatch the stats repository's gaffer-record.yml with a schema
-# 2 bundle, which that workflow checks again before it keeps a record.
+# ship <stats-repo> <bundle-file> — dispatch a schema 2 bundle to the stats repository.
 ship() {
   [ $# -eq 2 ] || refuse "ship needs the stats repository and a bundle"
   local stats=$1 file=$2 record

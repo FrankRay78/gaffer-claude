@@ -1,12 +1,11 @@
 name: Ship Record
 
 # Ships a source repository's run records to the stats repository its main .gaffer/chain.json names
-# as stats.repo (docs/chain.md → The record). A source repository calls this as its own job, after
+# as stats.repo (docs/chain.md → Shipping to a stats repository). A source repository calls this as its own job, after
 # the job that made the records, which hands the schema 2 bundle over as a job output:
 #
 #   ship:
 #     needs: review
-#     if: needs.review.outputs.record != ''
 #     permissions:
 #       contents: read
 #     uses: FrankRay78/gaffer-claude/.github/workflows/ship-record.yml@main
@@ -18,10 +17,9 @@ name: Ship Record
 #       GAFFER_STATS_APP_KEY: ${{ secrets.GAFFER_STATS_APP_KEY }}
 #
 # With no stats entry on main it does nothing and succeeds. Otherwise it mints a token from the
-# GitHub App the two secrets name, installed on the stats repository alone with Actions: write, and
+# GitHub App the two secrets name, installed on the stats repository alone, with Actions: write, and
 # dispatches that repository's gaffer-record.yml with the bundle. It checks out nothing of the pull
-# request's and runs no agent: the setting is read from main through the API, and the bundle is
-# checked before it leaves.
+# request's and runs no agent.
 
 on:
   workflow_call:
@@ -69,7 +67,7 @@ jobs:
           fi
           { echo "repo=$stats"; echo "owner=${stats%%/*}"; echo "name=${stats#*/}"; } >> "$GITHUB_OUTPUT"
 
-      # The inputs and secrets come through the environment, never interpolated into the script.
+      # The inputs come through the environment, never interpolated into the script.
       - name: Check the record
         if: steps.target.outputs.repo != ''
         env:
@@ -97,6 +95,7 @@ jobs:
           private-key: ${{ secrets.GAFFER_STATS_APP_KEY }}
           owner: ${{ steps.target.outputs.owner }}
           repositories: ${{ steps.target.outputs.name }}
+          permission-actions: write
 
       - name: Ship the record
         if: steps.target.outputs.repo != ''
