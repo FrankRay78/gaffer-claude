@@ -110,15 +110,14 @@ read_settings() {
     || die "refused — $f names pre_review, a setting that no longer exists: every chain run includes the pre-review, so remove the key. Nothing was run."
   unknown=$(jq -r 'keys - ["clone", "writers", "labels", "stages", "skip_permissions", "state_dir", "stats"] | .[]' <<<"$s" | paste -sd' ')
   [ -z "$unknown" ] || die "refused — $f names a setting this runner does not know: $unknown. Nothing was run."
-  # stats names the repository the records are shipped to (docs/chain.md → The settings file). The
-  # runner ships nothing itself, but it reads the same file, so the entry's shape is checked here
-  # like every other key's: a misspelt field would otherwise be a silently applied default.
+  # stats (docs/chain.md → The settings file) is for shipping records, which the runner never
+  # does; its shape is checked here all the same, as every key's is.
   jq -e '.stats == null or (.stats | type == "object"
       and (keys - ["repo", "lines"] | length == 0)
-      and (.repo | type == "string" and test("^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$"))
+      and (.repo | type == "string" and test("\\A[A-Za-z0-9-]+/[A-Za-z0-9._-]+\\z") and (test("/\\.+\\z") | not))
       and (.lines == null or (.lines | type == "object" and (keys - ["tests", "docs"] | length == 0)
-        and all(.[]; type == "array" and all(.[]; type == "string" and length > 0)))))' <<<"$s" >/dev/null 2>&1 \
-    || die "refused — in $f, stats must be an object naming the stats repository as \"repo\": \"<owner>/<name>\", and optionally \"lines\" with \"tests\" and \"docs\" as lists of path patterns. Nothing was run."
+        and all(.[]; . == null or (type == "array" and all(.[]; type == "string" and length > 0))))))' <<<"$s" >/dev/null 2>&1 \
+    || die "refused — in $f, stats must be an object naming the stats repository as \"repo\": \"<owner>/<name>\", and optionally \"lines\" with \"tests\", \"docs\" or both as lists of path patterns. Nothing was run."
   # The chain's stage rows, checked as chain.sh checks them: each is the plugin's row in
   # defaults/chain.json with the file's read over it, and the plugin's names are the stages there
   # are. chain.sh refuses a row it cannot run on only once a firing has selected an issue and reset
