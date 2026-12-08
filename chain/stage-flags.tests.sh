@@ -72,6 +72,10 @@ main_has '{"clone": "~/x", "writers": ["User:someone"]}'
 lookup review-followup
 ok "so does a settings file with no stages" '[ "$RC" = 0 ] && [ "$STDOUT" = "--model p-followup --effort medium" ]'
 new_case
+main_has '{"clone": "~/x", "stats": {"repo": "o/stats", "lines": {"docs": ["**/*.md"]}}, "stages": {"review-pr": {"effort": "max"}}}'
+lookup review-pr
+ok "a stats entry beside the stages changes no stage's flags" '[ "$RC" = 0 ] && [ "$STDOUT" = "--model p-review --effort max" ]'
+new_case
 main_bare
 lookup deploy
 ok "a stage the plugin does not name is refused as a typo, naming it" 'refused "deploy"'
