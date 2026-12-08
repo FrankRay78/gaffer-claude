@@ -1,0 +1,107 @@
+name: Ship Record
+
+# Ships a source repository's run records to the stats repository its main .gaffer/chain.json names
+# as stats.repo (docs/chain.md → Shipping to a stats repository). A source repository calls this as its own job, after
+# the job that made the records, which hands the schema 2 bundle over as a job output:
+#
+#   ship:
+#     needs: review
+#     permissions:
+#       contents: read
+#     uses: FrankRay78/gaffer-claude/.github/workflows/ship-record.yml@main
+#     with:
+#       pr: ${{ github.event.pull_request.number }}
+#       record: ${{ needs.review.outputs.record }}
+#     secrets:
+#       GAFFER_STATS_APP_ID: ${{ secrets.GAFFER_STATS_APP_ID }}
+#       GAFFER_STATS_APP_KEY: ${{ secrets.GAFFER_STATS_APP_KEY }}
+#
+# With no stats entry on main it does nothing and succeeds. Otherwise it mints a token from the
+# GitHub App the two secrets name, installed on the stats repository alone, with Actions: write, and
+# dispatches that repository's gaffer-record.yml with the bundle. It checks out nothing of the pull
+# request's and runs no agent.
+
+on:
+  workflow_call:
+    inputs:
+      pr:
+        description: The pull request number the records are for
+        required: true
+        type: string
+      record:
+        description: The schema 2 record bundle chain/pr-record.sh made
+        required: true
+        type: string
+    secrets:
+      GAFFER_STATS_APP_ID:
+        required: false
+      GAFFER_STATS_APP_KEY:
+        required: false
+
+permissions: {}
+
+jobs:
+  ship:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Load gaffer from its main
+        run: |
+          set -euo pipefail
+          git clone -q --depth 1 --branch main https://github.com/FrankRay78/gaffer-claude.git "$RUNNER_TEMP/gaffer"
+          echo "gaffer $(git -C "$RUNNER_TEMP/gaffer" rev-parse HEAD)"
+
+      - name: Find the stats repository
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          stats=$(bash "$RUNNER_TEMP/gaffer/chain/pr-record.sh" stats-repo "$GITHUB_REPOSITORY")
+          if [ -z "$stats" ]; then
+            echo "main's .gaffer/chain.json names no stats repository: nothing is shipped."
+          else
+            echo "Shipping to $stats."
+          fi
+          { echo "repo=$stats"; echo "owner=${stats%%/*}"; echo "name=${stats#*/}"; } >> "$GITHUB_OUTPUT"
+
+      # The inputs come through the environment, never interpolated into the script.
+      - name: Check the record
+        if: steps.target.outputs.repo != ''
+        env:
+          PR_NUMBER: ${{ inputs.pr }}
+          RECORD: ${{ inputs.record }}
+          HAS_APP_ID: ${{ secrets.GAFFER_STATS_APP_ID != '' }}
+          HAS_APP_KEY: ${{ secrets.GAFFER_STATS_APP_KEY != '' }}
+        run: |
+          set -euo pipefail
+          [ "$HAS_APP_ID" = true ] && [ "$HAS_APP_KEY" = true ] \
+            || { echo "::error::main names a stats repository, but GAFFER_STATS_APP_ID and GAFFER_STATS_APP_KEY were not both passed to this workflow."; exit 1; }
+          file="$RUNNER_TEMP/record.json"
+          printf '%s' "$RECORD" > "$file"
+          bash "$RUNNER_TEMP/gaffer/chain/pr-record.sh" check "$file"
+          jq -e --arg pr "$PR_NUMBER" --arg repo "$GITHUB_REPOSITORY" \
+            '.schema == 2 and (.pr | tostring) == $pr and (.repo | ascii_downcase) == ($repo | ascii_downcase)' "$file" >/dev/null \
+            || { echo "::error::The record is not a schema 2 bundle for $GITHUB_REPOSITORY#$PR_NUMBER."; exit 1; }
+
+      - name: Mint a token for the stats repository
+        if: steps.target.outputs.repo != ''
+        id: token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.GAFFER_STATS_APP_ID }}
+          private-key: ${{ secrets.GAFFER_STATS_APP_KEY }}
+          owner: ${{ steps.target.outputs.owner }}
+          repositories: ${{ steps.target.outputs.name }}
+          permission-actions: write
+
+      - name: Ship the record
+        if: steps.target.outputs.repo != ''
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          STATS: ${{ steps.target.outputs.repo }}
+        run: |
+          set -euo pipefail
+          bash "$RUNNER_TEMP/gaffer/chain/pr-record.sh" ship "$STATS" "$RUNNER_TEMP/record.json"
