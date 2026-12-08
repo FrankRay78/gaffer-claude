@@ -280,6 +280,10 @@ new_case
 settings '{"skip_permissions": false}'
 chain --dry-run 270
 ok "and that the repository's rules apply when it does not" '[ "$RC" = 0 ] && [ "$(calls)" = 0 ] && grep -qF "permissions: the repository'"'"'s rules" <<<"$OUTPUT"'
+new_case
+settings '{"stats": {"repo": "o/stats", "lines": {"tests": ["**/*.tests.sh"]}}}'
+chain --dry-run 270
+ok "a stats entry in the settings file is accepted, and report mode still says what would run" '[ "$RC" = 0 ] && [ "$(calls)" = 0 ] && grep -qF "permissions: the repository'"'"'s rules" <<<"$OUTPUT"'
 for bad in '{"skip_permissions": "yes"}' '{"skip_permissions": "true"}' '{"skip_permissions": 1}' '{"skip_permissions": []}' '{"skip_permissions": {}}'; do
   new_case
   settings "$bad"

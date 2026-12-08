@@ -522,6 +522,21 @@ issues '[{"number":8,"state":"OPEN","labels":["ready"]}]'
 settings "{\"clone\": \"$CLONE\", \"writers\": [\"User:maintainer\"], \"state_dir\": \"$STATE\", \"tracker\": \"jira\"}"
 fire --dry-run
 ok "tracker is no setting: the runner refuses it as a key it does not know" '[ "$RC" != 0 ] && grep -qF "does not know: tracker" <<<"$OUTPUT"'
+for stats in \
+  'null' \
+  '{"repo": "o/r", "lines": null}' \
+  '{"repo": "o/r", "lines": {"tests": null, "docs": ["**/*.md"]}}' \
+  '{"repo": "FrankRay78/NetPace-stats"}' \
+  '{"repo": "my-org/my.stats_repo", "lines": {"tests": ["**/*.Tests/**", "**/*.tests.sh"], "docs": ["**/*.md"]}}' \
+  '{"repo": "o/r", "lines": {"docs": ["docs/**"]}}' \
+  '{"repo": "o/r", "lines": {}}'
+do
+  new_case
+  issues '[{"number":8,"state":"OPEN","labels":["ready"]}]'
+  settings "{\"clone\": \"$CLONE\", \"writers\": [\"User:maintainer\"], \"state_dir\": \"$STATE\", \"stats\": $stats}"
+  fire
+  ok "a stats entry is accepted, and the issue is built as without one: $stats" '[ "$RC" = 0 ] && [ "$(chain_calls)" = 8 ]'
+done
 
 echo "A chain that stops on its own configuration does not park the issue:"
 new_case
@@ -711,6 +726,20 @@ for bad in \
   '{"clone": "CLONE", "writers": ["User:maintainer"], "state_dir": ""}' \
   '{"clone": "CLONE", "writers": ["User:maintainer"], "tracker": "github"}' \
   '{"clone": "CLONE", "writers": ["User:maintainer"], "github": {"labels": {"ready": "go"}}}' \
+  '{"clone": "CLONE", "writers": ["User:maintainer"], "stats": "FrankRay78/NetPace-stats"}' \
+  '{"clone": "CLONE", "writers": ["User:maintainer"], "stats": {}}' \
+  '{"clone": "CLONE", "writers": ["User:maintainer"], "stats": {"repo": "netpace-stats"}}' \
+  '{"clone": "CLONE", "writers": ["User:maintainer"], "stats": {"repo": "a/b/c"}}' \
+  '{"clone": "CLONE", "writers": ["User:maintainer"], "stats": {"repo": "o/r\n"}}' \
+  '{"clone": "CLONE", "writers": ["User:maintainer"], "stats": {"repo": "/r"}}' \
+  '{"clone": "CLONE", "writers": ["User:maintainer"], "stats": {"repo": "o/"}}' \
+  '{"clone": "CLONE", "writers": ["User:maintainer"], "stats": {"repo": "o/.."}}' \
+  '{"clone": "CLONE", "writers": ["User:maintainer"], "stats": {"repo": "o/r", "branch": "main"}}' \
+  '{"clone": "CLONE", "writers": ["User:maintainer"], "stats": {"repo": "o/r", "lines": ["**/*.md"]}}' \
+  '{"clone": "CLONE", "writers": ["User:maintainer"], "stats": {"repo": "o/r", "lines": {"code": ["src/**"]}}}' \
+  '{"clone": "CLONE", "writers": ["User:maintainer"], "stats": {"repo": "o/r", "lines": {"docs": "**/*.md"}}}' \
+  '{"clone": "CLONE", "writers": ["User:maintainer"], "stats": {"repo": "o/r", "lines": {"tests": [""]}}}' \
+  '{"clone": "CLONE", "writers": ["User:maintainer"], "stats": {"repo": "o/r", "lines": {"tests": [1]}}}' \
   '["not", "an", "object"]' \
   '{"clone": '
 do
