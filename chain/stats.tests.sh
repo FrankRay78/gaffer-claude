@@ -93,7 +93,7 @@ done
 new_case
 printf '{"schema": 1, "pr": 5, "records": [{"run": "Verify", "at": "2026-12-07T10:00:00Z", "commit": null, "cost": null}]}\n' > "$ROOT/bad.json"
 run store bad.json
-ok "refused: a schema 1 bundle the shape check keeps" '[ "$RC" != 0 ] && bash "$HERE/pr-record.sh" check "$ROOT/bad.json" && [ ! -e "$ROOT/records" ]'
+ok "refused: a schema 1 bundle" '[ "$RC" != 0 ] && [ ! -e "$ROOT/records" ]'
 new_case
 bundle o/r 5 "$(rec Verify 2026-12-07T10:00:00Z 1 m high)"
 sed 's/"pr":5,/"pr":5.0,/' "$ROOT/bundle.json" > "$ROOT/bad.json"

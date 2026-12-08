@@ -1,66 +1,50 @@
 #!/usr/bin/env bash
 #
-# pr-record.sh — make the record of a run or of a pull request's close, and publish a closed pull
-# request's records into its description.
+# pr-record.sh — make the record of a run or of a pull request's close, and ship records to the
+# stats repository a source repository names.
 #
-# A RECORD is one run's name, time, reviewed commit, cost and findings counts, or, in schema 2, a
-# closed pull request's Closed record. chain.sh makes one
-# per stage, and a repository's workflows one per posted review round and per refresh agent
-# session. Records are kept as workflow artifacts named gaffer-record-pr<N>, where no reviewing run
-# reads them, and `publish` puts them in the description once the pull request has closed. A
+# A RECORD is one run's name, time, reviewed commit, configured model and effort, cost and findings
+# counts, or a closed pull request's Closed record. chain.sh makes one per stage, and a
+# repository's workflows one per posted review round, per refresh agent session and per close. A
 # record never holds report text.
 #
 # FINDINGS. An object keyed critical, major, minor, mechanical, fixed and left. In a record a whole
 # number is a count, null is "not looked for", and a missing key, or no object at all, is a count
 # that could not be read.
 #
-# SCHEMA 2. A record made with any of --model, --effort or --review-from-report is a schema 2
-# record: it gains an id (a version 4 UUID, made here and never changed), the stage's configured
-# model and effort (null where not given) and its variant, always control; and with
-# --review-from-report, a review's record carries the risk tier and human-review level its findings
-# line gives. `close` makes the Closed record, which counts the pull request's lines from GitHub's
-# file list. Schema 2 records are bundled with --repo, and are what a stats repository keeps
-# (docs/chain.md → The record). A record made with none of those options is a schema 1 record.
-# `stats-repo` reads the stats repository a source repository's main settings name, and `ship`
-# dispatches a schema 2 bundle to it (docs/chain.md → Shipping to a stats repository).
+# SCHEMA 2, the one schema. Every record has an id (a version 4 UUID, made here and never
+# changed) and its variant, always control; a run's record has the stage's configured model and
+# effort, null where not given, and with --review-from-report a review's record carries the risk
+# tier and human-review level its findings line gives. `close` makes the Closed record, which counts
+# the pull request's lines from GitHub's file list. Records are bundled with the source repository
+# and are what a stats repository keeps (docs/chain.md → The record). `stats-repo` reads the stats
+# repository a source repository's main settings name, and `ship` dispatches a bundle to it
+# (docs/chain.md → Shipping to a stats repository).
 #
-# WHAT PUBLISHING OWNS. The findings block, from its marker down, and the cost footer under it
-# (pr-cost-footer.sh). The first publish keeps and extends a cost footer already there; where the
-# findings block is already there (a reopened pull request), both are rebuilt from the records
-# alone. No records, no write.
-#
-# Prerequisites: jq on PATH; for `close`, gh signed in with permission to read the repository; for
-# `publish`, gh signed in with permission to read the repository's artifacts and edit the pull
-# request. Tests: pr-record.tests.sh beside this file.
+# Prerequisites: jq on PATH; for `close`, `stats-repo` and `ship`, gh signed in with permission to
+# read the repository, and for `ship` to run the stats repository's workflows. Tests:
+# pr-record.tests.sh beside this file.
 #
 #   Usage:  pr-record.sh make (--run <name> | --follow-up <n>) --result <file> [--at <time>]
 #                  [--commit <sha>] (--findings <json> | --findings-from-report | --no-findings)
 #                  [--model <model>] [--effort <effort>] [--review-from-report]
 #           pr-record.sh close <pull-request-url>
-#           pr-record.sh bundle [--repo <owner>/<name>] <pr-number> <record-file>...
+#           pr-record.sh bundle --repo <owner>/<name> <pr-number> <record-file>...
 #           pr-record.sh check <bundle-file>
 #           pr-record.sh stats-repo <owner>/<name>
 #           pr-record.sh ship <stats-repo> <bundle-file>
-#           pr-record.sh findings-table <record-file>...
-#           pr-record.sh publish <pull-request-url>
 
 set -euo pipefail
 
-# shellcheck source=pr-cost-footer.sh
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pr-cost-footer.sh"
-
-FINDINGS_MARKER='<!-- pr-findings -->'
-DATA_MARKER='<!-- pr-findings-data'
+PR_URL='^https://github\.com/([^/[:space:]]+/[^/[:space:]]+)/pull/([0-9]+)$'
 
 usage() {
   echo "usage: pr-record.sh make (--run <name> | --follow-up <n>) --result <file> [--at <time>] [--commit <sha>] (--findings <json> | --findings-from-report | --no-findings) [--model <model>] [--effort <effort>] [--review-from-report]" >&2
   echo "       pr-record.sh close <pull-request-url>" >&2
-  echo "       pr-record.sh bundle [--repo <owner>/<name>] <pr-number> <record-file>..." >&2
+  echo "       pr-record.sh bundle --repo <owner>/<name> <pr-number> <record-file>..." >&2
   echo "       pr-record.sh check <bundle-file>" >&2
   echo "       pr-record.sh stats-repo <owner>/<name>" >&2
   echo "       pr-record.sh ship <stats-repo> <bundle-file>" >&2
-  echo "       pr-record.sh findings-table <record-file>..." >&2
-  echo "       pr-record.sh publish <pull-request-url>" >&2
 }
 refuse() { echo "pr-record: $1" >&2; usage; exit 1; }
 say() { echo "pr-record: $*"; }
@@ -84,16 +68,17 @@ new_id() {
   printf '%s-%s-4%s-%x%s-%s\n' "${h:0:8}" "${h:8:4}" "${h:13:3}" $(( (16#${h:16:1} & 3) | 8 )) "${h:17:3}" "${h:20:12}"
 }
 
-# The last result message in a claude result file, in any of the shapes pr-cost-footer.sh reads,
-# or null.
+# The last result message in a claude result file, or null: one result object
+# (`claude -p --output-format json`), or a run's whole message list ending in one (the
+# claude-code-action execution file), bare, under `messages`, or one document per line.
 RESULT_MESSAGE='
   [ .[] | if type == "array" then .[]
     elif (type == "object") and ((.messages | type) == "array") then .messages[]
     else . end ]
   | map(select((type == "object") and (.type == "result"))) | last'
 
-# cost_of <result-file> — the fields the cost table reads, as a result object, and nothing else of
-# the reply. A file that cannot be read gives an object with no figures, which renders as unknown.
+# cost_of <result-file> — the fields a cost is read from, as a result object, and nothing else of
+# the reply. A file that cannot be read gives an object with no figures, which reads as unknown.
 cost_of() {
   # jq given a missing file still runs the filter over nothing, then fails.
   [ -f "$1" ] && [ -r "$1" ] || { echo '{"type":"result"}'; return; }
@@ -136,7 +121,7 @@ readable_findings() {
 
 make_record() {
   local run='' follow_up='' result='' at='' commit='' source='' findings='' report='' round=''
-  local schema=1 model='' effort='' review_from_report=0 review=''
+  local model='' effort='' review_from_report=0 review=''
   while [ $# -gt 0 ]; do
     case "$1" in
       --run) [ $# -ge 2 ] || refuse "$1 needs a value"; run=$2; shift 2 ;;
@@ -147,11 +132,11 @@ make_record() {
       --findings) [ $# -ge 2 ] || refuse "$1 needs a value"; source=given; findings=$2; shift 2 ;;
       --findings-from-report) source=report; shift ;;
       --no-findings) source=none; shift ;;
-      --model) [ $# -ge 2 ] || refuse "$1 needs a value"; schema=2; model=$2; shift 2
+      --model) [ $# -ge 2 ] || refuse "$1 needs a value"; model=$2; shift 2
         matches "$model" "$MODEL_REGEX" || refuse "'$model' is not a model name" ;;
-      --effort) [ $# -ge 2 ] || refuse "$1 needs a value"; schema=2; effort=$2; shift 2
+      --effort) [ $# -ge 2 ] || refuse "$1 needs a value"; effort=$2; shift 2
         case $effort in low|medium|high|xhigh|max) ;; *) refuse "--effort is one of: $EFFORTS" ;; esac ;;
-      --review-from-report) schema=2; review_from_report=1; shift ;;
+      --review-from-report) review_from_report=1; shift ;;
       *) refuse "unknown argument '$1'" ;;
     esac
   done
@@ -178,13 +163,6 @@ make_record() {
     run="Review $follow_up"
   fi
   [ -n "$run" ] || refuse "make needs --run or --follow-up"
-
-  if [ "$schema" = 1 ]; then
-    jq -n -c --arg run "$run" --arg at "$at" --arg commit "$commit" --argjson cost "$(cost_of "$result")" --arg findings "$findings" '
-      {run: $run, at: $at, commit: (if $commit == "" then null else $commit end), cost: $cost}
-      + (if $findings == "" then {} else {findings: ($findings | fromjson)} end)'
-    return
-  fi
 
   [ "$run" != Closed ] || refuse "a Closed record is made by close, not make"
   if [ "$review_from_report" = 1 ]; then
@@ -313,14 +291,12 @@ stats_repo() {
 # A workflow dispatch's inputs together are capped at about 65,000 characters.
 DISPATCH_LIMIT=60000
 
-# ship <stats-repo> <bundle-file> — dispatch a schema 2 bundle to the stats repository.
+# ship <stats-repo> <bundle-file> — dispatch a bundle to the stats repository.
 ship() {
   [ $# -eq 2 ] || refuse "ship needs the stats repository and a bundle"
   local stats=$1 file=$2 record
   matches "$stats" "$REPO_REGEX" || refuse "'$stats' is not a repository: <owner>/<name>"
   is_bundle "$file" || die "$file is not a record bundle this script can keep; nothing was shipped."
-  jq -e '.schema == 2' "$file" >/dev/null \
-    || die "$file is a schema 1 bundle, which a stats repository does not keep; nothing was shipped."
   record=$(jq -c . "$file")
   [ "${#record}" -le "$DISPATCH_LIMIT" ] \
     || die "$file is too large for a workflow dispatch's input (${#record} characters); nothing was shipped."
@@ -330,27 +306,23 @@ ship() {
 }
 
 bundle_records() {
-  local repo='' f
-  if [ "${1:-}" = --repo ]; then
-    [ $# -ge 2 ] || refuse "--repo needs a value"
-    repo=$2
-    matches "$repo" "$REPO_REGEX" || refuse "'$repo' is not a repository: <owner>/<name>"
-    shift 2
-  fi
+  local repo f
+  [ "${1:-}" = --repo ] || refuse "bundle needs --repo <owner>/<name> first"
+  [ $# -ge 2 ] || refuse "--repo needs a value"
+  repo=$2
+  matches "$repo" "$REPO_REGEX" || refuse "'$repo' is not a repository: <owner>/<name>"
+  shift 2
   [ $# -ge 2 ] || refuse "bundle needs a pull request number and a record"
   local number=$1
   shift
   [[ $number =~ ^[1-9][0-9]*$ ]] || refuse "'$number' is not a pull request number"
   for f in "$@"; do [ "$f" != --repo ] || refuse "--repo goes before the pull request number"; done
-  if [ -n "$repo" ]; then
-    jq -s -c --arg repo "$repo" --argjson pr "$number" '{schema: 2, repo: $repo, pr: $pr, records: .}' "$@"
-  else
-    jq -s -c --argjson pr "$number" '{schema: 1, pr: $pr, records: .}' "$@"
-  fi
+  jq -s -c --arg repo "$repo" --argjson pr "$number" '{schema: 2, repo: $repo, pr: $pr, records: .}' "$@"
 }
 
 # Whether a file is one bundle of records, with nothing in it but what a record may hold. Strict
-# because the artifact's contents end up in a description: every string value is held to a pattern.
+# because a stats repository stores and renders what it is sent: every string value is held to a
+# pattern.
 BUNDLE_SHAPE="$TITLE_UNSAFE"'
   def count: type == "number" and . >= 0 and . == floor;
   def only(allowed): type == "object" and ((keys - allowed) == []);
@@ -366,10 +338,8 @@ BUNDLE_SHAPE="$TITLE_UNSAFE"'
   def run_name: matches("\\A(Build|Verify|Raise PR|Pre-review|PR Review|Refresh|Review [1-9][0-9]{0,3})\\z");
   def counted: (has("findings") | not) or (.findings
     | only(["critical", "major", "minor", "mechanical", "fixed", "left"]) and all(.[]; . == null or count));
-  def record: only(["run", "at", "commit", "cost", "findings"])
-    and (.run | run_name) and (.at | time) and (.commit | sha) and (.cost == null or (.cost | cost)) and counted;
-  # Schema 2. The title is the one string no pattern can hold, so it is bounded and holds no code
-  # point TITLE_UNSAFE names. A renderer escapes any `|` in it.
+  # The title is the one string no pattern can hold, so it is bounded and holds no code point
+  # TITLE_UNSAFE names. A renderer escapes any `|` in it.
   def added_deleted: only(["added", "deleted"]) and has("added") and has("deleted") and all(.[]; count);
   def close: only(["title", "merged", "closedAt", "lines"])
     and (.title | type == "string" and length <= 256 and (explode | any(unsafe) | not))
@@ -379,7 +349,7 @@ BUNDLE_SHAPE="$TITLE_UNSAFE"'
   def review: only(["risk", "humanReview"])
     and ((has("risk") | not) or (.risk | IN("Low", "Medium", "High")))
     and ((has("humanReview") | not) or (.humanReview | IN("Optional", "Light", "Detailed")));
-  def record2: type == "object"
+  def record: type == "object"
     and (.id | matches("\\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\z"))
     and (.at | time) and (.commit | sha) and (.variant == "control")
     and if .run == "Closed" then only(["id", "run", "at", "commit", "variant", "close"]) and (.close | close)
@@ -390,138 +360,16 @@ BUNDLE_SHAPE="$TITLE_UNSAFE"'
         and (.cost == null or (.cost | cost)) and counted
         and ((has("review") | not) or ((.run == "PR Review" or (.run | startswith("Review "))) and (.review | review)))
       end;
-  def records(shape): type == "array" and length > 0 and all(.[]; shape);
-  length == 1 and (.[0] | type == "object" and (.pr | count and . > 0) and (
-    (only(["schema", "pr", "records"]) and .schema == 1 and (.records | records(record)))
-    or (only(["schema", "repo", "pr", "records"]) and .schema == 2
-      and (.repo | matches("\\A[A-Za-z0-9-]+/(?!\\.+\\z)[A-Za-z0-9._-]+\\z")) and (.records | records(record2)))))'
+  length == 1 and (.[0] | only(["schema", "repo", "pr", "records"]) and .schema == 2
+    and (.pr | count and . > 0)
+    and (.repo | matches("\\A[A-Za-z0-9-]+/(?!\\.+\\z)[A-Za-z0-9._-]+\\z"))
+    and (.records | type == "array" and length > 0 and all(.[]; record)))'
 
 is_bundle() { jq -e -s "$BUNDLE_SHAPE" "$1" >/dev/null 2>&1; }
 
 check_bundle() {
   [ $# -eq 1 ] || refuse "check needs one file"
   is_bundle "$1" || die "$1 is not a record bundle this script can keep."
-}
-
-# The findings rows of a JSON array of records, as the JSON copy holds them: every review run, in
-# the order the runs happened, each column a count, null or "unknown". Build, Raise PR and Refresh
-# review nothing, so they have no row, and nor does a Closed record.
-FINDINGS_ROWS='
-  sort_by(.at)
-  | map(select(.run | IN("Build", "Raise PR", "Refresh", "Closed") | not))
-  | map({run, at, commit, findings: ((.findings // {}) as $f
-      | reduce ("critical", "major", "minor", "mechanical", "fixed", "left") as $c
-          ({}; .[$c] = (if ($f | has($c)) then $f[$c] else "unknown" end)))})'
-
-# findings_rows_table — the Markdown table of the rows on stdin. The PR Review and follow-up rows
-# word a count above nought, as what it counts differs from the chain's rows.
-findings_rows_table() {
-  jq -r '
-    def cell(suffix): if . == null then "—" elif type == "number" and . > 0 and suffix != "" then "\(.) \(suffix)" else tostring end;
-    "| Run | Critical | Major | Minor | Mechanical | Fixed | Left |",
-    "| --- | --- | --- | --- | --- | --- | --- |",
-    (.[] | (.run | startswith("Review ")) as $round | (.run == "PR Review") as $first
-      | (if $round then "new" else "" end) as $new
-      | "| \(.run) | \(.findings
-          | [ (.critical, .major, .minor, .mechanical | cell($new)),
-              (.fixed | cell(if $round then "resolved" else "" end)),
-              (.left | cell(if $first then "open" else "" end)) ]
-          | join(" | ")) |")'
-}
-
-findings_block() {
-  local rows=$1
-  printf '%s\n\n---\n\n' "$FINDINGS_MARKER"
-  findings_rows_table <<<"$rows"
-  printf '\nKey: `—` not looked for · `0` looked, none found\n'
-  printf '\n%s\n%s\n-->\n' "$DATA_MARKER" "$(jq -c '{schema: 1, rows: .}' <<<"$rows")"
-}
-
-print_findings_table() {
-  [ $# -ge 1 ] || refuse "findings-table needs a record"
-  local rows
-  rows=$(jq -s -c "$FINDINGS_ROWS" "$@")
-  [ "$rows" = '[]' ] || findings_rows_table <<<"$rows"
-}
-
-publish() {
-  [ $# -eq 1 ] || refuse "publish needs one pull request URL"
-  local url=$1
-  [[ $url =~ $PR_URL ]] || refuse "'$url' is not a pull request URL"
-  local repo=${BASH_REMATCH[1]} number=${BASH_REMATCH[2]}
-  local name="gaffer-record-pr$number"
-
-  local tmp
-  tmp=$(mktemp -d)
-  # shellcheck disable=SC2064
-  trap "rm -rf '$tmp'" EXIT
-
-  # Only artifacts of runs on the repository's own commits: a fork's pull request runs its own
-  # workflow files, and could upload anything under this name.
-  local runs run
-  runs=$(gh api --paginate "repos/$repo/actions/artifacts?name=$name&per_page=100" \
-    --jq '.artifacts[] | select(.expired == false and .workflow_run.head_repository_id == .workflow_run.repository_id) | .workflow_run.id' </dev/null) \
-    || die "could not list the records of $url; its description is unchanged."
-  for run in $(sort -n -u <<<"$runs"); do
-    gh run download "$run" --repo "$repo" --name "$name" --dir "$tmp/runs/$run" </dev/null >&2 \
-      || die "could not download the record run $run kept for $url; its description is unchanged."
-  done
-
-  local file
-  local -a bundles=()
-  for file in "$tmp"/runs/*/*.json; do
-    [ -f "$file" ] || continue
-    if is_bundle "$file" && jq -e --argjson pr "$number" --arg repo "$repo" \
-        '.pr == $pr and (.schema == 1 or (.repo | ascii_downcase) == ($repo | ascii_downcase))' "$file" >/dev/null; then
-      bundles+=("$file")
-    else
-      say "skipped ${file#"$tmp"/runs/}, which is not a record of this pull request."
-    fi
-  done
-  if [ "${#bundles[@]}" = 0 ]; then
-    [ -z "$runs" ] || die "could read none of the records kept for $url; its description is unchanged."
-    say "$url has no records; its description is unchanged."
-    return
-  fi
-  local records
-  records=$(jq -s -c '[.[].records[]] | sort_by(.at)' "${bundles[@]}")
-
-  local pr_json body author
-  pr_json=$(gh pr view "$number" --repo "$repo" --json body </dev/null) \
-    || die "could not read $url; its description is unchanged."
-  body=$(jq -r '.body // ""' <<<"$pr_json" | tr -d '\r') \
-    || die "the description of $url was unreadable; it is unchanged."
-  # Published before: what is there is dropped, cost footer included, and rebuilt below.
-  if [ -n "$(MARKER=$FINDINGS_MARKER split_body after <<<"$body")" ]; then
-    body=$(MARKER=$FINDINGS_MARKER split_body before <<<"$body")
-    body=$(split_body before <<<"$body")
-  fi
-  author=$(split_body before <<<"$body")
-  read_rows < <(split_body after <<<"$body")
-
-  local i=0 record run_name tokens cents
-  while IFS= read -r record; do
-    i=$((i + 1))
-    run_name=$(jq -r .run <<<"$record")
-    jq -c .cost <<<"$record" > "$tmp/cost-$i.json"
-    IFS=$'\t' read -r tokens cents < <(read_usage "$tmp/cost-$i.json")
-    [[ "$tokens" =~ ^[0-9]+$ ]] || tokens=unknown
-    [[ "$cents" =~ ^[0-9]+$ ]] || cents=unknown
-    row_name+=("$run_name"); row_tokens+=("$tokens"); row_cents+=("$cents")
-  done < <(jq -c '.[] | select(.cost != null)' <<<"$records")
-
-  {
-    if [ -n "$author" ]; then printf '%s\n\n' "$author"; fi
-    findings_block "$(jq -c "$FINDINGS_ROWS" <<<"$records")"
-    if [ "${#row_name[@]}" -gt 0 ]; then
-      printf '\n%s\n\n---\n\n' "$MARKER"
-      table
-    fi
-  } > "$tmp/body.md"
-
-  gh pr edit "$number" --repo "$repo" --body-file "$tmp/body.md" >/dev/null </dev/null \
-    || die "could not update the description of $url; it is unchanged, and its records are not published."
-  say "$url: published $(jq length <<<"$records") record(s)."
 }
 
 record_main() {
@@ -534,8 +382,6 @@ record_main() {
     ship) ship "$@" ;;
     bundle) bundle_records "$@" ;;
     check) check_bundle "$@" ;;
-    findings-table) print_findings_table "$@" ;;
-    publish) publish "$@" ;;
     *) refuse "unknown command '$command'" ;;
   esac
 }
