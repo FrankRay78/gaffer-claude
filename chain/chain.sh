@@ -563,9 +563,9 @@ raised_pr=
 # The repository's workflow that keeps what the chain sends it (docs/interfaces.md).
 RECORD_WORKFLOW=gaffer-record.yml
 
-# record_stage <position> <name> <reply> <time> <commit> <model> <effort> — keep a started stage's reply. A reply
-# that could not be kept is a row of unknowns, which is what pr-cost-footer.sh makes of a missing
-# file.
+# record_stage <position> <name> <reply> <time> <commit> <model> <effort> — keep a started stage's
+# reply. A reply that could not be kept is a row of unknowns, which is what pr-cost-footer.sh makes
+# of a missing file.
 record_stage() {
   local row
   case $2 in
@@ -618,8 +618,8 @@ unconfirmed_pr() {
     || { echo "the checked-out branch's pull request is $branch_pr, not $url"; return 1; }
 }
 
-# make_records [2] — a record file per started stage, their paths left in $RECORD_FILES; with 2, schema
-# 2 records naming each stage's model and effort. Fails where one could not be made.
+# make_records [2] — a record file per started stage, their paths left in $RECORD_FILES; with 2,
+# schema 2 records naming each stage's model and effort. Fails where one could not be made.
 make_records() {
   local pos file
   local -a findings configured=()
@@ -639,27 +639,30 @@ make_records() {
 }
 
 # send_records <url> — dispatch this run's records for the pull request at <url>, or print why they
-# were not kept and return 1; where they went is left in $SENT_TO. The shape is checked before
-# sending, and an accepted dispatch is taken as kept: the chain does not wait for the workflow,
-# which fails its own run otherwise.
+# were not kept and return 1; once sent, print where they went: the stats repository, or
+# $RECORD_WORKFLOW. The shape is checked before sending, and an accepted dispatch is taken as kept:
+# the chain does not wait for the workflow, which fails its own run otherwise.
 send_records() {
   local url=$1 repo number bundle why stats
   unconfirmed_pr "$url" || return 1
   [[ $url =~ ^https://github\.com/([^[:space:]/]+/[^[:space:]/]+)/pull/([0-9]+)$ ]]
   repo=${BASH_REMATCH[1]} number=${BASH_REMATCH[2]}
   bundle="$COST_DIR/bundle.json"
-  if ! stats=$(bash "$CHAIN_DIR/pr-record.sh" stats-repo "$repo" </dev/null 2>/dev/null); then
-    echo "could not read main's .gaffer/chain.json in $repo, to see whether it names a stats repository"
+  if ! stats=$(bash "$CHAIN_DIR/pr-record.sh" stats-repo "$repo" </dev/null 2>"$COST_DIR/stats-repo.err"); then
+    echo "main's .gaffer/chain.json in $repo did not say whether it names a stats repository: $(tr -s '[:space:]' ' ' <"$COST_DIR/stats-repo.err")"
     return 1
   fi
   if [ -n "$stats" ]; then
-    if ! make_records 2 \
-      || ! bash "$CHAIN_DIR/pr-record.sh" bundle --repo "$repo" "$number" "${RECORD_FILES[@]}" </dev/null > "$bundle" 2>/dev/null; then
+    if ! make_records 2 2>"$COST_DIR/make.err"; then
+      echo "a schema 2 record, naming each stage's model and effort, could not be made: $(grep -m1 '^pr-record: ' "$COST_DIR/make.err")"
+      return 1
+    fi
+    if ! bash "$CHAIN_DIR/pr-record.sh" bundle --repo "$repo" "$number" "${RECORD_FILES[@]}" </dev/null > "$bundle" 2>/dev/null; then
       echo "the record made is malformed"
       return 1
     fi
     if ! why=$(bash "$CHAIN_DIR/pr-record.sh" ship "$stats" "$bundle" 2>&1); then
-      echo "$stats did not take them: $(tr -s '[:space:]' ' ' <<<"$why")"
+      echo "the records were not shipped to $stats: $(tr -s '[:space:]' ' ' <<<"$why")"
       return 1
     fi
     echo "$stats"
@@ -683,7 +686,7 @@ send_records() {
 # Called once, as the run ends, before the closing lines, which must stay last. Never changes the
 # run's outcome: records not kept are said so, with why, the tables above being their record.
 report_records() {
-  local why made=1 findings
+  local why= made=1 findings sent_to=
   [ "${#COST_ROWS[@]}" -gt 0 ] || return 0
   echo "chain: what each stage cost:"
   bash "$CHAIN_DIR/pr-cost-footer.sh" --print "${COST_ROWS[@]}" </dev/null \
@@ -697,11 +700,9 @@ report_records() {
   if [ -z "$raised_pr" ]; then
     echo "chain: raise-pr handed over no pull request, so no records were sent."
   else
-    local sent_to=
     if [ -n "$record_refusal" ]; then why=$record_refusal
     elif [ "$made" = 0 ]; then why="a record could not be made"
-    elif sent_to=$(send_records "$raised_pr"); then why=
-    else why=$sent_to
+    elif ! sent_to=$(send_records "$raised_pr"); then why=${sent_to:-they could not be sent, for no reason given}
     fi
     if [ -n "$why" ]; then
       echo "chain: the records were not kept — $why; the tables above are their only record."
