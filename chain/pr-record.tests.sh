@@ -44,6 +44,7 @@ case "$1 $2" in
     if [ -n "$(opt --jq)" ]; then jq -c "$(opt --jq)" "$STUB_DIR/pull.json"; else cat "$STUB_DIR/pull.json"; fi ;;
   "api repos/o/r/contents/.gaffer/chain.json?ref=main")
     [ -f "$STUB_DIR/gh-fail-settings" ] && { echo "gh: HTTP 502" >&2; exit 1; }
+    [ "$(opt -H)" = "Accept: application/vnd.github.raw" ] || { echo '{"type": "file", "encoding": "base64", "content": "e30="}'; exit 0; }
     [ -f "$STUB_DIR/no-main" ] && { echo '{"message":"No commit found for the ref main","status":"404"}'; echo "gh: No commit found for the ref main (HTTP 404)" >&2; exit 1; }
     [ -f "$STUB_DIR/settings.json" ] || { echo '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
     cat "$STUB_DIR/settings.json" ;;
@@ -476,6 +477,9 @@ ok "a follow-up round's too, a level the report left out missing, and the round 
 execution odd.json 600 0.60 $'Posted.\n{"findings": '"$(f 0 0 n n n 0)"', "risk": "Severe", "humanReview": "light"}'
 made odd --run 'PR Review' --result odd.json --findings-from-report --review-from-report
 ok "a tier or level the report wrote otherwise is left out, and no review is recorded with neither" '[ "$(jq -c "has(\"review\")" "$STUB_DIR/odd")" = false ] && [[ $(jq -r .id "$STUB_DIR/odd") =~ $UUID4 ]]'
+made given --run 'PR Review' --result review.json --findings "$(f 0 0 0 n n 0)" --review-from-report
+made none --follow-up 1 --result follow.json --no-findings --review-from-report
+ok "the report is read for the review when the findings come from elsewhere" '[ "$(jq -c "[.review, .findings.critical]" "$STUB_DIR/given")" = "[{\"risk\":\"Medium\",\"humanReview\":\"Detailed\"},0]" ] && [ "$(jq -c "[.run, .review]" "$STUB_DIR/none")" = "[\"Review 2\",{\"risk\":\"High\"}]" ]'
 execution plain.json 600 0.60 $'Posted.\n'"$(line 0 0 n n n 0)"
 made plain --run 'PR Review' --result plain.json --findings-from-report --review-from-report
 ok "and so does a report with today's findings line" '[ "$(jq -c "has(\"review\")" "$STUB_DIR/plain")" = false ]'
@@ -563,26 +567,27 @@ printf '%s\n' '[{"filename": "src/App/Main.cs", "additions": 10, "deletions": 2}
   {"filename": "READMEXmd", "additions": 100, "deletions": 0},
   {"filename": "testsX/a.cs", "additions": 200, "deletions": 0},
   {"filename": "tests/deep/a.cs", "additions": 1000, "deletions": 0},
+  {"filename": "tests/x.md", "additions": 50000, "deletions": 7},
   {"filename": "spec/a.cs", "additions": 3, "deletions": 0},
   {"filename": "spec/ab.cs", "additions": 300, "deletions": 0},
   {"filename": "guide/x.txt", "additions": 2, "deletions": 0},
   {"filename": "guide/sub/x.txt", "additions": 400, "deletions": 0}]' > "$STUB_DIR/files.json"
-printf '{"title": "Count the lines", "state": "closed", "merged": true, "closed_at": "2026-12-07T17:59:24Z", "merge_commit_sha": "%s", "head": {"sha": "abcdef0"}, "changed_files": 13}\n' "$SHA" > "$STUB_DIR/pull.json"
+printf '{"title": "Count the lines", "state": "closed", "merged": true, "closed_at": "2026-12-07T17:59:24Z", "merge_commit_sha": "%s", "head": {"sha": "abcdef0"}, "changed_files": 14}\n' "$SHA" > "$STUB_DIR/pull.json"
 printf '%s\n' '{"clone": "~/x", "stats": {"repo": "o/stats", "lines": {"tests": ["**/*.Tests/**", "**/*.tests.sh", "tests/**", "spec/?.cs"], "docs": ["**/*.md", "guide/*.txt"]}}}' > "$STUB_DIR/settings.json"
 run close "$PR"
 ok "it names the pull request's title, that it merged, and when it closed" '[ "$RC" = 0 ] && [ "$(jq -c "[.run, .at, .commit, .variant, .close.title, .close.merged, .close.closedAt]" <<<"$OUTPUT")" = "[\"Closed\",\"2026-12-07T17:59:24Z\",\"$SHA\",\"control\",\"Count the lines\",true,\"2026-12-07T17:59:24Z\"]" ]'
-ok "it sorts each file by the setting's patterns, tests before docs, the rest code" '[ "$(jq -c .close.lines <<<"$OUTPUT")" = "{\"code\":{\"added\":1017,\"deleted\":9},\"tests\":{\"added\":1038,\"deleted\":1},\"docs\":{\"added\":7,\"deleted\":4}}" ]'
+ok "it sorts each file by the setting's patterns, tests before docs, the rest code" '[ "$(jq -c .close.lines <<<"$OUTPUT")" = "{\"code\":{\"added\":1017,\"deleted\":9},\"tests\":{\"added\":51038,\"deleted\":8},\"docs\":{\"added\":7,\"deleted\":4}}" ]'
 ok "it has an id, and no cost, findings, model or effort" '[[ $(jq -r .id <<<"$OUTPUT") =~ $UUID4 ]] && [ "$(jq -c "[has(\"cost\"), has(\"findings\"), has(\"model\"), has(\"effort\")]" <<<"$OUTPUT")" = "[false,false,false,false]" ]'
-ok "it reads main's settings, never the pull request's" 'grep -qF "contents/.gaffer/chain.json?ref=main" "$STUB_DIR/gh-log"'
+ok "it reads main's settings, never the pull request's, as the raw file" 'grep -qF "contents/.gaffer/chain.json?ref=main|-H|Accept: application/vnd.github.raw|" "$STUB_DIR/gh-log"'
 printf '%s\n' '{"clone": "~/x", "stats": {"repo": "o/stats"}}' > "$STUB_DIR/settings.json"
 run close "$PR"
-ok "with no lines named, Markdown is docs and nothing is tests" '[ "$RC" = 0 ] && [ "$(jq -c .close.lines <<<"$OUTPUT")" = "{\"code\":{\"added\":2057,\"deleted\":10},\"tests\":{\"added\":0,\"deleted\":0},\"docs\":{\"added\":5,\"deleted\":4}}" ]'
+ok "with no lines named, Markdown is docs and nothing is tests" '[ "$RC" = 0 ] && [ "$(jq -c .close.lines <<<"$OUTPUT")" = "{\"code\":{\"added\":2057,\"deleted\":10},\"tests\":{\"added\":0,\"deleted\":0},\"docs\":{\"added\":50005,\"deleted\":11}}" ]'
 printf '%s\n' '{"stats": {"repo": "o/stats", "lines": {"tests": null, "docs": null}}}' > "$STUB_DIR/settings.json"
 run close "$PR"
-ok "and so with each field of lines null" '[ "$RC" = 0 ] && [ "$(jq -c .close.lines.tests <<<"$OUTPUT")" = "{\"added\":0,\"deleted\":0}" ] && [ "$(jq -c .close.lines.docs <<<"$OUTPUT")" = "{\"added\":5,\"deleted\":4}" ]'
+ok "and so with each field of lines null" '[ "$RC" = 0 ] && [ "$(jq -c .close.lines.tests <<<"$OUTPUT")" = "{\"added\":0,\"deleted\":0}" ] && [ "$(jq -c .close.lines.docs <<<"$OUTPUT")" = "{\"added\":50005,\"deleted\":11}" ]'
 rm "$STUB_DIR/settings.json"
 run close "$PR"
-ok "and so with no settings file on main" '[ "$RC" = 0 ] && [ "$(jq -c .close.lines.docs <<<"$OUTPUT")" = "{\"added\":5,\"deleted\":4}" ]'
+ok "and so with no settings file on main" '[ "$RC" = 0 ] && [ "$(jq -c .close.lines.docs <<<"$OUTPUT")" = "{\"added\":50005,\"deleted\":11}" ]'
 printf '{"title": "Abandoned", "state": "closed", "merged": false, "closed_at": "2026-12-07T18:00:00Z", "merge_commit_sha": "1234567", "head": {"sha": "%s"}}\n' "$SHA" > "$STUB_DIR/pull.json"
 run close "$PR"
 ok "a pull request closed unmerged says so, on its head commit" '[ "$RC" = 0 ] && [ "$(jq -c "[.close.merged, .commit]" <<<"$OUTPUT")" = "[false,\"$SHA\"]" ]'

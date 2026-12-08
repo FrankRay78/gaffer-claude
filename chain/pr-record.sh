@@ -160,6 +160,7 @@ make_record() {
     given) findings=$(readable_findings "$findings") ;;
     none) findings='{"critical":null,"major":null,"minor":null,"mechanical":null,"fixed":null,"left":null}' ;;
   esac
+  [ "$review_from_report" = 0 ] || [ -n "$report" ] || report=$(report_line "$result")
 
   # A follow-up is the command's round 2 or later, so `Review 1` is round 2. The caller's number
   # stands where the report gave no such round, or one written so (`2.0`, `1e30`) that it is not
@@ -182,7 +183,6 @@ make_record() {
   [ "$run" != Closed ] || refuse "a Closed record is made by close, not make"
   if [ "$review_from_report" = 1 ]; then
     [ "$run" = 'PR Review' ] || [ -n "$follow_up" ] || refuse "--review-from-report is for a PR Review or a follow-up round"
-    [ -n "$report" ] || report=$(report_line "$result")
     # A tier or level the report wrote any other way is left out, as an unreadable count is.
     [ -z "$report" ] || review=$(jq -c '
       (if .risk | IN("Low", "Medium", "High") then {risk} else {} end)
