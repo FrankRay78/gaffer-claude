@@ -73,6 +73,25 @@ A workflow ships through the plugin's reusable [`ship-record.yml`](../.github/wo
 
 Reopening does nothing, so the published tables stay while the pull request is open again. A later close that finds records removes both blocks and rebuilds them from the records alone, which loses cost rows written into the footer by other means. A close that finds no records changes nothing. A record lost before the close leaves its run unknown or without a row: artifacts last at most 90 days on a public repository.
 
+### Setting up a stats repository
+
+A stats repository keeps the records one or more source repositories ship, and the extracts built from them. Nothing in it is written by hand but a correction to a record.
+
+1. **Create the repository**, private or public, with a `main` branch.
+2. **Copy the two workflows** from [`templates/stats-repo/`](../templates/stats-repo/) into its `.github/workflows/`, unchanged: `gaffer-record.yml`, which a source repository dispatches with the inputs `pr` and `record`, and `gaffer-rebuild.yml`, run by hand. Each loads gaffer from its `main` and runs [`chain/stats.sh`](../chain/stats.sh). They share one concurrency group that queues every run (`queue: max`), so commits land one at a time.
+3. **Create a GitHub App** with the repository permission Actions: read and write, and install it on the stats repository alone. In each source repository, add its ID as the secret `GAFFER_STATS_APP_ID` and a private key as `GAFFER_STATS_APP_KEY`, and pass both only to the shipping job (*Shipping to a stats repository*).
+4. **Name it** in each source repository's `.gaffer/chain.json` on `main`, as `stats.repo` (*The settings file*), with `stats.lines` if Markdown is not the only documentation or there are tests to count apart.
+
+What it holds:
+
+- `records/<owner>/<repo>/<pr>/<at>-<run>-<id8>.json` — one schema 2 record per file, `<at>` the record's time with its colons made dashes, `<run>` its run in lower case with spaces made dashes (`raise-pr`, `review-2`), `<id8>` the first 8 characters of its `id`. `gaffer-record.yml` checks a bundle, refuses one whose `pr` is not its input's, and writes each record whose file does not exist yet: a record delivered twice is stored once.
+- `out/`, regenerated whole by every run of either workflow, in the same job that stored the records:
+  - `costs.md` and `costs.csv` — one row per pull request with a `Closed` record, newest close first: its title and close date, its lines as code, tests and docs, the risk tier and human-review level its first `PR Review` gave, each stage's cost (a stage run twice summed, Follow-up 2+ every round after the first follow-up), the chain and review subtotals, Refresh and the total, and the model and effort each stage was configured with. Every subtotal and total is the sum of the cells beside it; the page's bottom row sums every row.
+  - `records.jsonl` — every record on a line of its own, with its `repo` and `pr`.
+  - `open.md` — the pull requests with records but no `Closed` record.
+
+**Correcting a record** is a hand edit to its file, committed to `main`; then run `gaffer-rebuild.yml`. Git keeps the original. A record file the schema refuses fails the build, naming the file, and leaves `out/` as it was.
+
 ### Reading the findings table
 
 Each row is one run's own report of what it found, in the run's own terms. A cell holds one of three things:
