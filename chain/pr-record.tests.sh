@@ -695,11 +695,13 @@ made rec --run Verify --result a.json --at 2026-12-04T11:00:00Z --findings "$(f 
 run ship FrankRay78/NetPace-stats b2.json
 ok "the dispatch names gaffer-record.yml in the stats repository" '[ "$RC" = 0 ] && grep -qF "workflow|run|gaffer-record.yml|--repo|FrankRay78/NetPace-stats|" "$STUB_DIR/gh-log"'
 ok "with the pull request number and the bundle as its inputs" '[ "$(head -1 "$STUB_DIR/dispatched")" = "pr=5" ] && [ "$(sed -n "2s/^record=//p" "$STUB_DIR/dispatched" | jq -c .)" = "$(jq -c . "$STUB_DIR/b2.json")" ]'
-(cd "$STUB_DIR" && bash "$SCRIPT" bundle 5 rec </dev/null > b1.json)
+made rec1 --run Verify --result a.json --at 2026-12-04T11:00:00Z --findings "$(f 0 1 2 n 1 1)"
+(cd "$STUB_DIR" && bash "$SCRIPT" bundle 5 rec1 </dev/null > b1.json)
 rm -f "$STUB_DIR/gh-log"
-for refused in "a schema 1 bundle:b1.json" "a file that is no bundle:a.json" "a missing file:nothing.json"; do
-  run ship FrankRay78/NetPace-stats "${refused#*:}"
-  ok "${refused%%:*} is refused, and nothing is dispatched" '[ "$RC" != 0 ] && grep -q "^pr-record: " <<<"$OUTPUT" && ! grep -q "^workflow|" "$STUB_DIR/gh-log" 2>/dev/null'
+for refused in "a schema 1 bundle:b1.json:is a schema 1 bundle" "a file that is no bundle:a.json:is not a record bundle" "a missing file:nothing.json:is not a record bundle"; do
+  IFS=: read -r name file says <<<"$refused"
+  run ship FrankRay78/NetPace-stats "$file"
+  ok "$name is refused, saying so, and nothing is dispatched" '[ "$RC" != 0 ] && grep -qF "$says" <<<"$OUTPUT" && ! grep -q "^workflow|" "$STUB_DIR/gh-log" 2>/dev/null'
 done
 run ship no-owner b2.json
 ok "a stats repository that is not owner/name is refused" '[ "$RC" != 0 ] && ! grep -q "^workflow|" "$STUB_DIR/gh-log" 2>/dev/null'
