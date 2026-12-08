@@ -228,7 +228,7 @@ close_record() {
   rm -f "$err"
   lines=$(jq -c '(.stats.lines // {}) as $l
     | if ($l | type == "object") and ($l | keys - ["tests", "docs"] | length == 0)
-        and all($l[]; type == "array" and all(.[]; type == "string" and length > 0))
+        and all($l[]; . == null or (type == "array" and all(.[]; type == "string" and length > 0)))
       then {tests: ($l.tests // []), docs: ($l.docs // ["**/*.md"])} else error("x") end' <<<"$settings" 2>/dev/null) \
     || die "main's .gaffer/chain.json in $repo has a stats.lines this script cannot read; no record was made."
   files=$(gh api --paginate "repos/$repo/pulls/$number/files?per_page=100" --jq '.[] | {filename, additions, deletions}' </dev/null) \

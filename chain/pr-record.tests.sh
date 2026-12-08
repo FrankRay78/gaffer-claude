@@ -551,6 +551,9 @@ ok "it reads main's settings, never the pull request's" 'grep -qF "contents/.gaf
 printf '%s\n' '{"clone": "~/x", "stats": {"repo": "o/stats"}}' > "$STUB_DIR/settings.json"
 run close "$PR"
 ok "with no lines named, Markdown is docs and nothing is tests" '[ "$RC" = 0 ] && [ "$(jq -c .close.lines <<<"$OUTPUT")" = "{\"code\":{\"added\":52,\"deleted\":10},\"tests\":{\"added\":0,\"deleted\":0},\"docs\":{\"added\":5,\"deleted\":4}}" ]'
+printf '%s\n' '{"stats": {"repo": "o/stats", "lines": {"tests": null, "docs": null}}}' > "$STUB_DIR/settings.json"
+run close "$PR"
+ok "and so with each field of lines null" '[ "$RC" = 0 ] && [ "$(jq -c .close.lines.tests <<<"$OUTPUT")" = "{\"added\":0,\"deleted\":0}" ] && [ "$(jq -c .close.lines.docs <<<"$OUTPUT")" = "{\"added\":5,\"deleted\":4}" ]'
 rm "$STUB_DIR/settings.json"
 run close "$PR"
 ok "and so with no settings file on main" '[ "$RC" = 0 ] && [ "$(jq -c .close.lines.docs <<<"$OUTPUT")" = "{\"added\":5,\"deleted\":4}" ]'
