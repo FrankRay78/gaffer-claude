@@ -57,10 +57,10 @@ The two failure directions are not equal in cost, and the rules above fail safe 
 `/gaffer:review-pr` and `/gaffer:review-followup` write **no verdict**. Each ends its report on a findings line instead, which is not a verdict: it has no `schema` and no `outcome`, says nothing about success, and nothing gates on it. A review run's success is the review it posted ([`unattended.md`](unattended.md) → *Checking the result*).
 
 ```json
-{"findings": {"critical": 0, "major": 1, "minor": null, "mechanical": null, "fixed": 2, "left": 1}, "round": 2}
+{"findings": {"critical": 0, "major": 1, "minor": null, "mechanical": null, "fixed": 2, "left": 1}, "round": 2, "risk": "Medium", "humanReview": "Light"}
 ```
 
-`findings` has the six fields of the verdict's `findings` above. `round` is `/gaffer:review-followup`'s alone: the command's number for the round, in which the first review is round 1 and the first follow-up round 2. [`chain/pr-record.sh`](../chain/pr-record.sh) reads the line to record the run ([`chain.md`](chain.md) → *The record*), taking it from the report's final non-blank line, or the line above a closing code fence, with only an indent and wrapping `*`, `_` or backticks stripped; a count it cannot read is recorded as unknown.
+`findings` has the six fields of the verdict's `findings` above. `round` is `/gaffer:review-followup`'s alone: the command's number for the round, in which the first review is round 1 and the first follow-up round 2. `risk` (`Low`, `Medium` or `High`) and `humanReview` (`Optional`, `Light` or `Detailed`) are the review's risk tier and human-review level, as its tier line states them; a schema 2 record keeps them, and leaves out one written any other way. [`chain/pr-record.sh`](../chain/pr-record.sh) reads the line to record the run ([`chain.md`](chain.md) → *The record*), taking it from the report's final non-blank line, or the line above a closing code fence, with only an indent and wrapping `*`, `_` or backticks stripped; a count it cannot read is recorded as unknown.
 
 ## Changing the schema
 

@@ -6,8 +6,10 @@
 # description says once its records are published into it. Both are provable from outside with a
 # stub `gh` first on PATH, so nothing reaches GitHub and no description is really edited. The stub
 # holds one pull request's description in body.md, lists the artifacts in artifacts.json, "downloads"
-# a run's artifact by copying runs/<id>/, and applies a `gh pr edit` write to body.md. A
-# gh-fail-list, gh-fail-download, gh-fail-view or gh-fail-edit file fails that one call.
+# a run's artifact by copying runs/<id>/, and applies a `gh pr edit` write to body.md. For `close`
+# it answers with pull.json, files.json and settings.json, whose absence is GitHub's Not Found, or
+# with no-main its answer for a missing branch. A gh-fail-list, gh-fail-download, gh-fail-view,
+# gh-fail-edit, gh-fail-pull, gh-fail-files or gh-fail-settings file fails that one call.
 #
 #   Usage:  bash chain/pr-record.tests.sh
 
@@ -32,8 +34,20 @@ case "$1 $2" in
     [ -f "$STUB_DIR/gh-fail-list" ] && { echo "gh: HTTP 502" >&2; exit 1; }
     case "$3" in
       "repos/o/r/actions/artifacts?name=gaffer-record-pr5&per_page=100") jq -r "$(opt --jq)" "$STUB_DIR/artifacts.json" ;;
+      "repos/o/r/pulls/5/files?per_page=100")
+        [ -f "$STUB_DIR/gh-fail-files" ] && { echo "gh: HTTP 502" >&2; exit 1; }
+        jq -c "$(opt --jq)" "$STUB_DIR/files.json" ;;
       *) echo "stub gh: unexpected path: $3" >&2; exit 1 ;;
     esac ;;
+  "api repos/o/r/pulls/5")
+    [ -f "$STUB_DIR/gh-fail-pull" ] && { echo "gh: HTTP 502" >&2; exit 1; }
+    if [ -n "$(opt --jq)" ]; then jq -c "$(opt --jq)" "$STUB_DIR/pull.json"; else cat "$STUB_DIR/pull.json"; fi ;;
+  "api repos/o/r/contents/.gaffer/chain.json?ref=main")
+    [ -f "$STUB_DIR/gh-fail-settings" ] && { echo "gh: HTTP 502" >&2; exit 1; }
+    [ "$(opt -H)" = "Accept: application/vnd.github.raw" ] || { echo '{"type": "file", "encoding": "base64", "content": "e30="}'; exit 0; }
+    [ -f "$STUB_DIR/no-main" ] && { echo '{"message":"No commit found for the ref main","status":"404"}'; echo "gh: No commit found for the ref main (HTTP 404)" >&2; exit 1; }
+    [ -f "$STUB_DIR/settings.json" ] || { echo '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    cat "$STUB_DIR/settings.json" ;;
   "run download")
     [ -f "$STUB_DIR/gh-fail-download" ] && { echo "gh: could not download" >&2; exit 1; }
     mkdir -p "$(opt --dir)" && cp "$STUB_DIR/runs/$3/"* "$(opt --dir)/" ;;
@@ -420,6 +434,222 @@ ok "runs that review nothing print no table" '[ "$RC" = 0 ] && [ -z "$OUTPUT" ]'
 made skipped --run Verify --result verify.json --findings "$(f n n n n n n)"
 run findings-table skipped
 ok "a review run that looked for nothing still has its row" '[ "$RC" = 0 ] && grep -qxF "| Verify | — | — | — | — | — | — |" <<<"$OUTPUT"'
+
+UUID4='^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+echo "A record made with no schema 2 option is the record made today:"
+new_case
+result a.json 1000 1.00
+made rec --run Verify --result a.json --at 2026-12-04T11:00:00Z --commit "$SHA" --findings "$(f 0 1 2 n 1 1)"
+OUTPUT=$(cat "$STUB_DIR/rec")
+ok "it holds only the run, time, commit, cost and findings" '[ "$(jq -c "keys" <<<"$OUTPUT")" = "[\"at\",\"commit\",\"cost\",\"findings\",\"run\"]" ]'
+(cd "$STUB_DIR" && bash "$SCRIPT" bundle 5 rec </dev/null > b.json)
+ok "and bundles as schema 1, with no repository" '[ "$(jq -c "[.schema, has(\"repo\")]" "$STUB_DIR/b.json")" = "[1,false]" ]'
+run check b.json
+ok "which passes the shape check" '[ "$RC" = 0 ]'
+
+echo "A schema 2 record carries an id, the configured model and effort, and its variant:"
+new_case
+result a.json 1000 1.00
+made rec --run Verify --result a.json --at 2026-12-04T11:00:00Z --commit "$SHA" --findings "$(f 0 1 2 n 1 1)" --model claude-opus-5-5 --effort high
+OUTPUT=$(cat "$STUB_DIR/rec")
+ok "it names the model and effort it was given, and the variant control" '[ "$(jq -c "[.model, .effort, .variant]" <<<"$OUTPUT")" = "[\"claude-opus-5-5\",\"high\",\"control\"]" ]'
+ok "its id is a version 4 UUID" '[[ $(jq -r .id <<<"$OUTPUT") =~ $UUID4 ]]'
+ok "and it still holds the run, time, commit, cost and findings" '[ "$(jq -c "[.run, .at, .commit, .findings.minor, (.cost.total_cost_usd == 1)]" <<<"$OUTPUT")" = "[\"Verify\",\"2026-12-04T11:00:00Z\",\"$SHA\",2,true]" ]'
+made rec2 --run Verify --result a.json --at 2026-12-04T11:00:00Z --commit "$SHA" --findings "$(f 0 1 2 n 1 1)" --model claude-opus-5-5 --effort high
+ok "two records made alike have different ids" '[ "$(jq -r .id "$STUB_DIR/rec")" != "$(jq -r .id "$STUB_DIR/rec2")" ]'
+made only_model --run Build --result a.json --no-findings --model claude-sonnet-5-5
+ok "an effort not given is recorded as null" '[ "$(jq -c "[.model, .effort, .variant]" "$STUB_DIR/only_model")" = "[\"claude-sonnet-5-5\",null,\"control\"]" ]'
+made only_effort --run Build --result a.json --no-findings --effort low
+ok "and a model not given is recorded as null" '[ "$(jq -c "[.model, .effort]" "$STUB_DIR/only_effort")" = "[null,\"low\"]" ] && [[ $(jq -r .id "$STUB_DIR/only_effort") =~ $UUID4 ]]'
+(cd "$STUB_DIR" && bash "$SCRIPT" bundle --repo FrankRay78/NetPace 5 rec only_model only_effort </dev/null > b.json)
+ok "bundled with a repository, it is a schema 2 bundle naming the repository and the pull request" '[ "$(jq -c "[.schema, .repo, .pr, (.records | length)]" "$STUB_DIR/b.json")" = "[2,\"FrankRay78/NetPace\",5,3]" ]'
+run check b.json
+ok "which passes the shape check" '[ "$RC" = 0 ]'
+
+echo "A review record carries the review's risk tier and human-review level from its report:"
+new_case
+execution review.json 5000 5.00 $'Posted.\n{"findings": '"$(f 1 1 n n n 2)"', "risk": "Medium", "humanReview": "Detailed"}'
+made pr --run 'PR Review' --result review.json --at 2026-12-04T14:00:00Z --commit "$SHA" --findings-from-report --review-from-report --model m --effort max
+ok "the review holds the tier and the level" '[ "$(jq -c .review "$STUB_DIR/pr")" = "{\"risk\":\"Medium\",\"humanReview\":\"Detailed\"}" ] && [ "$(jq -c .findings.critical "$STUB_DIR/pr")" = 1 ]'
+execution follow.json 600 0.60 $'Round posted.\n```json\n{"findings": '"$(f 0 1 n n 2 1)"$', "round": 3, "risk": "High"}\n```'
+made fu --follow-up 9 --result follow.json --at 2026-12-04T15:00:00Z --commit "$SHA" --findings-from-report --review-from-report
+ok "a follow-up round's too, a level the report left out missing, and the round still named from the report" '[ "$(jq -c "[.run, .review]" "$STUB_DIR/fu")" = "[\"Review 2\",{\"risk\":\"High\"}]" ]'
+execution odd.json 600 0.60 $'Posted.\n{"findings": '"$(f 0 0 n n n 0)"', "risk": "Severe", "humanReview": "light"}'
+made odd --run 'PR Review' --result odd.json --findings-from-report --review-from-report
+ok "a tier or level the report wrote otherwise is left out, and no review is recorded with neither" '[ "$(jq -c "has(\"review\")" "$STUB_DIR/odd")" = false ] && [[ $(jq -r .id "$STUB_DIR/odd") =~ $UUID4 ]]'
+made given --run 'PR Review' --result review.json --findings "$(f 0 0 0 n n 0)" --review-from-report
+made none --follow-up 1 --result follow.json --no-findings --review-from-report
+ok "the report is read for the review when the findings come from elsewhere" '[ "$(jq -c "[.review, .findings.critical]" "$STUB_DIR/given")" = "[{\"risk\":\"Medium\",\"humanReview\":\"Detailed\"},0]" ] && [ "$(jq -c "[.run, .review]" "$STUB_DIR/none")" = "[\"Review 2\",{\"risk\":\"High\"}]" ]'
+execution plain.json 600 0.60 $'Posted.\n'"$(line 0 0 n n n 0)"
+made plain --run 'PR Review' --result plain.json --findings-from-report --review-from-report
+ok "and so does a report with today's findings line" '[ "$(jq -c "has(\"review\")" "$STUB_DIR/plain")" = false ]'
+(cd "$STUB_DIR" && bash "$SCRIPT" bundle --repo o/r 5 pr fu odd plain </dev/null > b.json)
+run check b.json
+ok "they pass the shape check" '[ "$RC" = 0 ]'
+
+echo "A schema 2 option is refused where it cannot be recorded:"
+new_case
+result a.json 1 0.01
+refused "an effort that is not one" make --run Verify --result a.json --no-findings --effort extreme
+refused "several efforts in one" make --run Verify --result a.json --no-findings --effort 'low medium'
+refused "a model with a space in it" make --run Verify --result a.json --no-findings --model 'opus | x'
+refused "an empty model" make --run Verify --result a.json --no-findings --model ''
+LC_ALL=en_US.UTF-8 run make --run Verify --result a.json --no-findings --model 'claudé'
+ok "a model with a letter outside ASCII, whatever the locale" '[ "$RC" != 0 ] && grep -qF "not a model name" <<<"$OUTPUT"'
+refused "a variant, which is always control this round" make --run Verify --result a.json --no-findings --variant control
+refused "a review asked of a run that is not a review" make --run Verify --result a.json --no-findings --review-from-report
+refused "a schema 2 option on a Closed run, which close makes" make --run Closed --result a.json --no-findings --model m
+(cd "$STUB_DIR" && bash "$SCRIPT" make --run Verify --result a.json --no-findings </dev/null > rec)
+refused "bundle with a repository that is not owner/name" bundle --repo NetPace 5 rec
+refused "bundle with a repository named only by dots" bundle --repo o/.. 5 rec
+refused "bundle with --repo and no value" bundle 5 rec --repo
+
+# closed_pull — a pull request merged at $SHA that changed no file, as GitHub gives it.
+closed_pull() {
+  printf '[]\n' > "$STUB_DIR/files.json"
+  printf '{"title": "t", "state": "closed", "merged": true, "closed_at": "2026-12-07T18:00:00Z", "merge_commit_sha": "%s", "head": {"sha": "%s"}}\n' "$SHA" "$SHA" > "$STUB_DIR/pull.json"
+}
+
+echo "The shape check holds a schema 2 bundle to the schema:"
+new_case
+result a.json 1000 1.00 $'Posted.\n{"findings": '"$(f 0 1 n n n 1)"', "risk": "Low", "humanReview": "Optional"}'
+made rv --run 'PR Review' --result a.json --at 2026-12-04T14:00:00Z --commit "$SHA" --findings-from-report --review-from-report --model claude-opus-5-5 --effort high
+closed_pull
+(cd "$STUB_DIR" && PATH="$SB/bin:$PATH" bash "$SCRIPT" close "$PR" </dev/null > cl)
+(cd "$STUB_DIR" && bash "$SCRIPT" bundle --repo o/r 5 rv cl </dev/null > good.json)
+run check good.json
+ok "a review and a Closed record pass" '[ "$RC" = 0 ]'
+made md --run Verify --result a.json --no-findings --model 'claude-opus-4-5[1m]' --effort xhigh
+(cd "$STUB_DIR" && bash "$SCRIPT" bundle --repo o/r 5 md </dev/null > md.json)
+run check md.json
+ok "a model with a context suffix in brackets is made and kept" '[ "$RC" = 0 ] && [ "$(jq -r .model "$STUB_DIR/md")" = "claude-opus-4-5[1m]" ]'
+good="$(cat "$STUB_DIR/good.json")"
+refuses "a schema 2 bundle with no repository" 'del(.repo)'
+refuses "a repository that is not owner/name" '.repo = "NetPace -->"'
+refuses "a schema 1 bundle holding schema 2 records" 'del(.repo) | .schema = 1'
+refuses "a schema 2 bundle holding a schema 1 record" '.records[0] |= del(.id, .model, .effort, .variant, .review)'
+refuses "a schema this script does not know" '.schema = 3'
+refuses "an id that is not a UUID" '.records[0].id = "1234"'
+refuses "a record with no id" '.records[0] |= del(.id)'
+refuses "a record with no model key" '.records[0] |= del(.model)'
+refuses "a model carrying Markdown" '.records[0].model = "a | b"'
+refuses "an effort that is not one" '.records[0].effort = "extreme"'
+refuses "a variant other than control" '.records[0].variant = "imported"'
+refuses "a Closed record of a variant other than control" '.records[1].variant = "trial"'
+refuses "an unknown key on a schema 2 record" '.records[0].report = "text"'
+refuses "a tier that is not one" '.records[0].review.risk = "Severe"'
+refuses "a review with an unknown key" '.records[0].review.why = "text"'
+refuses "a review on a run that is not a review" '.records[0].run = "Verify"'
+refuses "a Closed record with a cost" '.records[1].cost = {type: "result"}'
+refuses "a Closed record with a model" '.records[1].model = null'
+refuses "a Closed record with no close" '.records[1] |= del(.close)'
+refuses "a close on a record that is not Closed" '.records[0].close = .records[1].close'
+refuses "a title carrying a line break" '.records[1].close.title = "a\n| x |"'
+refuses "a title carrying a line separator" '.records[1].close.title = "a\u2028b"'
+refuses "a title carrying a bidirectional override" '.records[1].close.title = "a\u202eb"'
+refuses "a title carrying a C1 control" '.records[1].close.title = "a\u0085b"'
+refuses "a repository named only by dots" '.repo = "o/.."'
+refuses "a title too long to be one" '.records[1].close.title = ("x" * 300)'
+refuses "merged that is not true or false" '.records[1].close.merged = "yes"'
+refuses "a close time that is not one" '.records[1].close.closedAt = "yesterday"'
+refuses "a line count that is not a whole number" '.records[1].close.lines.code.added = 1.5'
+refuses "a line class this schema does not know" '.records[1].close.lines.config = {added: 0, deleted: 0}'
+refuses "a line class missing" '.records[1].close.lines |= del(.docs)'
+
+echo "A closed pull request's Closed record counts its lines from GitHub's file list:"
+new_case
+printf '%s\n' '[{"filename": "src/App/Main.cs", "additions": 10, "deletions": 2},
+  {"filename": "src/App.Tests/MainTests.cs", "additions": 30, "deletions": 1},
+  {"filename": "chain/x.tests.sh", "additions": 5, "deletions": 0},
+  {"filename": "README.md", "additions": 4, "deletions": 4},
+  {"filename": "docs/a/b.md", "additions": 1, "deletions": 0},
+  {"filename": "notes.markdown", "additions": 7, "deletions": 7},
+  {"filename": "READMEXmd", "additions": 100, "deletions": 0},
+  {"filename": "testsX/a.cs", "additions": 200, "deletions": 0},
+  {"filename": "tests/deep/a.cs", "additions": 1000, "deletions": 0},
+  {"filename": "tests/x.md", "additions": 50000, "deletions": 7},
+  {"filename": "spec/a.cs", "additions": 3, "deletions": 0},
+  {"filename": "spec/ab.cs", "additions": 300, "deletions": 0},
+  {"filename": "guide/x.txt", "additions": 2, "deletions": 0},
+  {"filename": "guide/sub/x.txt", "additions": 400, "deletions": 0}]' > "$STUB_DIR/files.json"
+printf '{"title": "Count the lines", "state": "closed", "merged": true, "closed_at": "2026-12-07T17:59:24Z", "merge_commit_sha": "%s", "head": {"sha": "abcdef0"}, "changed_files": 14}\n' "$SHA" > "$STUB_DIR/pull.json"
+printf '%s\n' '{"clone": "~/x", "stats": {"repo": "o/stats", "lines": {"tests": ["**/*.Tests/**", "**/*.tests.sh", "tests/**", "spec/?.cs"], "docs": ["**/*.md", "guide/*.txt"]}}}' > "$STUB_DIR/settings.json"
+run close "$PR"
+ok "it names the pull request's title, that it merged, and when it closed" '[ "$RC" = 0 ] && [ "$(jq -c "[.run, .at, .commit, .variant, .close.title, .close.merged, .close.closedAt]" <<<"$OUTPUT")" = "[\"Closed\",\"2026-12-07T17:59:24Z\",\"$SHA\",\"control\",\"Count the lines\",true,\"2026-12-07T17:59:24Z\"]" ]'
+ok "it sorts each file by the setting's patterns, tests before docs, the rest code" '[ "$(jq -c .close.lines <<<"$OUTPUT")" = "{\"code\":{\"added\":1017,\"deleted\":9},\"tests\":{\"added\":51038,\"deleted\":8},\"docs\":{\"added\":7,\"deleted\":4}}" ]'
+ok "it has an id, and no cost, findings, model or effort" '[[ $(jq -r .id <<<"$OUTPUT") =~ $UUID4 ]] && [ "$(jq -c "[has(\"cost\"), has(\"findings\"), has(\"model\"), has(\"effort\")]" <<<"$OUTPUT")" = "[false,false,false,false]" ]'
+ok "it reads main's settings, never the pull request's, as the raw file" 'grep -qF "contents/.gaffer/chain.json?ref=main|-H|Accept: application/vnd.github.raw|" "$STUB_DIR/gh-log"'
+printf '%s\n' '{"clone": "~/x", "stats": {"repo": "o/stats"}}' > "$STUB_DIR/settings.json"
+run close "$PR"
+ok "with no lines named, Markdown is docs and nothing is tests" '[ "$RC" = 0 ] && [ "$(jq -c .close.lines <<<"$OUTPUT")" = "{\"code\":{\"added\":2057,\"deleted\":10},\"tests\":{\"added\":0,\"deleted\":0},\"docs\":{\"added\":50005,\"deleted\":11}}" ]'
+printf '%s\n' '{"stats": {"repo": "o/stats", "lines": {"tests": null, "docs": null}}}' > "$STUB_DIR/settings.json"
+run close "$PR"
+ok "and so with each field of lines null" '[ "$RC" = 0 ] && [ "$(jq -c .close.lines.tests <<<"$OUTPUT")" = "{\"added\":0,\"deleted\":0}" ] && [ "$(jq -c .close.lines.docs <<<"$OUTPUT")" = "{\"added\":50005,\"deleted\":11}" ]'
+rm "$STUB_DIR/settings.json"
+run close "$PR"
+ok "and so with no settings file on main" '[ "$RC" = 0 ] && [ "$(jq -c .close.lines.docs <<<"$OUTPUT")" = "{\"added\":50005,\"deleted\":11}" ]'
+printf '{"title": "Abandoned", "state": "closed", "merged": false, "closed_at": "2026-12-07T18:00:00Z", "merge_commit_sha": "1234567", "head": {"sha": "%s"}}\n' "$SHA" > "$STUB_DIR/pull.json"
+run close "$PR"
+ok "a pull request closed unmerged says so, on its head commit" '[ "$RC" = 0 ] && [ "$(jq -c "[.close.merged, .commit]" <<<"$OUTPUT")" = "[false,\"$SHA\"]" ]'
+jq -n --arg t "$(printf 'Line one\nline two\t%0300d' 0)" --arg s "$SHA" '{title: $t, state: "closed", merged: true, closed_at: "2026-12-07T18:00:00Z", merge_commit_sha: $s, head: {sha: $s}}' > "$STUB_DIR/pull.json"
+run close "$PR"
+printf '%s\n' "$OUTPUT" > "$STUB_DIR/cl"
+(cd "$STUB_DIR" && bash "$SCRIPT" bundle --repo o/r 5 cl </dev/null > b.json)
+ok "a title with control characters, or too long, is made one the shape check keeps" '[ "$(jq -r .close.title "$STUB_DIR/cl" | head -c 18)" = "Line one line two " ] && bash "$SCRIPT" check "$STUB_DIR/b.json"'
+jq '.title = "a\u2028b\u202ec\u0085d"' "$STUB_DIR/pull.json" > "$STUB_DIR/p" && mv "$STUB_DIR/p" "$STUB_DIR/pull.json"
+run close "$PR"
+ok "and so is one with a line separator, a bidirectional override or a C1 control" '[ "$RC" = 0 ] && [ "$(jq -r .close.title <<<"$OUTPUT")" = "a b c d" ]'
+
+echo "A Closed record is refused where it could not be counted:"
+for fault in gh-fail-pull gh-fail-files gh-fail-settings no-main open short; do
+  new_case
+  closed_pull
+  if [ "$fault" = short ]; then jq '.changed_files = 3001' "$STUB_DIR/pull.json" > "$STUB_DIR/p" && mv "$STUB_DIR/p" "$STUB_DIR/pull.json"
+  elif [ "$fault" = open ]; then jq '.state = "open" | .closed_at = null' "$STUB_DIR/pull.json" > "$STUB_DIR/p" && mv "$STUB_DIR/p" "$STUB_DIR/pull.json"; else touch "$STUB_DIR/$fault"; fi
+  run close "$PR"
+  ok "$fault: refused, with no record printed" '[ "$RC" != 0 ] && grep -q "^pr-record: " <<<"$OUTPUT" && ! grep -q "^{" <<<"$OUTPUT"'
+done
+new_case
+closed_pull
+printf '{"stats": {"repo": "o/stats", "lines": {"tests": "**/*.cs"}}}\n' > "$STUB_DIR/settings.json"
+run close "$PR"
+ok "a lines setting of the wrong shape is refused, not read as the default" '[ "$RC" != 0 ] && grep -q "^pr-record: " <<<"$OUTPUT" && ! grep -q "^{" <<<"$OUTPUT"'
+printf '{"stats": {"repo": "o/stats", "lines": false}}\n' > "$STUB_DIR/settings.json"
+run close "$PR"
+ok "and so is lines set to false" '[ "$RC" != 0 ] && ! grep -q "^{" <<<"$OUTPUT"'
+printf '' > "$STUB_DIR/settings.json"
+run close "$PR"
+ok "and so is a settings file with nothing in it" '[ "$RC" != 0 ] && ! grep -q "^{" <<<"$OUTPUT"'
+new_case
+awk 'BEGIN { printf "["; for (i = 0; i < 4000; i++) printf "%s{\"filename\": \"src/a/long/path/to/some/file%05d.cs\", \"additions\": 1, \"deletions\": 0}", (i ? "," : ""), i; print "]" }' > "$STUB_DIR/files.json"
+printf '{"title": "Big", "state": "closed", "merged": true, "closed_at": "2026-12-07T18:00:00Z", "merge_commit_sha": "%s", "head": {"sha": "%s"}, "changed_files": 4000}\n' "$SHA" "$SHA" > "$STUB_DIR/pull.json"
+run close "$PR"
+ok "a pull request with thousands of files is counted" '[ "$RC" = 0 ] && [ "$(jq -c .close.lines.code <<<"$OUTPUT")" = "{\"added\":4000,\"deleted\":0}" ]'
+run close https://github.com/o/r/issues/5
+ok "a URL that is not a pull request's is refused" '[ "$RC" != 0 ] && grep -q "^pr-record: " <<<"$OUTPUT"'
+
+echo "Publishing reads a schema 2 bundle as it reads schema 1:"
+new_case
+result build.json 1000 1.00; result verify.json 2000 2.50
+made r1 --run Build --result build.json --at 2026-12-04T10:00:00Z --no-findings --model m --effort high
+made r2 --run Verify --result verify.json --at 2026-12-04T11:00:00Z --commit "$SHA" --findings "$(f 0 2 3 n 2 3)" --model m --effort high
+closed_pull
+(cd "$STUB_DIR" && PATH="$SB/bin:$PATH" bash "$SCRIPT" close "$PR" </dev/null > r3)
+mkdir -p "$STUB_DIR/runs/100"
+(cd "$STUB_DIR" && bash "$SCRIPT" bundle --repo o/r 5 r1 r2 r3 </dev/null > runs/100/record-100-1.json)
+artifact 100
+publish
+ok "its runs have their rows, and the Closed record none" '[ "$RC" = 0 ] && [ "$(rows "$(block)")" = "Verify" ] && grep -qxF "| Build | 1,000 | \$1.00 |" "$STUB_DIR/body.md" && ! grep -qF "Closed" "$STUB_DIR/body.md"'
+run findings-table r1 r2 r3
+ok "and the findings table printed on its own has no row for it either" '[ "$RC" = 0 ] && [ "$(rows "$OUTPUT")" = "Verify" ]'
+new_case
+result verify.json 2000 2.50
+made r2 --run Verify --result verify.json --at 2026-12-04T11:00:00Z --findings "$(f 0 2 3 n 2 3)" --effort high
+mkdir -p "$STUB_DIR/runs/100"
+(cd "$STUB_DIR" && bash "$SCRIPT" bundle --repo o/elsewhere 5 r2 </dev/null > runs/100/record-100-1.json)
+artifact 100
+publish
+ok "a schema 2 bundle naming another repository is skipped" '[ "$RC" != 0 ] && grep -qF "not a record of this pull request" <<<"$OUTPUT" && [ "$(writes)" = 0 ]'
 
 echo ""
 echo "RESULT: $pass passed, $fail failed"
