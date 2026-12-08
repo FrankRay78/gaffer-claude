@@ -1,8 +1,8 @@
 name: Gaffer Record
 
 # Keeps the records a source repository ships here, and rebuilds out/ from every record kept
-# (gaffer's docs/chain.md → Setting up a stats repository). A source repository's shipping job
-# dispatches this workflow by this file's name with a schema 2 bundle. Each record is
+# (gaffer's docs/chain.md → Setting up a stats repository). A source repository's shipping job, or
+# gaffer's chain, dispatches this workflow by this file's name with a schema 2 bundle. Each record is
 # written to records/<owner>/<repo>/<pr>/ by gaffer's chain/stats.sh, a record already kept is left
 # alone, and out/ is rebuilt and committed in this same job: a commit pushed with GITHUB_TOKEN
 # starts no other workflow, so no push-triggered rebuild would ever run.
