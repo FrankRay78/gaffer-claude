@@ -28,12 +28,14 @@ new_case() {
 # run <args…> — one run of the script. Sets OUTPUT (stdout and stderr) and RC.
 run() { OUTPUT="$(cd "$ROOT" && bash "$SCRIPT" "$@" </dev/null 2>&1)"; RC=$?; }
 
-# next_id — the next record id's number; a file, since records are made in subshells.
-next_id() { local n; n=$(( $(cat "$SB/id" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$SB/id"; echo "$n"; }
+# next_id — the next record id, its number counted in a file, since records are made in subshells.
+next_id() {
+  local n; n=$(( $(cat "$SB/id" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$SB/id"
+  printf '%08x-0000-4000-8000-%012x' "$n" "$n"
+}
 # rec <run> <at> <usd|-> [model effort] [review-json] — one schema 2 run record, on stdout.
 rec() {
-  local ID; ID=$(next_id)
-  jq -n -c --arg id "$(printf '%08x-0000-4000-8000-%012x' "$ID" "$ID")" --arg run "$1" --arg at "$2" --arg usd "$3" \
+  jq -n -c --arg id "$(next_id)" --arg run "$1" --arg at "$2" --arg usd "$3" \
     --arg model "${4-}" --arg effort "${5-}" --arg review "${6-}" '
     {id: $id, run: $run, at: $at, commit: null,
      model: (if $model == "" then null else $model end), effort: (if $effort == "" then null else $effort end),
@@ -44,8 +46,7 @@ rec() {
 }
 # closed <at> <merged> <title> <code+> <code-> <tests+> <tests-> <docs+> <docs-> — a Closed record.
 closed() {
-  local ID; ID=$(next_id)
-  jq -n -c --arg id "$(printf '%08x-0000-4000-8000-%012x' "$ID" "$ID")" --arg at "$1" --argjson m "$2" --arg t "$3" \
+  jq -n -c --arg id "$(next_id)" --arg at "$1" --argjson m "$2" --arg t "$3" \
     --argjson a "[${4},${5},${6},${7},${8},${9}]" '
     {id: $id, run: "Closed", at: $at, commit: null, variant: "control",
      close: {title: $t, merged: $m, closedAt: $at,
@@ -82,7 +83,7 @@ run store bundle.json
 ok "a follow-up round's file is named for its round" '[ "$RC" = 0 ] && stored | grep -qF "/658/2026-12-08T09-00-00Z-review-2-00000003.json"'
 
 echo "Storing refuses what is not a schema 2 bundle, writing nothing:"
-for bad in 'del(.repo) | .schema = 1' '.records[0].run = "Deploy"' '.records[0].id = "x"' '.repo = "../../etc"' '.repo = "o/.."' '.repo = "o/."'; do
+for bad in 'del(.repo) | .schema = 1' '.records[0].run = "Deploy"' '.records[0].id = "x"' '.repo = "../../etc"' '.repo = "o/.."' '.repo = "o/."' '.repo = "o/.git"'; do
   new_case
   bundle o/r 5 "$(rec Verify 2026-12-07T10:00:00Z 1 m high)"
   jq -c "$bad" "$ROOT/bundle.json" > "$ROOT/bad.json"
@@ -90,10 +91,15 @@ for bad in 'del(.repo) | .schema = 1' '.records[0].run = "Deploy"' '.records[0].
   ok "refused: $bad" '[ "$RC" != 0 ] && [ -n "$OUTPUT" ] && [ ! -e "$ROOT/records" ]'
 done
 new_case
+bundle o/r 5 "$(rec Verify 2026-12-07T10:00:00Z 1 m high)"
+sed 's/"pr":5,/"pr":5.0,/' "$ROOT/bundle.json" > "$ROOT/bad.json"
+run store bad.json
+ok "refused: a pull request number written 5.0" '[ "$RC" != 0 ] && [ ! -e "$ROOT/records" ]'
+new_case
 run store nothing.json
 ok "a missing file is refused" '[ "$RC" != 0 ] && [ ! -e "$ROOT/records" ]'
 
-# A repository's pull requests: #5 built by the chain, reviewed three rounds and refreshed twice;
+# A repository's pull requests: #5 built by the chain, reviewed, followed up three rounds and refreshed twice;
 # #7 reviewed only, closed unmerged, with a | in its title; #9 still open.
 fixture() {
   bundle o/r 5 \
@@ -178,12 +184,45 @@ rm "$ROOT/records/o/r/5/2026-12-09T00-00-00Z-build-ffffffff.json"
 printf 'not json\n' > "$ROOT/records/o/r/7/broken.json"
 run build
 ok "and so does one that is not JSON" '[ "$RC" != 0 ] && grep -qF "broken.json" <<<"$OUTPUT" && diff -r "$ROOT/before" "$ROOT/out" >/dev/null'
+rm "$ROOT/records/o/r/7/broken.json"
+one=$(cd "$ROOT" && ls records/o/r/7/*.json | head -1)
+refused_build() { names=$2; run build; ok "$1 fails the build, naming it, and out/ is left as it was" '[ "$RC" != 0 ] && grep -qF "$names" <<<"$OUTPUT" && diff -r "$ROOT/before" "$ROOT/out" >/dev/null && ! ls -a "$ROOT" | grep -q "^.stats-build"'; }
+: > "$ROOT/records/o/r/7/empty.json"; refused_build "an empty record file" empty.json; rm "$ROOT/records/o/r/7/empty.json"
+cat "$ROOT/$one" "$ROOT/$one" > "$ROOT/records/o/r/7/two.json"; refused_build "a file holding two records" two.json; rm "$ROOT/records/o/r/7/two.json"
+cp "$ROOT/$one" "$ROOT/records/o/r/7/copy.json"; refused_build "a record kept twice" "records/o/r/7"; rm "$ROOT/records/o/r/7/copy.json"
+cp "$ROOT/$one" "$ROOT/records/o/r/stray.json"; refused_build "a file outside a pull request's directory" records/o/r/stray.json; rm "$ROOT/records/o/r/stray.json"
+printf 'x\n' > "$ROOT/records/o/r/7/notes.txt"; refused_build "a file that is not .json" notes.txt; rm "$ROOT/records/o/r/7/notes.txt"
+mkdir -p "$ROOT/records/o/r/7/sub" && cp "$ROOT/$one" "$ROOT/records/o/r/7/sub/"; refused_build "a file below a pull request's directory" records/o/r/7/sub; rm -r "$ROOT/records/o/r/7/sub"
+mkdir "$ROOT/records/o/r/11"; refused_build "a pull request's directory with no record" records/o/r/11; rmdir "$ROOT/records/o/r/11"
+run build
+ok "and with each put right it builds again" '[ "$RC" = 0 ]'
+
+echo "Costs are shown as they can be read, and text as it can be shown:"
+new_case
+usage_rec() { rec "$1" "$2" - m high | jq -c --argjson u "$3" '.cost.modelUsage = $u'; }
+bundle o/r 3 "$(usage_rec Build 2026-12-01T10:00:00Z '{"a": {"costUSD": 1.004}, "b": {"costUSD": 0.5}}')" \
+  "$(usage_rec Verify 2026-12-01T11:00:00Z '{"a": {"costUSD": 1}, "b": {"inputTokens": 5}}')" \
+  "$(rec Verify 2026-12-01T12:00:00Z 2 m high)" \
+  "$(rec 'Raise PR' 2026-12-01T12:30:00Z -1.5 m high)" \
+  "$(rec Refresh 2026-12-01T13:00:00Z 1234.5 m high)" \
+  "$(closed 2026-12-02T09:00:00Z true 'Old title' 1 0 0 0 0 0)" "$(closed 2026-12-03T09:00:00Z true '=HYPERLINK("x") a\|b' 2 0 0 0 0 0)"
+bash "$SCRIPT" store "$ROOT/bundle.json" "$ROOT" >/dev/null
+run build
+r3=$(row "r#3" | sed 's|https://github.com/o/r/pull/3||')
+ok "a cost from modelUsage alone is the sum of its figures" '[ "$RC" = 0 ] && [ "$(cut -d/ -f9 <<<"$r3")" = "\$1.50" ]'
+ok "a stage with a run whose cost is not all there is empty, not a partial sum" '[ "$(cut -d/ -f10 <<<"$r3")" = "" ]'
+ok "a negative cost keeps its sign, and thousands are separated" '[ "$(cut -d/ -f11 <<<"$r3")" = "-\$1.50" ] && [ "$(cut -d/ -f18 <<<"$r3")" = "\$1,234.50" ]'
+ok "a pull request closed twice is shown as its last close" '[ "$(cut -d/ -f4 <<<"$r3")" = 2 ] && grep -qF "| 2026-12-03 |" "$ROOT/out/costs.md"'
+ok "a backslash before a | in a title does not end its cell" 'grep -qF "| =HYPERLINK(\"x\") a\\\\\|b | 2026-12-03 |" "$ROOT/out/costs.md"'
+ok "a title a spreadsheet would read as a formula is opened with a quote mark, its quotes doubled" \
+  'sed -n 2p "$ROOT/out/costs.csv" | grep -qF ",\"'"'"'=HYPERLINK(\"\"x\"\") a\\|b\","'
+ok "and the CSV signs a negative cost too" 'sed -n 2p "$ROOT/out/costs.csv" | grep -qF ",1.50,,-1.50,"'
 
 echo "A stats repository with no records builds empty extracts:"
 new_case
 run build
 ok "the page has its header and no rows, and nothing is open" \
-  '[ "$RC" = 0 ] && grep -qF "| PR | Title |" "$ROOT/out/costs.md" && ! grep -qE "^\| \[" "$ROOT/out/costs.md" && [ "$(wc -l < "$ROOT/out/costs.csv")" = 1 ] && [ ! -s "$ROOT/out/records.jsonl" ]'
+  '[ "$RC" = 0 ] && grep -qF "| PR | Title |" "$ROOT/out/costs.md" && ! grep -qE "^\| \[" "$ROOT/out/costs.md" && [ "$(wc -l < "$ROOT/out/costs.csv")" = 1 ] && [ ! -s "$ROOT/out/records.jsonl" ] && grep -qF "No pull request has records without a Closed record." "$ROOT/out/open.md"'
 
 echo "Wrong invocation is refused:"
 new_case

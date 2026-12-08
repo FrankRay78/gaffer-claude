@@ -1,8 +1,8 @@
 name: Gaffer Rebuild
 
 # Rebuilds out/ from records/ and commits it, for after a hand correction to a record (gaffer's
-# docs/chain.md → Setting up a stats repository). Shares gaffer-record.yml's concurrency group, so it
-# never pushes between that workflow's checkout and its push.
+# docs/chain.md → Setting up a stats repository). Shares gaffer-record.yml's concurrency group, and
+# checks out main as it is when the run starts, as that workflow does and for the same reason.
 
 on:
   workflow_dispatch:
@@ -23,6 +23,8 @@ jobs:
     steps:
       - name: Check out the stats repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
 
       - name: Load gaffer from its main
         run: |

@@ -11,13 +11,11 @@
 # <id8> the first 8 characters of the record's id. A path that already exists is left alone, so a
 # record delivered twice is stored once and a hand correction to it stands.
 #
-# BUILD. out/costs.md and out/costs.csv: a row per pull request with a Closed record, newest close
-# first — its size and its review's risk from that record and its first PR Review, each stage's
-# cost summed from its records, and the model and effort each stage was configured with. Every
-# subtotal and total is the sum of the cells beside it, so the page adds up from what it shows.
-# out/records.jsonl: every record, with its repository and pull request. out/open.md: the pull
-# requests with records but no Closed record. A record file the schema refuses fails the build,
-# naming it, and leaves out/ as it was.
+# BUILD. out/costs.md and out/costs.csv, a row per pull request with a Closed record, as the page's
+# own text describes; out/records.jsonl, every record with its repository and pull request; and
+# out/open.md, the pull requests with records but no Closed record. Anything under records/ that is
+# not one record in its own file at records/<owner>/<repo>/<pr>/<name>.json, or a record kept
+# twice, fails the build, naming it, and leaves out/ as it was.
 #
 # Prerequisites: jq on PATH. Tests: stats.tests.sh beside this file.
 #
@@ -49,8 +47,9 @@ store() {
   local repo pr
   repo=$(jq -r .repo "$file")
   pr=$(jq -r .pr "$file")
-  # The repository becomes two directories: neither may climb out of records/.
-  case "/$repo/" in */./* | */../*) die "$file names the repository '$repo'; nothing was stored." ;; esac
+  [[ $pr =~ ^[1-9][0-9]*$ ]] || die "$file names the pull request '$pr'; nothing was stored."
+  # The repository becomes two directories: neither may climb out of records/, nor be git's own.
+  case "/$repo/" in */./* | */../* | */.git/*) die "$file names the repository '$repo'; nothing was stored." ;; esac
   local dir="$root/records/$repo/$pr" kept=0 skipped=0 i path
   local -a names records
   mapfile -t names < <(jq -r '.records[] | "\(.at | gsub(":"; "-"))-\(.run | ascii_downcase | gsub(" "; "-"))-\(.id[0:8])"' "$file")
@@ -68,14 +67,18 @@ store() {
   say "$repo#$pr: stored $kept record(s), $skipped already kept."
 }
 
-# The cost page's rows, from every record on stdin (records.jsonl, slurped).
+# One row per closed pull request, from every record (records.jsonl, slurped). A cost that could
+# not be read in full is null, and so is a stage any of whose runs has one: a partial sum would
+# read as the whole.
 ROWS='
+  def total: map(numbers) | if length == 0 then null else add end;
   def cents: .cost as $c
     | (if ($c.total_cost_usd | type) == "number" then $c.total_cost_usd
-       else ([($c.modelUsage // {})[] | .costUSD | numbers] | if length == 0 then null else add end) end)
+       elif ($c.modelUsage // {} | length) > 0 and all($c.modelUsage[]; .costUSD | type == "number")
+       then [$c.modelUsage[].costUSD] | add
+       else null end)
     | if . == null then null else (. * 100 | round) end;
-  def sum_of(f): [.[] | select(.run | f) | cents | numbers] | if length == 0 then null else add end;
-  def total: map(numbers) | if length == 0 then null else add end;
+  def sum_of(f): [.[] | select(.run | f) | cents] | if length == 0 or any(. == null) then null else add end;
   def size: .added + .deleted;
   def uniq: reduce .[] as $x ([]; if any(.[]; . == $x) then . else . + [$x] end);
   def pair: "\(.model // "—") \(.effort // "—")";
@@ -88,7 +91,7 @@ ROWS='
        closed: $closed.close.closedAt,
        code: ($closed.close.lines.code | size), tests: ($closed.close.lines.tests | size),
        docs: ($closed.close.lines.docs | size),
-       risk: ($first.review.risk // null), human: ($first.review.humanReview // null),
+       risk: $first.review.risk, human: $first.review.humanReview,
        build: sum_of(. == "Build"), verify: sum_of(. == "Verify"), raise: sum_of(. == "Raise PR"),
        prereview: sum_of(. == "Pre-review"), review: sum_of(. == "PR Review"), followup1: sum_of(. == "Review 1"),
        followup2: sum_of(startswith("Review ") and . != "Review 1"), refresh: sum_of(. == "Refresh"),
@@ -99,13 +102,12 @@ ROWS='
     | .total = ([.chain, .reviews, .refresh] | total))
   | sort_by(.closed, .repo, .pr) | reverse'
 
-COLUMNS='["code", "tests", "docs", "risk", "human", "build", "verify", "raise", "prereview", "chain", "review", "followup1", "followup2", "reviews", "refresh", "total", "configured"]'
-
 PAGE='
   def commafy: tostring | if length <= 3 then . else (.[0:-3] | commafy) + "," + .[-3:] end;
-  def money: if . == null then "" else "$\((. / 100) | floor | commafy).\(. % 100 | tostring | if length == 1 then "0" + . else . end)" end;
+  def money: if . == null then "" elif . < 0 then "-" + (-. | money)
+    else "$\((. / 100) | floor | commafy).\(. % 100 | tostring | if length == 1 then "0" + . else . end)" end;
   def lines: if . == null then "" else commafy end;
-  def text: if . == null then "" else gsub("\\|"; "\\|") end;
+  def text: if . == null then "" else gsub("\\\\"; "\\\\") | gsub("\\|"; "\\|") end;
   def bold: if . == "" then "" else "**\(.)**" end;
   def sum(f): map(f | numbers) | if length == 0 then null else add end;
   "| PR | Title | Closed | Code | Tests | Docs | Risk | Human review | Build | Verify | Raise PR | Pre-review | Chain subtotal | Review | Follow-up 1 | Follow-up 2+ | Review subtotal | Refresh | Total cost | Model and effort |",
@@ -115,10 +117,11 @@ PAGE='
     "| **Total** | | | \([sum(.code), sum(.tests), sum(.docs)] | map(lines | bold) | join(" | ")) | | | \([sum(.build), sum(.verify), sum(.raise), sum(.prereview), sum(.chain), sum(.review), sum(.followup1), sum(.followup2), sum(.reviews), sum(.refresh), sum(.total)] | map(money | bold) | join(" | ")) | |"
   end)'
 
-# A text field is quoted; one a spreadsheet would read as a formula is opened with a quote mark.
+# A field a spreadsheet would read as a formula is opened with a quote mark.
 CSV='
   def q: if . == null then "\"\"" else (if test("^[=+@-]") then "'"'"'" + . else . end) | "\"\(gsub("\""; "\"\""))\"" end;
-  def money: if . == null then "" else "\((. / 100) | floor).\(. % 100 | tostring | if length == 1 then "0" + . else . end)" end;
+  def money: if . == null then "" elif . < 0 then "-" + (-. | money)
+    else "\((. / 100) | floor).\(. % 100 | tostring | if length == 1 then "0" + . else . end)" end;
   "Repo,PR,Url,Title,Merged,Closed,CodeLines,TestLines,DocsLines,Risk,HumanReview,BuildCost,VerifyCost,RaisePrCost,PreReviewCost,ChainSubtotalCost,ReviewCost,FollowUp1Cost,FollowUp2Cost,ReviewSubtotalCost,RefreshCost,TotalCost,ModelAndEffort",
   (.[] | [(.repo | q), .pr, "https://github.com/\(.repo)/pull/\(.pr)", (.title | q), .merged, (.closed[0:10] | q),
       .code, .tests, .docs, (.risk | q), (.human | q),
@@ -137,8 +140,9 @@ OPEN='
 build() {
   [ $# -le 1 ] || refuse "build takes at most the stats repository's root"
   local root=${1:-.}
-  local tmp
-  tmp=$(mktemp -d)
+  local tmp stray
+  # Beside out/, so the move into place is a rename.
+  tmp=$(mktemp -d "$root/.stats-build.XXXXXX")
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" EXIT
   mkdir -p "$tmp/out"
@@ -146,23 +150,30 @@ build() {
 
   # Each pull request's records are checked as one bundle, and a refused one file by file, to name
   # the file at fault.
-  local dir repo pr file
+  if [ -d "$root/records" ]; then
+    stray=$(cd "$root" && find records -mindepth 1 ! -type d \( -empty -o ! -name '*.json' -o ! -path 'records/*/*/*/*' -o -path 'records/*/*/*/*/*' \) | sort | head -1)
+    [ -z "$stray" ] || die "$stray is not a record file at records/<owner>/<repo>/<pr>/<name>.json; out/ is unchanged."
+  fi
+  local dir repo pr file dupe
   local -a files
   while IFS= read -r dir; do
     repo=${dir#"$root/records/"}; repo=${repo%/*}
     pr=${dir##*/}
     [[ $pr =~ ^[1-9][0-9]*$ ]] || die "$dir is not a pull request's directory; out/ is unchanged."
     files=("$dir"/*.json)
-    [ -e "${files[0]}" ] || continue
+    [ -e "${files[0]}" ] || die "${dir#"$root"/} holds no record file; out/ is unchanged."
     if ! jq -s -c --arg repo "$repo" --argjson pr "$pr" '{schema: 2, repo: $repo, pr: $pr, records: .}' "${files[@]}" > "$tmp/bundle.json" 2>/dev/null \
-        || ! is_record_bundle "$tmp/bundle.json"; then
+        || ! is_record_bundle "$tmp/bundle.json" || [ "$(jq '.records | length' "$tmp/bundle.json")" != "${#files[@]}" ]; then
       for file in "${files[@]}"; do
-        jq -c --arg repo "$repo" --argjson pr "$pr" '{schema: 2, repo: $repo, pr: $pr, records: [.]}' "$file" > "$tmp/one.json" 2>/dev/null \
+        jq -s -e 'length == 1' "$file" >/dev/null 2>&1 \
+          && jq -c --arg repo "$repo" --argjson pr "$pr" '{schema: 2, repo: $repo, pr: $pr, records: [.]}' "$file" > "$tmp/one.json" 2>/dev/null \
           && is_record_bundle "$tmp/one.json" \
           || die "${file#"$root"/} is not a record this schema keeps; out/ is unchanged."
       done
       die "the records in ${dir#"$root"/} cannot be read together; out/ is unchanged."
     fi
+    dupe=$(jq -r '[.records[].id] | group_by(.) | map(select(length > 1)[0]) | first // empty' "$tmp/bundle.json")
+    [ -z "$dupe" ] || die "${dir#"$root"/} keeps the record $dupe more than once; out/ is unchanged."
     jq -c '.repo as $repo | .pr as $pr | .records[] | {repo: $repo, pr: $pr} + .' "$tmp/bundle.json" >> "$tmp/out/records.jsonl"
   done < <([ -d "$root/records" ] && find "$root/records" -mindepth 3 -maxdepth 3 -type d | sort)
 

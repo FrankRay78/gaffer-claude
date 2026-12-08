@@ -1,14 +1,16 @@
 name: Gaffer Record
 
 # Keeps the records a source repository ships here, and rebuilds out/ from every record kept
-# (gaffer's docs/chain.md → Setting up a stats repository). A source repository's shipping job, or
-# the chain, dispatches this workflow by this file's name with a schema 2 bundle. Each record is
+# (gaffer's docs/chain.md → Setting up a stats repository). A source repository's shipping job
+# dispatches this workflow by this file's name with a schema 2 bundle. Each record is
 # written to records/<owner>/<repo>/<pr>/ by gaffer's chain/stats.sh, a record already kept is left
 # alone, and out/ is rebuilt and committed in this same job: a commit pushed with GITHUB_TOKEN
 # starts no other workflow, so no push-triggered rebuild would ever run.
 #
 # One concurrency group, shared with gaffer-rebuild.yml, with every pending run kept in its queue
-# (`queue: max`), so commits land one at a time and no dispatched record is dropped.
+# (`queue: max`), so commits land one at a time. Each run checks out main as it is when the run
+# starts: by default a dispatched run checks out the commit main was at when it was dispatched,
+# which a run queued behind another is not, and its push would be refused.
 
 run-name: Gaffer record for PR ${{ inputs.pr }}
 
@@ -40,6 +42,8 @@ jobs:
     steps:
       - name: Check out the stats repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
 
       - name: Load gaffer from its main
         run: |
@@ -62,7 +66,11 @@ jobs:
           bash "$RUNNER_TEMP/gaffer/chain/stats.sh" store "$file" .
 
       - name: Rebuild out/
-        run: bash "$RUNNER_TEMP/gaffer/chain/stats.sh" build .
+        env:
+          PR_NUMBER: ${{ inputs.pr }}
+        run: |
+          bash "$RUNNER_TEMP/gaffer/chain/stats.sh" build . \
+            || { echo "::error::records/ holds what the build refuses, named above, so the record for pull request $PR_NUMBER was not kept. Correct that file and run this job again."; exit 1; }
 
       - name: Commit
         env:
@@ -77,4 +85,5 @@ jobs:
             exit 0
           fi
           git commit -q -m "Record $(jq -r .repo "$RUNNER_TEMP/record.json")#$PR_NUMBER"
-          git push -q origin HEAD
+          git push -q origin HEAD \
+            || { echo "::error::main moved since this run checked it out, so the record for pull request $PR_NUMBER was not kept. Run this job again."; exit 1; }
