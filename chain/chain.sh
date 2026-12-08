@@ -633,7 +633,7 @@ make_records() {
     [ "${1:-}" != 2 ] || configured=(--model "${STAGE_MODEL[pos]}" --effort "${STAGE_EFFORT[pos]}")
     file="$COST_DIR/record-$pos.json"
     bash "$CHAIN_DIR/pr-record.sh" make --run "${STAGE_ROW[pos]}" --result "$COST_DIR/$pos.json" \
-      --at "${STAGE_AT[pos]}" --commit "${STAGE_COMMIT[pos]}" "${findings[@]}" "${configured[@]}" </dev/null > "$file" || return 1
+      --at "${STAGE_AT[pos]}" --commit "${STAGE_COMMIT[pos]}" "${findings[@]}" ${configured[@]+"${configured[@]}"} </dev/null > "$file" || return 1
     RECORD_FILES+=("$file")
   done
 }
