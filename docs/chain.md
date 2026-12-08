@@ -47,6 +47,12 @@ Every automated review run on a pull request leaves a record of what it found an
 
 `bundle --repo <owner>/<name>` bundles schema 2 records as `{"schema": 2, "repo", "pr", "records"}`. `check` accepts a schema 1 or a schema 2 bundle and holds each to its own shape: no key the schema does not name, every string to a pattern, a `review` only on a review record, a `close` only on a `Closed` one. `publish` reads both, skips a schema 2 bundle naming another repository, and gives a `Closed` record no row.
 
+### Shipping to a stats repository
+
+A repository whose `main` names a stats repository in `.gaffer/chain.json` (*The settings file*) ships its schema 2 records there, one bundle per dispatch, to the stats repository's `gaffer-record.yml`, with the inputs `pr` and `record`. `pr-record.sh stats-repo <owner>/<name>` prints the stats repository `main`'s settings name, reading them through the API, and prints nothing where they name none; `pr-record.sh ship <stats-repo> <bundle-file>` checks the bundle is a schema 2 one that fits a dispatch's input, then dispatches it.
+
+A workflow ships through the plugin's reusable [`ship-record.yml`](../.github/workflows/ship-record.yml), called as its own job after the job that made the records, which hands the bundle over as a job output; the file's header shows the call. With no stats entry on `main` it does nothing and succeeds. Otherwise it checks the bundle is for the calling repository and the pull request named, mints a token from the GitHub App whose ID and private key the caller passes as `GAFFER_STATS_APP_ID` and `GAFFER_STATS_APP_KEY`, and dispatches. The App is installed on the stats repository alone, with Actions: write, and the two secrets are passed only to the shipping job. The calling job grants `contents: read`, for reading `main`'s settings. It checks out nothing of the pull request's and runs no agent. A run that names a stats repository but lacks either secret fails, as does a bundle it refuses or a dispatch the stats repository refuses.
+
 **Who records:**
 
 - **The chain** records every stage that started — `Build`, `Verify`, `Raise PR`, `Pre-review` — once raise-pr has named the pull request. Verify's and pre-review's counts come from the `findings` of their success verdicts ([`verdict-schema.md`](verdict-schema.md)); a verdict without readable ones, and a failed stage, leave them unknown. Build and raise-pr review nothing.

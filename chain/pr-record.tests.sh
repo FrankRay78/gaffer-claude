@@ -54,6 +54,9 @@ case "$1 $2" in
   "pr view")
     [ -f "$STUB_DIR/gh-fail-view" ] && { echo "gh: could not view pull request" >&2; exit 1; }
     jq -n --rawfile b "$STUB_DIR/body.md" '{body: $b}' ;;
+  "workflow run")
+    [ -f "$STUB_DIR/gh-fail-dispatch" ] && { echo "gh: HTTP 403" >&2; exit 1; }
+    printf '%s\n' "$(opt -f)" > "$STUB_DIR/dispatched" ;;
   "pr edit")
     [ -f "$STUB_DIR/gh-fail-edit" ] && { echo "gh: could not edit pull request" >&2; exit 1; }
     cp "$(opt --body-file)" "$STUB_DIR/body.md" ;;
@@ -650,6 +653,51 @@ mkdir -p "$STUB_DIR/runs/100"
 artifact 100
 publish
 ok "a schema 2 bundle naming another repository is skipped" '[ "$RC" != 0 ] && grep -qF "not a record of this pull request" <<<"$OUTPUT" && [ "$(writes)" = 0 ]'
+
+echo "The stats repository is the one main's settings name:"
+new_case
+printf '%s\n' '{"clone": "~/x", "stats": {"repo": "FrankRay78/NetPace-stats", "lines": {"docs": ["**/*.md"]}}}' > "$STUB_DIR/settings.json"
+run stats-repo o/r
+ok "it is printed, exactly as the setting spells it" '[ "$RC" = 0 ] && [ "$OUTPUT" = FrankRay78/NetPace-stats ] && grep -qF "contents/.gaffer/chain.json?ref=main" "$STUB_DIR/gh-log"'
+printf '%s\n' '{"clone": "~/x"}' > "$STUB_DIR/settings.json"
+run stats-repo o/r
+ok "with no stats entry nothing is printed, and that is no failure" '[ "$RC" = 0 ] && [ -z "$OUTPUT" ]'
+rm "$STUB_DIR/settings.json"
+run stats-repo o/r
+ok "and so with no settings file on main" '[ "$RC" = 0 ] && [ -z "$OUTPUT" ]'
+for bad in '{"stats": {"repo": "no-owner"}}' '{"stats": "o/stats"}' '{"stats": {"lines": {}}}' 'not json'; do
+  printf '%s\n' "$bad" > "$STUB_DIR/settings.json"
+  run stats-repo o/r
+  ok "a stats entry that names no repository is refused, printing none: $bad" '[ "$RC" != 0 ] && grep -q "^pr-record: " <<<"$OUTPUT" && ! grep -qv "^pr-record: \|^usage\|^ " <<<"$OUTPUT"'
+done
+rm "$STUB_DIR/settings.json"; touch "$STUB_DIR/gh-fail-settings"
+run stats-repo o/r
+ok "a settings file that cannot be read is a failure, not an absent entry" '[ "$RC" != 0 ] && grep -q "^pr-record: " <<<"$OUTPUT"'
+run stats-repo not-a-repo
+ok "a repository that is not owner/name is refused" '[ "$RC" != 0 ] && grep -q "^pr-record: " <<<"$OUTPUT"'
+
+echo "Shipping dispatches the stats repository's record workflow with the bundle:"
+new_case
+result a.json 1000 1.00
+made rec --run Verify --result a.json --at 2026-12-04T11:00:00Z --findings "$(f 0 1 2 n 1 1)" --model m --effort high
+(cd "$STUB_DIR" && bash "$SCRIPT" bundle --repo o/r 5 rec </dev/null > b2.json)
+run ship FrankRay78/NetPace-stats b2.json
+ok "the dispatch names gaffer-record.yml in the stats repository" '[ "$RC" = 0 ] && grep -qF "workflow|run|gaffer-record.yml|--repo|FrankRay78/NetPace-stats|" "$STUB_DIR/gh-log"'
+ok "with the pull request number and the bundle as its inputs" '[ "$(head -1 "$STUB_DIR/dispatched")" = "pr=5" ] && [ "$(sed -n "2p" "$STUB_DIR/dispatched" | sed "s/^record=//" | jq -c .)" = "$(jq -c . "$STUB_DIR/b2.json")" ]'
+(cd "$STUB_DIR" && bash "$SCRIPT" bundle 5 rec </dev/null > b1.json)
+rm -f "$STUB_DIR/gh-log"
+for case in "a schema 1 bundle:b1.json" "a file that is no bundle:a.json" "a missing file:nothing.json"; do
+  run ship FrankRay78/NetPace-stats "${case#*:}"
+  ok "${case%%:*} is refused, and nothing is dispatched" '[ "$RC" != 0 ] && grep -q "^pr-record: " <<<"$OUTPUT" && ! grep -q "^workflow|" "$STUB_DIR/gh-log" 2>/dev/null'
+done
+run ship no-owner b2.json
+ok "a stats repository that is not owner/name is refused" '[ "$RC" != 0 ] && ! grep -q "^workflow|" "$STUB_DIR/gh-log" 2>/dev/null'
+jq --arg t "$(printf '%070000d' 0)" '.records[0].cost.modelUsage[$t] = {}' "$STUB_DIR/b2.json" > "$STUB_DIR/big.json"
+run ship FrankRay78/NetPace-stats big.json
+ok "a bundle too large for a dispatch's input is refused, saying so" '[ "$RC" != 0 ] && grep -qF "too large" <<<"$OUTPUT" && ! grep -q "^workflow|" "$STUB_DIR/gh-log" 2>/dev/null'
+touch "$STUB_DIR/gh-fail-dispatch"
+run ship FrankRay78/NetPace-stats b2.json
+ok "a refused dispatch is a failure" '[ "$RC" != 0 ] && grep -q "^pr-record: " <<<"$OUTPUT"'
 
 echo ""
 echo "RESULT: $pass passed, $fail failed"

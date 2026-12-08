@@ -21,6 +21,8 @@
 # line gives. `close` makes the Closed record, which counts the pull request's lines from GitHub's
 # file list. Schema 2 records are bundled with --repo, and are what a stats repository keeps
 # (docs/chain.md → The record). A record made with none of those options is a schema 1 record.
+# `stats-repo` reads the stats repository a source repository's main settings name, and `ship`
+# dispatches a schema 2 bundle to it (docs/chain.md → Shipping to a stats repository).
 #
 # WHAT PUBLISHING OWNS. The findings block, from its marker down, and the cost footer under it
 # (pr-cost-footer.sh). The first publish keeps and extends a cost footer already there; where the
@@ -37,6 +39,8 @@
 #           pr-record.sh close <pull-request-url>
 #           pr-record.sh bundle [--repo <owner>/<name>] <pr-number> <record-file>...
 #           pr-record.sh check <bundle-file>
+#           pr-record.sh stats-repo <owner>/<name>
+#           pr-record.sh ship <stats-repo> <bundle-file>
 #           pr-record.sh findings-table <record-file>...
 #           pr-record.sh publish <pull-request-url>
 
@@ -53,6 +57,8 @@ usage() {
   echo "       pr-record.sh close <pull-request-url>" >&2
   echo "       pr-record.sh bundle [--repo <owner>/<name>] <pr-number> <record-file>..." >&2
   echo "       pr-record.sh check <bundle-file>" >&2
+  echo "       pr-record.sh stats-repo <owner>/<name>" >&2
+  echo "       pr-record.sh ship <stats-repo> <bundle-file>" >&2
   echo "       pr-record.sh findings-table <record-file>..." >&2
   echo "       pr-record.sh publish <pull-request-url>" >&2
 }
@@ -212,6 +218,27 @@ GLOB_REGEX='
     | gsub("\u0001"; "(.*/)?") | gsub("\u0002"; "/.*") | gsub("\u0003"; ".*")
     | "\\A" + . + "\\z";'
 
+# main_settings <owner>/<name> — that repository's .gaffer/chain.json as main holds it, read through
+# the API so nothing is checked out; {} where main has no such file. Fails on any other error,
+# printing gh's, and on a file that is not one JSON object. GitHub answers Not Found both for no
+# file and for no main branch; only the first is {}.
+main_settings() {
+  local err out
+  err=$(mktemp)
+  if ! out=$(gh api "repos/$1/contents/.gaffer/chain.json?ref=main" -H "Accept: application/vnd.github.raw" </dev/null 2>"$err"); then
+    if grep -qF '(HTTP 404)' "$err" && jq -e '.message == "Not Found"' <<<"$out" >/dev/null 2>&1; then
+      out='{}'
+    else
+      cat "$err" >&2
+      rm -f "$err"
+      return 1
+    fi
+  fi
+  rm -f "$err"
+  jq -e -s 'length == 1 and (.[0] | type == "object")' <<<"$out" >/dev/null 2>&1 || return 1
+  printf '%s\n' "$out"
+}
+
 # The code points a Closed record's title may not hold, since it is shown on one line of a table:
 # C0 and C1 controls, DEL, the line and paragraph separators and the bidirectional overrides.
 TITLE_UNSAFE='def unsafe: . < 32 or (. >= 127 and . <= 159) or . == 8232 or . == 8233
@@ -235,18 +262,7 @@ close_record() {
   tmp=$(mktemp -d)
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" EXIT
-  # GitHub answers Not Found both for no file and for no main branch; only the first is the
-  # default lines.
-  if ! settings=$(gh api "repos/$repo/contents/.gaffer/chain.json?ref=main" -H "Accept: application/vnd.github.raw" </dev/null 2>"$tmp/err"); then
-    if grep -qF '(HTTP 404)' "$tmp/err" && jq -e '.message == "Not Found"' <<<"$settings" >/dev/null 2>&1; then
-      settings='{}'
-    else
-      cat "$tmp/err" >&2
-      die "could not read main's .gaffer/chain.json in $repo; no record was made."
-    fi
-  fi
-  jq -e -s 'length == 1 and (.[0] | type == "object")' <<<"$settings" >/dev/null 2>&1 \
-    || die "main's .gaffer/chain.json in $repo is not a JSON object; no record was made."
+  settings=$(main_settings "$repo") || die "could not read main's .gaffer/chain.json in $repo; no record was made."
   lines=$(jq -c '(if .stats.lines == null then {} else .stats.lines end) as $l
     | if ($l | type == "object") and ($l | keys - ["tests", "docs"] | length == 0)
         and all($l[]; . == null or (type == "array" and all(.[]; type == "string" and length > 0)))
@@ -276,6 +292,39 @@ close_record() {
          closedAt: $pull.closed_at,
          lines: {code: ($all | total("code")), tests: ($all | total("tests")), docs: ($all | total("docs"))}}}' \
     || die "could not make the Closed record of $url; no record was made."
+}
+
+# stats_repo <owner>/<name> — the stats repository that repository's main .gaffer/chain.json names,
+# printed as the setting spells it, or nothing where it names none.
+stats_repo() {
+  [ $# -eq 1 ] || refuse "stats-repo needs one repository"
+  matches "$1" "$REPO_REGEX" || refuse "'$1' is not a repository: <owner>/<name>"
+  local settings stats
+  settings=$(main_settings "$1") || die "could not read main's .gaffer/chain.json in $1."
+  stats=$(jq -r 'if .stats == null then "" elif (.stats | type) == "object" and (.stats.repo | type) == "string" then .stats.repo else error("x") end' <<<"$settings" 2>/dev/null) \
+    || die "main's .gaffer/chain.json in $1 has a stats entry that names no repository."
+  [ -z "$stats" ] || matches "$stats" "$REPO_REGEX" || die "main's .gaffer/chain.json in $1 names '$stats' as the stats repository, which is not <owner>/<name>."
+  [ -z "$stats" ] || printf '%s\n' "$stats"
+}
+
+# A workflow dispatch's inputs together are capped at about 65,000 characters.
+DISPATCH_LIMIT=60000
+
+# ship <stats-repo> <bundle-file> — dispatch the stats repository's gaffer-record.yml with a schema
+# 2 bundle, which that workflow checks again before it keeps a record.
+ship() {
+  [ $# -eq 2 ] || refuse "ship needs the stats repository and a bundle"
+  local stats=$1 file=$2 record
+  matches "$stats" "$REPO_REGEX" || refuse "'$stats' is not a repository: <owner>/<name>"
+  is_bundle "$file" || die "$file is not a record bundle this script can keep; nothing was shipped."
+  jq -e '.schema == 2' "$file" >/dev/null \
+    || die "$file is a schema 1 bundle, which a stats repository does not keep; nothing was shipped."
+  record=$(jq -c . "$file")
+  [ "${#record}" -le "$DISPATCH_LIMIT" ] \
+    || die "$file is too large for a workflow dispatch's input (${#record} characters); nothing was shipped."
+  gh workflow run gaffer-record.yml --repo "$stats" -f "pr=$(jq -r .pr "$file")" -f "record=$record" </dev/null >&2 \
+    || die "$stats refused the dispatch of $file; nothing was shipped."
+  say "shipped $(jq '.records | length' "$file") record(s) of $(jq -r '"\(.repo)#\(.pr)"' "$file") to $stats."
 }
 
 bundle_records() {
@@ -479,6 +528,8 @@ record_main() {
   case $command in
     make) make_record "$@" ;;
     close) close_record "$@" ;;
+    stats-repo) stats_repo "$@" ;;
+    ship) ship "$@" ;;
     bundle) bundle_records "$@" ;;
     check) check_bundle "$@" ;;
     findings-table) print_findings_table "$@" ;;
