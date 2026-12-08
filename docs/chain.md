@@ -36,6 +36,17 @@ Every automated review run on a pull request leaves a record of what it found an
 
 **What a record holds:** which run it was, when it ran, the commit it reviewed, the run's tokens and cost, and its findings counts — `critical`, `major`, `minor`, `mechanical`, `fixed` and `left`, each a number, "not looked for", or unreadable. The cost is a result object holding only the figures the cost table reads, so no report text leaves the machine. The counts are a model's own report; the costs come from Claude Code.
 
+**Schema 2** is the record a stats repository keeps ([#143](https://github.com/FrankRay78/gaffer-claude/issues/143) holds the contract). `pr-record.sh make` writes one when given any of `--model`, `--effort` or `--review-from-report`, and the record it writes with none of them is unchanged. A schema 2 record adds:
+
+- `id`, a version 4 UUID made with the record and never changed, so a record delivered twice is stored once;
+- `model` and `effort`, what the stage was configured to run on, `null` where not given — the cost's `modelUsage` still says what actually ran, subagents included;
+- `variant`, always `control`: the field a future trial sets, and `check` refuses any other value until then;
+- on a `PR Review` or `Review <n>` record made with `--review-from-report`, `review`: the `risk` tier and `humanReview` level from the findings line ([`verdict-schema.md`](verdict-schema.md) → *The findings line*), each left out where the line has none or words it otherwise.
+
+`pr-record.sh close <pull-request-url>` makes the `Closed` record of a closed pull request from GitHub alone, checking nothing out: its `title` (control characters made spaces, cut to 256 characters), whether it `merged`, when it closed (`closedAt`, also the record's `at`), and the lines added and deleted as `code`, `tests` and `docs`, counted from GitHub's list of its files. A file matching one of the `tests` patterns of `stats.lines` in `main`'s `.gaffer/chain.json` (*The settings file*) is tests, else one matching a `docs` pattern is docs, else it is code; with no `lines`, or no file, `docs` is `**/*.md` and `tests` is empty. In a pattern `**/` is any number of directories, a trailing `/**` everything under one, and `*` and `?` match within one path segment. Its `commit` is the merge commit, or the head commit of a pull request closed unmerged. It has no `cost`, `findings`, `model` or `effort`.
+
+`bundle --repo <owner>/<name>` bundles schema 2 records as `{"schema": 2, "repo", "pr", "records"}`. `check` accepts a schema 1 or a schema 2 bundle and holds each to its own shape: no key the schema does not name, every string to a pattern, a `review` only on a review record, a `close` only on a `Closed` one. `publish` reads both, skips a schema 2 bundle naming another repository, and gives a `Closed` record no row.
+
 **Who records:**
 
 - **The chain** records every stage that started — `Build`, `Verify`, `Raise PR`, `Pre-review` — once raise-pr has named the pull request. Verify's and pre-review's counts come from the `findings` of their success verdicts ([`verdict-schema.md`](verdict-schema.md)); a verdict without readable ones, and a failed stage, leave them unknown. Build and raise-pr review nothing.
