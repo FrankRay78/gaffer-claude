@@ -236,27 +236,38 @@ ok "and the CSV signs a negative cost too" 'sed -n 2p "$ROOT/out/costs.csv" | gr
 
 echo "Total tokens counts every run's tokens, in millions:"
 new_case
-# tok_rec <run> <at> <cost-fields> — a record whose cost carries those fields too.
-tok_rec() { rec "$1" "$2" 1 m high | jq -c --argjson c "$3" '.cost += $c'; }
-bundle o/r 11 \
-  "$(tok_rec Build 2026-12-01T10:00:00Z '{"modelUsage": {"a": {"inputTokens": 1000000, "outputTokens": 200000, "cacheReadInputTokens": 3000000, "cacheCreationInputTokens": 60000}, "b": {"inputTokens": 100000}}}')" \
-  "$(tok_rec Verify 2026-12-01T11:00:00Z '{"usage": {"input_tokens": 1000000, "output_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 2000000}}')" \
-  "$(tok_rec 'PR Review' 2026-12-01T12:00:00Z '{"modelUsage": {"a": {"inputTokens": 500000}}, "usage": {"input_tokens": 9000000}}')" \
-  "$(closed 2026-12-02T09:00:00Z true 'Tokens' 1 0 0 0 0 0)"
-bash "$SCRIPT" store "$ROOT/bundle.json" "$ROOT" >/dev/null
-bundle o/r 12 "$(tok_rec Build 2026-12-01T10:00:00Z '{"modelUsage": {"a": {"outputTokens": 5000000}}}')" "$(rec Verify 2026-12-01T11:00:00Z 1 m high)" \
-  "$(closed 2026-12-03T09:00:00Z true 'Some tokens' 1 0 0 0 0 0)"
-bash "$SCRIPT" store "$ROOT/bundle.json" "$ROOT" >/dev/null
-bundle o/r 13 "$(tok_rec Build 2026-12-01T10:00:00Z '{"modelUsage": {"a": {"outputTokens": 1240000}}}')" "$(closed 2026-12-04T09:00:00Z true 'More tokens' 1 0 0 0 0 0)"
-bash "$SCRIPT" store "$ROOT/bundle.json" "$ROOT" >/dev/null
+# tok_rec <run> <cost-fields> — a $1, m/high record whose cost carries those fields too.
+tok_rec() { rec "$1" 2026-12-01T10:00:00Z 1 m high | jq -c --argjson c "$2" '.cost += $c'; }
+# four <in> <out> <cache-read> <cache-write> — one model's token figures.
+four() { printf '{"inputTokens": %s, "outputTokens": %s, "cacheReadInputTokens": %s, "cacheCreationInputTokens": %s}' "$@"; }
+# tok_pr <pr> <record…> — the pull request's records and a Closed record, stored.
+tok_pr() {
+  local pr=$1; shift
+  bundle o/r "$pr" "$@" "$(closed "2026-12-${pr}T09:00:00Z" true "Tokens $pr" 1 0 0 0 0 0)"
+  bash "$SCRIPT" store "$ROOT/bundle.json" "$ROOT" >/dev/null
+}
+tok_pr 11 "$(tok_rec Build "{\"modelUsage\": {\"a\": $(four 1000000 200000 3000000 60000), \"b\": $(four 100000 0 0 0)}}")" \
+  "$(tok_rec Verify '{"usage": {"input_tokens": 1000000, "output_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 2000000}}')" \
+  "$(tok_rec 'PR Review' "{\"modelUsage\": {\"a\": $(four 500000 0 0 0)}, \"usage\": {\"input_tokens\": 9000000, \"output_tokens\": 0, \"cache_creation_input_tokens\": 0, \"cache_read_input_tokens\": 0}}")" \
+  "$(tok_rec Refresh "{\"modelUsage\": {\"a\": $(four 100000 0 0 0)}}")"
+tok_pr 12 "$(tok_rec Build "{\"modelUsage\": {\"a\": $(four 5000000 0 0 0)}}")" "$(rec Verify 2026-12-01T11:00:00Z 1 m high)"
+tok_pr 13 "$(tok_rec Build "{\"modelUsage\": {\"a\": $(four 1260000 0 0 0)}}")"
+tok_pr 14 "$(tok_rec Build "{\"modelUsage\": {\"a\": $(four 5000000 0 0 0), \"b\": {}}}")"
+tok_pr 15 "$(tok_rec Build '{"modelUsage": {"a": {"inputTokens": 5000000, "outputTokens": 0, "cacheReadInputTokens": 0}}}')"
+tok_pr 16 "$(tok_rec Build '{"modelUsage": {"a": {"inputTokens": 1}}, "usage": {"input_tokens": 9000000, "output_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}}')"
+tok_pr 17 "$(tok_rec Build "{\"modelUsage\": {\"a\": $(four 40000 0 0 0)}}")"
+tok_pr 18 "$(tok_rec Build "{\"modelUsage\": {\"a\": $(four 1234560000 0 0 0)}}")"
 run build
 tokens_of() { row "r#$1" | sed "s|https://github.com/o/r/pull/$1||" | cut -d/ -f20; }
-ok "every run's tokens, cache reads and writes included, modelUsage over usage, to a tenth of a million" \
-  '[ "$RC" = 0 ] && [ "$(tokens_of 11)" = "7.9M" ] && [ "$(tokens_of 13)" = "1.2M" ]'
-ok "empty where a run's tokens could not be read, not a partial sum" '[ "$(tokens_of 12)" = "" ]'
-ok "the bottom row sums the cells above it" 'grep -qE "^\| \*\*Total\*\* .*\| \*\*9\.1M\*\* \| \|$" "$ROOT/out/costs.md"'
+ok "every run's tokens, cache reads and writes and a refresh included, modelUsage over usage, to a tenth of a million" \
+  '[ "$RC" = 0 ] && [ "$(tokens_of 11)" = "8.0M" ] && [ "$(tokens_of 13)" = "1.3M" ] && [ "$(tokens_of 17)" = "0.0M" ]'
+ok "thousands of millions are separated" '[ "$(tokens_of 18)" = "1,234.6M" ]'
+ok "empty where a run has no token figures, not a partial sum" '[ "$(tokens_of 12)" = "" ]'
+ok "empty where a model's figures are missing or incomplete, and usage is not used in their place" \
+  '[ "$(tokens_of 14)/$(tokens_of 15)/$(tokens_of 16)" = "//" ]'
+ok "the bottom row sums the cells above it, as rounded" 'grep -qE "^\| \*\*Total\*\* .*\| \*\*1,243\.9M\*\* \| \|$" "$ROOT/out/costs.md"'
 ok "the CSV gives the same figures, plain" \
-  '[ "$(awk -F, "NR > 1 { print \$2 \"=\" \$23 }" "$ROOT/out/costs.csv" | sort | paste -sd,)" = "11=7.9,12=,13=1.2" ]'
+  '[ "$(awk -F, "NR > 1 { print \$2 \"=\" \$23 }" "$ROOT/out/costs.csv" | sort -n | paste -sd,)" = "11=8.0,12=,13=1.3,14=,15=,16=,17=0.0,18=1234.6" ]'
 
 echo "A stats repository with no records builds empty extracts:"
 new_case
