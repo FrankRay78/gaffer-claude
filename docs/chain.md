@@ -32,7 +32,7 @@ Every chain run reviews its own pull request with the repository's own review be
 
 ## The record
 
-Where a repository's `main` names a stats repository in `.gaffer/chain.json` (*The settings file*), every automated review run on a pull request leaves a record of what it found and what it cost, every refresh agent session one of what it cost, and every closed pull request a `Closed` record of its size. Each is shipped to the stats repository as it is made, where no reviewing run reads it, and the stats repository builds its pages from them (*Setting up a stats repository*). No count or cost recorded for a pull request is written to its description, comments or reviews, or to the repository's files or branches. A repository that names no stats repository keeps no records.
+Where a repository's `main` names a stats repository in `.gaffer/chain.json` (*The settings file*), every automated review run on a pull request leaves a record of what it found and what it cost, every refresh agent session one of what it cost, and every closed pull request a `Closed` record of its size. Each is shipped to the stats repository as it is made, where no reviewing run reads it, and the stats repository builds its extracts from them (*Setting up a stats repository*). No count or cost recorded for a pull request is written to its description, comments or reviews, or to the repository's files or branches. A repository that names no stats repository keeps no records.
 
 **What a record holds:** which run it was, when it ran, the commit it reviewed, the run's tokens and cost, and its findings counts — `critical`, `major`, `minor`, `mechanical`, `fixed` and `left`, each a number, "not looked for", or unreadable. The cost is a result object holding only its token and cost figures, so no report text leaves the machine. The counts are a model's own report; the costs come from Claude Code.
 
@@ -56,8 +56,8 @@ A workflow ships through the plugin's reusable [`ship-record.yml`](../.github/wo
 **Who records:**
 
 - **The chain** records every stage that started — `Build`, `Verify`, `Raise PR`, `Pre-review` — once raise-pr has named the pull request. Verify's and pre-review's counts come from the `findings` of their success verdicts ([`verdict-schema.md`](verdict-schema.md)); a verdict without readable ones, and a failed stage, leave them unknown. Build and raise-pr review nothing.
-- **A repository's review workflows** record `PR Review` and each follow-up round, `Review 1` onwards, once the round is confirmed posted, from the findings line that ends its report.
-- **A repository's refresh workflow** records `Refresh` for each agent session `refresh-pr.sh` started ([`unattended.md`](unattended.md) → *A refresh workflow*). It reviews nothing, so it has a cost and looks for no findings, and no cost goes in the refresh's comment.
+- **A repository's review workflows** record `PR Review` and each follow-up round, `Review 1` onwards, once the round is confirmed posted, from the findings line that ends its report, each naming the model and effort its stage was configured to run on and the risk tier and human-review level the report gives.
+- **A repository's refresh workflow** records `Refresh` for each agent session `refresh-pr.sh` started ([`unattended.md`](unattended.md) → *A refresh workflow*). It reviews nothing, so it has a cost and looks for no findings, and no cost goes in the refresh's comment. Its record names the model and effort the refresh stage was configured to run on.
 - **A repository's close workflow** records `Closed` when a pull request closes, with `pr-record.sh close <pull-request-url>`.
 - **A command run by hand** records nothing.
 
@@ -80,11 +80,29 @@ What it holds:
 
 - `records/<owner>/<repo>/<pr>/<at>-<run>-<id8>.json` — one schema 2 record per file, `<at>` the record's time with its colons made dashes, `<run>` its run in lower case with spaces made dashes (`raise-pr`, `review-2`), `<id8>` the first 8 characters of its `id`. `gaffer-record.yml` checks a bundle, refuses one whose `pr` is not its input's, and writes each record whose file does not exist yet: a record delivered twice is stored once.
 - `out/`, regenerated whole by every run of either workflow, in the same job that stored the records:
-  - `costs.md` and `costs.csv` — one row per pull request with a `Closed` record, newest close first: its title and close date, its lines as code, tests and docs, the risk tier and human-review level its first `PR Review` gave, each stage's cost (a stage run twice summed, Follow-up 2+ every round after the first follow-up), the chain and review subtotals, Refresh and the total, and the model and effort each stage was configured with. Every subtotal and total is the sum of the cells beside it; the page's bottom row sums every row.
+  - `costs.csv` — one row per pull request with a `Closed` record, newest close first.
+  - `findings-counts.csv` — the same rows, with each reviewing stage's findings counts. Both files start with the `Repo` and `PR` columns, so they join on them; *The columns of the extracts*, below, describes every column.
   - `records.jsonl` — every record on a line of its own, with its `repo` and `pr`.
   - `open.md` — the pull requests with records but no `Closed` record.
 
 **Correcting a record** is a hand edit to its file, committed to `main`; then run `gaffer-rebuild.yml`. Git keeps the original. A record file the schema refuses fails the build, naming the file, and leaves `out/` as it was.
+
+### The columns of the extracts
+
+`costs.csv` and `findings-counts.csv` have one row per pull request with a `Closed` record, newest close first, and the same rows in the same order, keyed by `Repo` (`<owner>/<name>`) and `PR`. A cell is empty where nothing was recorded: a stage that did not run, or a run whose figure could not be read. A cell that covers several runs is empty if any run it combines could not be read, so a partial sum never looks like the whole. A text field a spreadsheet would read as a formula is opened with a quote mark.
+
+**`costs.csv`**
+
+- `Repo`, `PR`, `Url`, `Title`, `Merged` (`true` or `false`) and `Closed`, the date.
+- `CodeLines`, `TestLines` and `DocsLines` — lines added plus deleted, sorted by the source repository's `stats.lines` patterns.
+- `Risk` and `HumanReview` — from the first `PR Review` round.
+- `BuildCost`, `VerifyCost`, `RaisePrCost` and `PreReviewCost` — each chain stage's API cost in dollars, a stage run more than once summed; `ChainSubtotalCost` is the four added.
+- `ReviewCost` — the first review's cost; `FollowUp1Cost` — the next round's; `FollowUp2Cost` — every later round, summed; `ReviewSubtotalCost` is the three added.
+- `RefreshCost` — every refresh session, summed. `TotalCost` — the two subtotals and `RefreshCost` added.
+- `TotalTokensMillions` — every run's tokens, cache reads and writes included, in millions to a tenth; empty where any run's could not be read in full.
+- Every subtotal and total is the sum of the cells beside it.
+
+**`findings-counts.csv`** has `Repo` and `PR`, then six columns for each of five stages: `Verify`, `PreReview`, `PrReview`, `FollowUp1` and `FollowUp2`, each followed by `Critical`, `Major`, `Minor`, `Mechanical`, `Fixed` and `Left` (`VerifyCritical`, `FollowUp2Left`). `FollowUp1` is the first follow-up round, `Review 1`, and `FollowUp2` every round after it. Each cell is the count the stage's record holds. Where a stage ran more than once, or `FollowUp2` covers several rounds, `Critical`, `Major`, `Minor`, `Mechanical` and `Fixed` are summed across its runs and `Left` is the latest run's, since it counts what was still open after that run. A cell is empty where its count was not looked for (`null`) or could not be read (*Reading the findings counts*, below), and a stage that did not run has empty cells. `Fixed` and `Left` mean different things for different stages: `PrReview` never fixes anything, so its `Fixed` is empty, and its `Left` is every item it counted; for `Verify` and `PreReview`, `Fixed` is the items the stage fixed and committed and `Left` the items it counted and did not fix; for a follow-up round, `Fixed` is the earlier findings it recorded fixed or justified and accepted, and `Left` every finding still open after it, new ones included. The counts of different stages overlap, so do not total them across stages.
 
 ### Reading the findings counts
 
@@ -117,8 +135,8 @@ A record's `findings` is one run's own report of what it found, in the run's own
 
 The plugin ships no workflow for a source repository to copy; [`chain/pr-record.sh`](../chain/pr-record.sh), run from a clone of the plugin's `main`, does the work, and [`ship-record.yml`](../.github/workflows/ship-record.yml) ships what it makes (*Shipping to a stats repository*).
 
-- **A review round**, after the post-condition check of the workflow that runs it ([`unattended.md`](unattended.md) → *Checking the result*): `pr-record.sh make --run "PR Review"`, or `--follow-up <n>`, with `--findings-from-report`, `--review-from-report` and the stage's `--model` and `--effort`, then `bundle --repo` and `check`, the bundle handed to the shipping job as a job output.
-- **A refresh**, after the first job of a refresh workflow, where `<dir>/result.json` exists: `pr-record.sh make --run Refresh --result <dir>/result.json --no-findings`, then the same ([`unattended.md`](unattended.md) → *A refresh workflow*).
+- **A review round**, after the post-condition check of the workflow that runs it ([`unattended.md`](unattended.md) → *Checking the result*): `pr-record.sh make --run "PR Review"`, or `--follow-up <n>`, with `--findings-from-report`, `--review-from-report` and the stage's `--model` and `--effort`, so the record names what the stage was configured to run on and carries the round's risk tier and human-review level, then `bundle --repo "$GITHUB_REPOSITORY"` and `check`, the bundle handed to the shipping job as a job output.
+- **A refresh**, after the first job of a refresh workflow, where `<dir>/result.json` exists: `pr-record.sh make --run Refresh --result <dir>/result.json --no-findings` with the stage's `--model` and `--effort`, then the same ([`unattended.md`](unattended.md) → *A refresh workflow*).
 - **A close**, on `pull_request: closed`, checking out nothing of the pull request's: `pr-record.sh close <pull-request-url>`, then the same.
 
 A failed record or ship step is reported in its own run and changes no review's posting or exit code.

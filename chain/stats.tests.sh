@@ -33,16 +33,19 @@ next_id() {
   local n; n=$(( $(cat "$SB/id" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$SB/id"
   printf '%08x-0000-4000-8000-%012x' "$n" "$n"
 }
-# rec <run> <at> <usd|-> [model effort] [review-json] — one schema 2 run record, on stdout.
+# rec <run> <at> <usd|-> [model effort] [review-json] [findings-json|-] — one schema 2 run record, on
+# stdout. Its findings are those given, or none at all where `-` is.
 rec() {
   jq -n -c --arg id "$(next_id)" --arg run "$1" --arg at "$2" --arg usd "$3" \
-    --arg model "${4-}" --arg effort "${5-}" --arg review "${6-}" '
+    --arg model "${4-}" --arg effort "${5-}" --arg review "${6-}" --arg findings "${7-}" '
     {id: $id, run: $run, at: $at, commit: null,
      model: (if $model == "" then null else $model end), effort: (if $effort == "" then null else $effort end),
      variant: "control",
      cost: (if $usd == "-" then {type: "result"} else {type: "result", total_cost_usd: ($usd | tonumber)} end),
-     findings: {critical: 0, major: 0, minor: null, mechanical: null, fixed: null, left: 0}}
-    + (if $review == "" then {} else {review: ($review | fromjson)} end)'
+     findings: (if $findings == "" then {critical: 0, major: 0, minor: null, mechanical: null, fixed: null, left: 0}
+       elif $findings == "-" then null else ($findings | fromjson) end)}
+    | if $findings == "-" then del(.findings) else . end
+    | . + (if $review == "" then {} else {review: ($review | fromjson)} end)'
 }
 # closed <at> <merged> <title> <code+> <code-> <tests+> <tests-> <docs+> <docs-> — a Closed record.
 closed() {
@@ -58,11 +61,14 @@ bundle() {
   printf '%s\n' "$@" | jq -s -c --arg repo "$repo" --argjson pr "$pr" '{schema: 2, repo: $repo, pr: $pr, records: .}' > "$ROOT/bundle.json"
 }
 stored() { (cd "$ROOT" && find records -type f -name '*.json' | sort); }
-# row <pr cell text> — the costs.md row for that pull request, cells `/`-separated, trimmed.
-# An escaped pipe in a title is read as ¦, so it does not split the cell.
-row() {
-  sed 's/\\|/¦/g' "$ROOT/out/costs.md" \
-    | awk -F'|' -v want="$1" 'index($2, want) { out = ""; for (i = 2; i < NF; i++) { c = $i; gsub(/^ +| +$/, "", c); out = out (i > 2 ? "/" : "") c }; print out }'
+# cells <extract> <repo> <pr> <column>… — those columns of that pull request's row in an extract of
+# out/, `/`-separated. The cells it is used on hold no comma.
+cells() {
+  local file=$1 repo=$2 pr=$3; shift 3
+  awk -F, -v repo="\"$repo\"" -v pr="$pr" -v want="$*" '
+    BEGIN { n = split(want, w, " ") }
+    NR == 1 { for (i = 1; i <= NF; i++) col[$i] = i; next }
+    $1 == repo && $2 == pr { out = ""; for (j = 1; j <= n; j++) out = out (j > 1 ? "/" : "") $col[w[j]]; print out }' "$ROOT/out/$file"
 }
 
 echo "Storing a bundle writes each record to its own file:"
@@ -103,66 +109,85 @@ new_case
 run store nothing.json
 ok "a missing file is refused" '[ "$RC" != 0 ] && [ ! -e "$ROOT/records" ]'
 
+# findings <critical> <major> <minor> <mechanical> <fixed> <left> — a findings object, `n` a null.
+findings() { jq -n -c --arg v "$*" '$v | split(" ") | map(if . == "n" then null else tonumber end)
+  | {critical: .[0], major: .[1], minor: .[2], mechanical: .[3], fixed: .[4], left: .[5]}'; }
+
 # A repository's pull requests: #5 built by the chain, reviewed, followed up three rounds and refreshed twice;
-# #7 reviewed only, closed unmerged, with a | in its title; #9 still open.
+# #7 reviewed only, with counts missing, closed unmerged, with a | in its title; #9 still open.
 fixture() {
   bundle o/r 5 \
     "$(rec Build 2026-12-01T10:00:00Z 1.00 claude-opus-5-5 max)" \
-    "$(rec Verify 2026-12-01T11:00:00Z 2.50 claude-opus-5-5 max)" \
-    "$(rec Verify 2026-12-01T11:30:00Z 0.50 claude-opus-5-5 max)" \
+    "$(rec Verify 2026-12-01T11:00:00Z 2.50 claude-opus-5-5 max '' "$(findings 1 2 3 n 4 5)")" \
+    "$(rec Verify 2026-12-01T11:30:00Z 0.50 claude-opus-5-5 max '' "$(findings 0 1 1 n 2 3)")" \
     "$(rec 'Raise PR' 2026-12-01T12:00:00Z 0.25 claude-sonnet-5-5 low)" \
-    "$(rec Pre-review 2026-12-01T13:00:00Z - claude-opus-5-5 high)"
+    "$(rec Pre-review 2026-12-01T13:00:00Z - claude-opus-5-5 high '' "$(findings 1 0 2 1 3 0)")"
   bash "$SCRIPT" store "$ROOT/bundle.json" "$ROOT" >/dev/null
-  bundle o/r 5 "$(rec 'PR Review' 2026-12-01T14:00:00Z 5.00 claude-opus-5-5 high '{"risk":"Medium","humanReview":"Light"}')"
+  bundle o/r 5 "$(rec 'PR Review' 2026-12-01T14:00:00Z 5.00 claude-opus-5-5 high '{"risk":"Medium","humanReview":"Light"}' "$(findings 2 3 4 5 n 6)")"
   bash "$SCRIPT" store "$ROOT/bundle.json" "$ROOT" >/dev/null
-  bundle o/r 5 "$(rec 'Review 1' 2026-12-01T15:00:00Z 0.60 claude-opus-5-5 high '{"risk":"High","humanReview":"Detailed"}')"
+  bundle o/r 5 "$(rec 'Review 1' 2026-12-01T15:00:00Z 0.60 claude-opus-5-5 high '{"risk":"High","humanReview":"Detailed"}' "$(findings 1 1 n n 2 2)")"
   bash "$SCRIPT" store "$ROOT/bundle.json" "$ROOT" >/dev/null
-  bundle o/r 5 "$(rec 'Review 2' 2026-12-01T16:00:00Z 0.70 claude-opus-5-5 high)" "$(rec 'Review 3' 2026-12-01T17:00:00Z 0.30 claude-opus-5-5 high)"
+  bundle o/r 5 "$(rec 'Review 2' 2026-12-01T16:00:00Z 0.70 claude-opus-5-5 high '' "$(findings 0 1 n n 1 1)")" \
+    "$(rec 'Review 3' 2026-12-01T17:00:00Z 0.30 claude-opus-5-5 high '' "$(findings 1 0 n n 2 0)")"
   bash "$SCRIPT" store "$ROOT/bundle.json" "$ROOT" >/dev/null
   bundle o/r 5 "$(rec Refresh 2026-12-01T18:00:00Z 0.10 claude-sonnet-5-5 medium)" "$(rec Refresh 2026-12-01T18:30:00Z 0.15 claude-sonnet-5-5 medium)"
   bash "$SCRIPT" store "$ROOT/bundle.json" "$ROOT" >/dev/null
   bundle o/r 5 "$(closed 2026-12-02T09:00:00Z true 'Count the lines' 1200 34 300 10 40 2)"
   bash "$SCRIPT" store "$ROOT/bundle.json" "$ROOT" >/dev/null
-  bundle o/r 7 "$(rec 'PR Review' 2026-12-03T10:00:00Z 2.00 claude-opus-5-5 high '{"humanReview":"Optional"}')" \
+  bundle o/r 7 "$(rec 'PR Review' 2026-12-03T10:00:00Z 2.00 claude-opus-5-5 high '{"humanReview":"Optional"}' '{"critical": 1, "major": 0}')" \
     "$(closed 2026-12-04T09:00:00Z false 'Try a | pipe' 5 0 0 0 0 0)"
   bash "$SCRIPT" store "$ROOT/bundle.json" "$ROOT" >/dev/null
   bundle o/r 9 "$(rec Build 2026-12-05T10:00:00Z 3.00 claude-opus-5-5 max)"
   bash "$SCRIPT" store "$ROOT/bundle.json" "$ROOT" >/dev/null
 }
 
-echo "Building writes the cost page, one row per closed pull request:"
+echo "Building writes the cost extract, one row per closed pull request:"
 new_case
 fixture
 run build
-ok "it succeeds and writes the four extracts" '[ "$RC" = 0 ] && [ "$(cd "$ROOT/out" && ls | paste -sd,)" = "costs.csv,costs.md,open.md,records.jsonl" ]'
-ok "the header is today's columns, with total tokens, and model and effort" \
-  'grep -qxF "| PR | Title | Closed | Code | Tests | Docs | Risk | Human review | Build | Verify | Raise PR | Pre-review | Chain subtotal | Review | Follow-up 1 | Follow-up 2+ | Review subtotal | Refresh | Total cost | Total tokens | Model and effort |" "$ROOT/out/costs.md"'
+ok "it succeeds and writes the extracts, and no costs.md" \
+  '[ "$RC" = 0 ] && [ "$(cd "$ROOT/out" && ls | paste -sd,)" = "costs.csv,findings-counts.csv,open.md,records.jsonl" ]'
+ok "nothing in out/ links to costs.md" '! grep -rqF "costs.md" "$ROOT/out"'
+ok "the header is today's columns, with total tokens and without model and effort" \
+  '[ "$(head -1 "$ROOT/out/costs.csv")" = "Repo,PR,Url,Title,Merged,Closed,CodeLines,TestLines,DocsLines,Risk,HumanReview,BuildCost,VerifyCost,RaisePrCost,PreReviewCost,ChainSubtotalCost,ReviewCost,FollowUp1Cost,FollowUp2Cost,ReviewSubtotalCost,RefreshCost,TotalCost,TotalTokensMillions" ]'
 ok "newest close first, and a pull request with no Closed record has no row" \
-  '[ "$(grep -oE "^\| \[r#[0-9]+\]" "$ROOT/out/costs.md" | paste -sd,)" = "| [r#7],| [r#5]" ]'
-r5=$(row "r#5" | sed 's|https://github.com/o/r/pull/5||')
+  '[ "$(awk -F, "NR > 1 { print \$2 }" "$ROOT/out/costs.csv" | paste -sd,)" = "7,5" ]'
 ok "a row links its pull request, and gives its title and close date" \
-  'grep -qF "| [r#5](https://github.com/o/r/pull/5) | Count the lines | 2026-12-02 |" "$ROOT/out/costs.md"'
-ok "lines are added plus deleted, by kind" '[ "$(cut -d/ -f4-6 <<<"$r5")" = "1,234/310/42" ]'
-ok "risk and human review come from the first review, not a later round" '[ "$(cut -d/ -f7-8 <<<"$r5")" = "Medium/Light" ]'
-ok "each stage's cost, a repeated stage summed, one with no figure empty" '[ "$(cut -d/ -f9-12 <<<"$r5")" = "\$1.00/\$3.00/\$0.25/" ]'
-ok "the chain subtotal is the cells beside it" '[ "$(cut -d/ -f13 <<<"$r5")" = "\$4.25" ]'
-ok "review, follow-up 1, every later round summed, and their subtotal" '[ "$(cut -d/ -f14-17 <<<"$r5")" = "\$5.00/\$0.60/\$1.00/\$6.60" ]'
-ok "refresh sessions summed, and the total of every subtotal" '[ "$(cut -d/ -f18-19 <<<"$r5")" = "\$0.25/\$11.10" ]'
-ok "the model and effort each stage was configured with" \
-  '[ "$(cut -d/ -f21- <<<"$r5")" = "claude-opus-5-5 max: Build, Verify · claude-sonnet-5-5 low: Raise PR · claude-opus-5-5 high: Pre-review, PR Review, Review 1, Review 2, Review 3 · claude-sonnet-5-5 medium: Refresh" ]'
-r7=$(row "r#7" | sed 's|https://github.com/o/r/pull/7||')
-ok "a pull request closed unmerged says so, and a | in a title is escaped" 'grep -qF "| Try a \| pipe *(not merged)* |" "$ROOT/out/costs.md"'
+  '[ "$(cells costs.csv o/r 5 Url Title Closed)" = "https://github.com/o/r/pull/5/\"Count the lines\"/\"2026-12-02\"" ]'
+ok "lines are added plus deleted, by kind" '[ "$(cells costs.csv o/r 5 CodeLines TestLines DocsLines)" = "1234/310/42" ]'
+ok "risk and human review come from the first review, not a later round" '[ "$(cells costs.csv o/r 5 Risk HumanReview)" = "\"Medium\"/\"Light\"" ]'
+ok "each stage's cost, a repeated stage summed, one with no figure empty" \
+  '[ "$(cells costs.csv o/r 5 BuildCost VerifyCost RaisePrCost PreReviewCost)" = "1.00/3.00/0.25/" ]'
+ok "the chain subtotal is the cells beside it" '[ "$(cells costs.csv o/r 5 ChainSubtotalCost)" = "4.25" ]'
+ok "review, follow-up 1, every later round summed, and their subtotal" \
+  '[ "$(cells costs.csv o/r 5 ReviewCost FollowUp1Cost FollowUp2Cost ReviewSubtotalCost)" = "5.00/0.60/1.00/6.60" ]'
+ok "refresh sessions summed, and the total of every subtotal" '[ "$(cells costs.csv o/r 5 RefreshCost TotalCost)" = "0.25/11.10" ]'
+ok "a pull request closed unmerged says so, and a | in a title is as written" \
+  '[ "$(cells costs.csv o/r 7 Merged Title)" = "false/\"Try a | pipe\"" ]'
 ok "a review that gave no tier leaves it empty, and a chain that never ran leaves its cells empty" \
-  '[ "$(cut -d/ -f7-13 <<<"$r7")" = "/Optional/////" ]'
-ok "a total row sums sizes and costs over every row" \
-  'grep -qxF "| **Total** | | | **1,239** | **310** | **42** | | | **\$1.00** | **\$3.00** | **\$0.25** | | **\$4.25** | **\$7.00** | **\$0.60** | **\$1.00** | **\$8.60** | **\$0.25** | **\$13.10** | | |" "$ROOT/out/costs.md"'
+  '[ "$(cells costs.csv o/r 7 Risk HumanReview BuildCost VerifyCost RaisePrCost PreReviewCost ChainSubtotalCost)" = "\"\"/\"Optional\"/////" ]'
+ok "numbers plain and text quoted" \
+  '[ "$(sed -n 2p "$ROOT/out/costs.csv")" = "\"o/r\",7,https://github.com/o/r/pull/7,\"Try a | pipe\",false,\"2026-12-04\",5,0,0,\"\",\"Optional\",,,,,,2.00,,,2.00,,2.00," ]'
 
-echo "The CSV holds the same rows, plain:"
-ok "a header, then one line per closed pull request, newest first" \
-  '[ "$(head -1 "$ROOT/out/costs.csv")" = "Repo,PR,Url,Title,Merged,Closed,CodeLines,TestLines,DocsLines,Risk,HumanReview,BuildCost,VerifyCost,RaisePrCost,PreReviewCost,ChainSubtotalCost,ReviewCost,FollowUp1Cost,FollowUp2Cost,ReviewSubtotalCost,RefreshCost,TotalCost,TotalTokensMillions,ModelAndEffort" ] && [ "$(wc -l < "$ROOT/out/costs.csv")" = 3 ]'
-ok "numbers plain, text quoted, a title's pipe as written" \
-  '[ "$(sed -n 2p "$ROOT/out/costs.csv")" = "\"o/r\",7,https://github.com/o/r/pull/7,\"Try a | pipe\",false,\"2026-12-04\",5,0,0,\"\",\"Optional\",,,,,,2.00,,,2.00,,2.00,,\"claude-opus-5-5 high: PR Review\"" ]'
-ok "a sum is to the cent" 'sed -n 3p "$ROOT/out/costs.csv" | grep -qF ",1.00,3.00,0.25,,4.25,5.00,0.60,1.00,6.60,0.25,11.10,"'
+echo "findings-counts.csv holds each stage's counts beside the costs:"
+STAGES="Verify PreReview PrReview FollowUp1 FollowUp2"
+COUNTS="Critical Major Minor Mechanical Fixed Left"
+cols_of() { for st in $1; do for c in $COUNTS; do printf '%s%s ' "$st" "$c"; done; done; }
+header=Repo,PR; for st in $STAGES; do for c in $COUNTS; do header="$header,$st$c"; done; done
+ok "the header is Repo and PR, then a column for each count of each reviewing stage" \
+  '[ "$(head -1 "$ROOT/out/findings-counts.csv")" = "$header" ]'
+ok "it has the rows of costs.csv, in the same order, keyed by the same Repo and PR" \
+  '[ "$(cut -d, -f1,2 "$ROOT/out/findings-counts.csv")" = "$(cut -d, -f1,2 "$ROOT/out/costs.csv" | sed "1s/.*/Repo,PR/")" ]'
+# SCENARIO: findings counts sit beside costs
+ok "a repeated stage's counts are summed, except Left, which is the latest run's, and a not-looked-for count leaves its cell empty" \
+  '[ "$(cells findings-counts.csv o/r 5 $(cols_of Verify))" = "1/3/4//6/3" ]'
+ok "a stage run once gives its counts as recorded" '[ "$(cells findings-counts.csv o/r 5 $(cols_of PreReview))" = "1/0/2/1/3/0" ]'
+ok "the first review gives its counts, an unset one empty" '[ "$(cells findings-counts.csv o/r 5 $(cols_of PrReview))" = "2/3/4/5//6" ]'
+ok "Follow-up 1 is the first round" '[ "$(cells findings-counts.csv o/r 5 $(cols_of FollowUp1))" = "1/1///2/2" ]'
+ok "Follow-up 2+ sums every later round, and its Left is the latest round's" '[ "$(cells findings-counts.csv o/r 5 $(cols_of FollowUp2))" = "1/1///3/0" ]'
+ok "a pull request with counts missing or no run of a stage leaves those cells empty" \
+  '[ "$(cells findings-counts.csv o/r 7 $(cols_of "$STAGES") | tr -d /)" = "10" ] && [ "$(cells findings-counts.csv o/r 7 $(cols_of PrReview))" = "1/0////" ]'
+ok "costs.csv has the matching row" '[ "$(cells costs.csv o/r 5 TotalCost)" = "11.10" ]'
 
 echo "Every record is listed flat, and open pull requests are named:"
 ok "records.jsonl has a line per record, each with its repository and pull request" \
@@ -177,7 +202,7 @@ f=$(cd "$ROOT" && ls records/o/r/5/*-build-*.json)
 jq -c '.cost.total_cost_usd = 2' "$ROOT/$f" > "$ROOT/x" && mv "$ROOT/x" "$ROOT/$f"
 touch "$ROOT/out/stale.md"
 run build
-ok "a hand-corrected record is what the page shows" '[ "$RC" = 0 ] && [ "$(row "r#5" | sed "s|https://github.com/o/r/pull/5||" | cut -d/ -f9)" = "\$2.00" ]'
+ok "a hand-corrected record is what the extract shows" '[ "$RC" = 0 ] && [ "$(cells costs.csv o/r 5 BuildCost)" = "2.00" ]'
 ok "and out/ is regenerated whole, so nothing stale is left" '[ ! -e "$ROOT/out/stale.md" ]'
 cp -r "$ROOT/out" "$ROOT/before"
 printf '{"run": "Build"}\n' > "$ROOT/records/o/r/5/2026-12-09T00-00-00Z-build-ffffffff.json"
@@ -204,14 +229,16 @@ ok "and with each put right it builds again" '[ "$RC" = 0 ]'
 
 echo "Pull requests of the same number in two repositories are two rows:"
 new_case
-bundle o/r 4 "$(rec Build 2026-12-01T10:00:00Z 1 m high)" "$(closed 2026-12-02T09:00:00Z true 'In r' 1 0 0 0 0 0)"
+bundle o/r 4 "$(rec Build 2026-12-01T10:00:00Z 1 m high)" "$(rec Verify 2026-12-01T10:30:00Z 1 m high '' "$(findings 1 1 1 n 1 1)")" "$(closed 2026-12-02T09:00:00Z true 'In r' 1 0 0 0 0 0)"
 bash "$SCRIPT" store "$ROOT/bundle.json" "$ROOT" >/dev/null
-bundle p/s 4 "$(rec Build 2026-12-01T10:00:00Z 2 m high)" "$(closed 2026-12-02T09:00:00Z true 'In s' 3 0 0 0 0 0)"
+bundle p/s 4 "$(rec Build 2026-12-01T10:00:00Z 2 m high)" "$(rec Verify 2026-12-01T10:30:00Z 1 m high '' "$(findings 2 2 2 n 2 2)")" "$(closed 2026-12-02T09:00:00Z true 'In s' 3 0 0 0 0 0)"
 bash "$SCRIPT" store "$ROOT/bundle.json" "$ROOT" >/dev/null
 run build
 ok "each with its own link, title, lines and cost" \
-  '[ "$RC" = 0 ] && grep -qF "| [r#4](https://github.com/o/r/pull/4) | In r | 2026-12-02 | 1 |" "$ROOT/out/costs.md" && grep -qF "| [s#4](https://github.com/p/s/pull/4) | In s | 2026-12-02 | 3 |" "$ROOT/out/costs.md" && [ "$(row "r#4" | sed "s|https://github.com/o/r/pull/4||" | cut -d/ -f9)" = "\$1.00" ] && [ "$(row "s#4" | sed "s|https://github.com/p/s/pull/4||" | cut -d/ -f9)" = "\$2.00" ]'
-ok "and records.jsonl keeps them apart" '[ "$(jq -r "\"\(.repo)#\(.pr) \(.run)\"" "$ROOT/out/records.jsonl" | paste -sd,)" = "o/r#4 Build,o/r#4 Closed,p/s#4 Build,p/s#4 Closed" ]'
+  '[ "$RC" = 0 ] && [ "$(cells costs.csv o/r 4 Url Title CodeLines BuildCost)" = "https://github.com/o/r/pull/4/\"In r\"/1/1.00" ] && [ "$(cells costs.csv p/s 4 Url Title CodeLines BuildCost)" = "https://github.com/p/s/pull/4/\"In s\"/3/2.00" ]'
+ok "and its own findings counts" \
+  '[ "$(cells findings-counts.csv o/r 4 VerifyCritical VerifyLeft)" = "1/1" ] && [ "$(cells findings-counts.csv p/s 4 VerifyCritical VerifyLeft)" = "2/2" ]'
+ok "and records.jsonl keeps them apart" '[ "$(jq -r "\"\(.repo)#\(.pr) \(.run)\"" "$ROOT/out/records.jsonl" | paste -sd,)" = "o/r#4 Build,o/r#4 Verify,o/r#4 Closed,p/s#4 Build,p/s#4 Verify,p/s#4 Closed" ]'
 
 echo "Costs are shown as they can be read, and text as it can be shown:"
 new_case
@@ -224,15 +251,45 @@ bundle o/r 3 "$(usage_rec Build 2026-12-01T10:00:00Z '{"a": {"costUSD": 1.004}, 
   "$(closed 2026-12-02T09:00:00Z true 'Old title' 1 0 0 0 0 0)" "$(closed 2026-12-03T09:00:00Z true '=HYPERLINK("x") a\|b' 2 0 0 0 0 0)"
 bash "$SCRIPT" store "$ROOT/bundle.json" "$ROOT" >/dev/null
 run build
-r3=$(row "r#3" | sed 's|https://github.com/o/r/pull/3||')
-ok "a cost from modelUsage alone is the sum of its figures" '[ "$RC" = 0 ] && [ "$(cut -d/ -f9 <<<"$r3")" = "\$1.50" ]'
-ok "a stage with a run whose cost is not all there is empty, not a partial sum" '[ "$(cut -d/ -f10 <<<"$r3")" = "" ]'
-ok "a negative cost keeps its sign, and thousands are separated" '[ "$(cut -d/ -f11 <<<"$r3")" = "-\$1.50" ] && [ "$(cut -d/ -f18 <<<"$r3")" = "\$1,234.50" ]'
-ok "a pull request closed twice is shown as its last close" '[ "$(cut -d/ -f4 <<<"$r3")" = 2 ] && grep -qF "| 2026-12-03 |" "$ROOT/out/costs.md"'
-ok "a backslash before a | in a title does not end its cell" 'grep -qF "| =HYPERLINK(\"x\") a\\\\\|b | 2026-12-03 |" "$ROOT/out/costs.md"'
+ok "a cost from modelUsage alone is the sum of its figures" '[ "$RC" = 0 ] && [ "$(cells costs.csv o/r 3 BuildCost)" = "1.50" ]'
+ok "a stage with a run whose cost is not all there is empty, not a partial sum" '[ "$(cells costs.csv o/r 3 VerifyCost)" = "" ]'
+ok "a negative cost keeps its sign" '[ "$(cells costs.csv o/r 3 RaisePrCost)" = "-1.50" ]'
+ok "a pull request closed twice is shown as its last close" '[ "$(cells costs.csv o/r 3 CodeLines)" = 2 ] && [ "$(cells costs.csv o/r 3 Closed)" = "\"2026-12-03\"" ]'
 ok "a title a spreadsheet would read as a formula is opened with a quote mark, its quotes doubled" \
   'sed -n 2p "$ROOT/out/costs.csv" | grep -qF ",\"'"'"'=HYPERLINK(\"\"x\"\") a\\|b\","'
-ok "and the CSV signs a negative cost too" 'sed -n 2p "$ROOT/out/costs.csv" | grep -qF ",1.50,,-1.50,"'
+ok "and a cost over a thousand is plain" '[ "$(cells costs.csv o/r 3 RefreshCost)" = "1234.50" ]'
+
+echo "Findings counts are shown only as they can be read:"
+new_case
+# A closed pull request with three follow-up rounds, the third's counts unreadable (no findings at all).
+bundle o/r 21 "$(rec 'PR Review' 2026-12-01T10:00:00Z 1 m high '' "$(findings 1 1 1 1 n 1)")" \
+  "$(rec 'Review 1' 2026-12-01T11:00:00Z 1 m high '' "$(findings 2 2 n n 2 2)")" \
+  "$(rec 'Review 2' 2026-12-01T12:00:00Z 1 m high '' "$(findings 3 3 n n 3 3)")" \
+  "$(rec 'Review 3' 2026-12-01T13:00:00Z 1 m high '' -)" \
+  "$(closed 2026-12-02T09:00:00Z true 'Rounds' 1 0 0 0 0 0)"
+bash "$SCRIPT" store "$ROOT/bundle.json" "$ROOT" >/dev/null
+# Rounds 2 to 4, of which one did not look for a minor count and the earliest gave no Left.
+bundle o/r 22 "$(rec 'Review 1' 2026-12-01T11:00:00Z 1 m high '' "$(findings 1 1 n n 1 1)")" \
+  "$(rec 'Review 2' 2026-12-01T12:00:00Z 1 m high '' '{"critical": 2, "major": 2, "minor": 4, "mechanical": null, "fixed": 2}')" \
+  "$(rec 'Review 3' 2026-12-01T13:00:00Z 1 m high '' "$(findings 3 3 n n 3 3)")" \
+  "$(rec 'Review 4' 2026-12-01T14:00:00Z 1 m high '' "$(findings 4 4 n n 4 4)")" \
+  "$(closed 2026-12-02T09:00:00Z true 'Partial' 1 0 0 0 0 0)"
+bash "$SCRIPT" store "$ROOT/bundle.json" "$ROOT" >/dev/null
+run build
+# SCENARIO: an unreadable round leaves its cell empty
+ok "an unreadable later round empties Follow-up 2+, and Follow-up 1 keeps the first round's counts" \
+  '[ "$RC" = 0 ] && [ "$(cells findings-counts.csv o/r 21 $(cols_of FollowUp1))" = "2/2///2/2" ] && [ "$(cells findings-counts.csv o/r 21 $(cols_of FollowUp2) | tr -d /)" = "" ]'
+ok "the stages around it keep their counts" '[ "$(cells findings-counts.csv o/r 21 $(cols_of PrReview))" = "1/1/1/1//1" ]'
+ok "a count one of several runs did not give, or an earlier run missed in Left, leaves the cell empty, and the rest are summed" \
+  '[ "$(cells findings-counts.csv o/r 22 $(cols_of FollowUp2))" = "9/9///9/" ]'
+
+echo "A text field a spreadsheet would read as a formula is guarded in both CSVs:"
+new_case
+bundle -x/r 3 "$(rec Build 2026-12-01T10:00:00Z 1 m high)" "$(closed 2026-12-02T09:00:00Z true 'Guarded' 1 0 0 0 0 0)"
+bash "$SCRIPT" store "$ROOT/bundle.json" "$ROOT" >/dev/null
+run build
+ok "a repository name opened with a minus sign is opened with a quote mark" \
+  '[ "$RC" = 0 ] && sed -n 2p "$ROOT/out/costs.csv" | grep -qF "\"'"'"'-x/r\",3," && sed -n 2p "$ROOT/out/findings-counts.csv" | grep -qF "\"'"'"'-x/r\",3,"'
 
 echo "Total tokens counts every run's tokens, in millions:"
 new_case
@@ -258,22 +315,19 @@ tok_pr 16 "$(tok_rec Build '{"modelUsage": {"a": {"inputTokens": 1}}, "usage": {
 tok_pr 17 "$(tok_rec Build "{\"modelUsage\": {\"a\": $(four 40000 0 0 0)}}")"
 tok_pr 18 "$(tok_rec Build "{\"modelUsage\": {\"a\": $(four 1234560000 0 0 0)}}")"
 run build
-tokens_of() { row "r#$1" | sed "s|https://github.com/o/r/pull/$1||" | cut -d/ -f20; }
+tokens_of() { cells costs.csv o/r "$1" TotalTokensMillions; }
 ok "every run's tokens, cache reads and writes and a refresh included, modelUsage over usage, to a tenth of a million" \
-  '[ "$RC" = 0 ] && [ "$(tokens_of 11)" = "8.0M" ] && [ "$(tokens_of 13)" = "1.3M" ] && [ "$(tokens_of 17)" = "0.0M" ]'
-ok "thousands of millions are separated" '[ "$(tokens_of 18)" = "1,234.6M" ]'
+  '[ "$RC" = 0 ] && [ "$(tokens_of 11)" = "8.0" ] && [ "$(tokens_of 13)" = "1.3" ] && [ "$(tokens_of 17)" = "0.0" ]'
+ok "a thousand millions is plain" '[ "$(tokens_of 18)" = "1234.6" ]'
 ok "empty where a run has no token figures, not a partial sum" '[ "$(tokens_of 12)" = "" ]'
 ok "empty where a model's figures are missing or incomplete, and usage is not used in their place" \
   '[ "$(tokens_of 14)/$(tokens_of 15)/$(tokens_of 16)" = "//" ]'
-ok "the bottom row sums the cells above it, as rounded" 'grep -qE "^\| \*\*Total\*\* .*\| \*\*1,243\.9M\*\* \| \|$" "$ROOT/out/costs.md"'
-ok "the CSV gives the same figures, plain" \
-  '[ "$(awk -F, "NR > 1 { print \$2 \"=\" \$23 }" "$ROOT/out/costs.csv" | sort -n | paste -sd,)" = "11=8.0,12=,13=1.3,14=,15=,16=,17=0.0,18=1234.6" ]'
 
 echo "A stats repository with no records builds empty extracts:"
 new_case
 run build
-ok "the page has its header and no rows, and nothing is open" \
-  '[ "$RC" = 0 ] && grep -qF "| PR | Title |" "$ROOT/out/costs.md" && ! grep -qE "^\| \[" "$ROOT/out/costs.md" && [ "$(wc -l < "$ROOT/out/costs.csv")" = 1 ] && [ ! -s "$ROOT/out/records.jsonl" ] && grep -qF "No pull request has records without a Closed record." "$ROOT/out/open.md"'
+ok "each CSV has its header and no rows, and nothing is open" \
+  '[ "$RC" = 0 ] && [ "$(wc -l < "$ROOT/out/costs.csv")" = 1 ] && [ "$(wc -l < "$ROOT/out/findings-counts.csv")" = 1 ] && [ ! -s "$ROOT/out/records.jsonl" ] && grep -qF "No pull request has records without a Closed record." "$ROOT/out/open.md" && [ ! -e "$ROOT/out/costs.md" ]'
 
 echo "Wrong invocation is refused:"
 new_case

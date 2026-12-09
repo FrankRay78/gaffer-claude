@@ -11,11 +11,12 @@
 # <id8> the first 8 characters of the record's id. A path that already exists is left alone, so a
 # record delivered twice is stored once and a hand correction to it stands.
 #
-# BUILD. out/costs.md and out/costs.csv, a row per pull request with a Closed record, as the page's
-# own text describes; out/records.jsonl, every record with its repository and pull request; and
-# out/open.md, the pull requests with records but no Closed record. Anything under records/ that is
-# not one record in its own file at records/<owner>/<repo>/<pr>/<name>.json, or a record kept
-# twice, fails the build, naming it, and leaves out/ as it was.
+# BUILD. out/costs.csv and out/findings-counts.csv, a row per pull request with a Closed record
+# (docs/chain.md → Setting up a stats repository describes every column); out/records.jsonl, every
+# record with its repository and pull request; and out/open.md, the pull requests with records but
+# no Closed record. Anything under records/ that is not one record in its own file at
+# records/<owner>/<repo>/<pr>/<name>.json, or a record kept twice, fails the build, naming it, and
+# leaves out/ as it was.
 #
 # Prerequisites: jq on PATH. Tests: stats.tests.sh beside this file.
 #
@@ -68,8 +69,9 @@ store() {
 # One row per closed pull request, from every record (records.jsonl, slurped). A cost that could
 # not be read in full is null, and so is a stage any of whose runs has one: a partial sum would
 # read as the whole. A run's tokens are null on the same terms, every model's four figures or none,
-# and so is a row with such a run. They are kept in tenths of a million, as the page shows them, so
-# the bottom row is the sum of the cells above it.
+# and so is a row with such a run. They are kept in tenths of a million, as the CSV shows them.
+# A stage's findings counts follow the same rule: one run's, or the runs' sum, except Left, which
+# is the latest run's; a count any of its runs did not give is null.
 ROWS='
   def total: map(numbers) | if length == 0 then null else add end;
   def cents: .cost as $c
@@ -85,13 +87,15 @@ ROWS='
       else [$c.usage // {} | .input_tokens, .output_tokens, .cache_creation_input_tokens, .cache_read_input_tokens] | complete end;
   def sum_of(f): [.[] | select(.run | f) | cents] | if length == 0 or any(. == null) then null else add end;
   def size: .added + .deleted;
-  def uniq: reduce .[] as $x ([]; if any(.[]; . == $x) then . else . + [$x] end);
-  def pair: "\(.model // "—") \(.effort // "—")";
+  def counts(f): [.[] | select(.run | f)] | sort_by(.at, .id) as $runs
+    | ["critical", "major", "minor", "mechanical", "fixed", "left"]
+    | map(. as $k | if ($runs | length) == 0 then null
+        else [$runs[] | .findings | if type == "object" then .[$k] else null end] as $v
+          | if any($v[]; type != "number") then null elif $k == "left" then $v | last else $v | add end end);
   group_by([.repo, .pr])
   | map((map(select(.run == "Closed")) | sort_by(.close.closedAt) | last) as $closed
     | select($closed != null)
     | (map(select(.run == "PR Review")) | sort_by(.at) | first) as $first
-    | (map(select(.run != "Closed" and (.model != null or .effort != null))) | sort_by(.at)) as $configured
     | {repo: .[0].repo, pr: .[0].pr, title: $closed.close.title, merged: $closed.close.merged,
        closed: $closed.close.closedAt,
        code: ($closed.close.lines.code | size), tests: ($closed.close.lines.tests | size),
@@ -102,41 +106,34 @@ ROWS='
        followup2: sum_of(startswith("Review ") and . != "Review 1"), refresh: sum_of(. == "Refresh"),
        tokens: (map(select(.run != "Closed") | tokens)
          | if length == 0 or any(. == null) then null else add / 100000 | round end),
-       configured: ($configured | map(pair) | uniq | map(. as $p
-         | "\($p): \([$configured[] | select(pair == $p) | .run] | uniq | join(", "))") | join(" · "))}
+       findings: [counts(. == "Verify"), counts(. == "Pre-review"), counts(. == "PR Review"),
+                  counts(. == "Review 1"), counts(startswith("Review ") and . != "Review 1")]}
     | .chain = ([.build, .verify, .raise, .prereview] | total)
     | .reviews = ([.review, .followup1, .followup2] | total)
     | .total = ([.chain, .reviews, .refresh] | total))
   | sort_by(.closed, .repo, .pr) | reverse'
 
-PAGE='
-  def commafy: tostring | if length <= 3 then . else (.[0:-3] | commafy) + "," + .[-3:] end;
-  def money: if . == null then "" elif . < 0 then "-" + (-. | money)
-    else "$\((. / 100) | floor | commafy).\(. % 100 | tostring | if length == 1 then "0" + . else . end)" end;
-  def lines: if . == null then "" else commafy end;
-  def text: if . == null then "" else gsub("\\\\"; "\\\\") | gsub("\\|"; "\\|") end;
-  def bold: if . == "" then "" else "**\(.)**" end;
-  def millions: if . == null then "" elif . < 0 then "-" + (-. | millions) else "\(. / 10 | floor | commafy).\(. % 10)M" end;
-  def sum(f): map(f | numbers) | if length == 0 then null else add end;
-  "| PR | Title | Closed | Code | Tests | Docs | Risk | Human review | Build | Verify | Raise PR | Pre-review | Chain subtotal | Review | Follow-up 1 | Follow-up 2+ | Review subtotal | Refresh | Total cost | Total tokens | Model and effort |",
-  "| --- | --- | --- | ---: | ---: | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
-  (.[] | "| [\(.repo | split("/")[1])#\(.pr)](https://github.com/\(.repo)/pull/\(.pr)) | \(.title | text)\(if .merged then "" else " *(not merged)*" end) | \(.closed[0:10]) | \(.code | lines) | \(.tests | lines) | \(.docs | lines) | \(.risk | text) | \(.human | text) | \([.build, .verify, .raise, .prereview, .chain, .review, .followup1, .followup2, .reviews, .refresh, .total] | map(money) | join(" | ")) | \(.tokens | millions) | \(.configured | text) |"),
-  (if length == 0 then empty else
-    "| **Total** | | | \([sum(.code), sum(.tests), sum(.docs)] | map(lines | bold) | join(" | ")) | | | \([sum(.build), sum(.verify), sum(.raise), sum(.prereview), sum(.chain), sum(.review), sum(.followup1), sum(.followup2), sum(.reviews), sum(.refresh), sum(.total)] | map(money | bold) | join(" | ")) | \(sum(.tokens) | millions | bold) | |"
-  end)'
-
 # A field a spreadsheet would read as a formula is opened with a quote mark.
-CSV='
-  def q: if . == null then "\"\"" else (if test("^[=+@-]") then "'"'"'" + . else . end) | "\"\(gsub("\""; "\"\""))\"" end;
+CSV_TEXT='
+  def q: if . == null then "\"\"" else (if test("^[=+@-]") then "'"'"'" + . else . end) | "\"\(gsub("\""; "\"\""))\"" end;'
+
+CSV="$CSV_TEXT"'
   def money: if . == null then "" elif . < 0 then "-" + (-. | money)
     else "\((. / 100) | floor).\(. % 100 | tostring | if length == 1 then "0" + . else . end)" end;
   def millions: if . == null then "" elif . < 0 then "-" + (-. | millions) else "\(. / 10 | floor).\(. % 10)" end;
-  "Repo,PR,Url,Title,Merged,Closed,CodeLines,TestLines,DocsLines,Risk,HumanReview,BuildCost,VerifyCost,RaisePrCost,PreReviewCost,ChainSubtotalCost,ReviewCost,FollowUp1Cost,FollowUp2Cost,ReviewSubtotalCost,RefreshCost,TotalCost,TotalTokensMillions,ModelAndEffort",
+  "Repo,PR,Url,Title,Merged,Closed,CodeLines,TestLines,DocsLines,Risk,HumanReview,BuildCost,VerifyCost,RaisePrCost,PreReviewCost,ChainSubtotalCost,ReviewCost,FollowUp1Cost,FollowUp2Cost,ReviewSubtotalCost,RefreshCost,TotalCost,TotalTokensMillions",
   (.[] | [(.repo | q), .pr, "https://github.com/\(.repo)/pull/\(.pr)", (.title | q), .merged, (.closed[0:10] | q),
       .code, .tests, .docs, (.risk | q), (.human | q),
       ([.build, .verify, .raise, .prereview, .chain, .review, .followup1, .followup2, .reviews, .refresh, .total] | map(money) | join(",")),
-      (.tokens | millions), (.configured | q)]
+      (.tokens | millions)]
     | map(tostring) | join(","))'
+
+# Each stage's six counts, in the order of ROWS' .findings and the header's stages.
+FINDINGS="$CSV_TEXT"'
+  ["Verify", "PreReview", "PrReview", "FollowUp1", "FollowUp2"] as $stages
+  | ["Critical", "Major", "Minor", "Mechanical", "Fixed", "Left"] as $counts
+  | (["Repo", "PR"] + [$stages[] as $s | $counts[] as $c | $s + $c] | join(",")),
+  (.[] | [(.repo | q), .pr] + (.findings | add | map(if . == null then "" else tostring end)) | map(tostring) | join(","))'
 
 OPEN='
   group_by([.repo, .pr])
@@ -189,29 +186,8 @@ build() {
   jq -s -c 'sort_by(.repo, .pr, .at, .id) | .[]' "$tmp/out/records.jsonl" > "$tmp/records.jsonl"
   mv "$tmp/records.jsonl" "$tmp/out/records.jsonl"
   jq -s -c "$ROWS" "$tmp/out/records.jsonl" > "$tmp/rows.json"
-  {
-    cat <<'PROSE'
-<!-- Generated by gaffer's chain/stats.sh from records/. Do not edit: correct a record instead, and rebuild. -->
-
-# Pull request costs
-
-What each closed pull request's automated cycle cost, newest close first, stage by stage, beside how much it changed and how risky its first review judged it.
-
-- **Code / Tests / Docs** — lines added plus deleted, sorted by the source repository's `stats.lines` patterns.
-- **Risk** and **Human review** — from the first `PR Review` round.
-- **Build**, **Verify**, **Raise PR**, **Pre-review** — each chain stage's API cost, a stage run more than once summed; **Chain subtotal** is the four added.
-- **Review** — the first review's cost; **Follow-up 1** — the next round's; **Follow-up 2+** — every later round, summed; **Review subtotal** is the three added.
-- **Refresh** — every refresh session, summed. **Total cost** — the subtotals and Refresh added.
-- **Total tokens** — every run's tokens, cache reads and writes included, in millions; empty where any run's could not be read in full.
-- **Model and effort** — what each stage was configured to run on, and the stages that ran on it.
-- An empty cell means nothing was recorded: a stage not run, or a run whose cost or tokens could not be read. Every cost subtotal and total is the sum of the cells beside it. The bottom row sums every row, unmerged pull requests included.
-
-The same rows as CSV: [costs.csv](costs.csv). Every record: [records.jsonl](records.jsonl). Pull requests not yet closed: [open.md](open.md).
-
-PROSE
-    jq -r "$PAGE"' | gsub("\\|  (?=\\|)"; "| ")' "$tmp/rows.json"
-  } > "$tmp/out/costs.md"
   jq -r "$CSV" "$tmp/rows.json" > "$tmp/out/costs.csv"
+  jq -r "$FINDINGS" "$tmp/rows.json" > "$tmp/out/findings-counts.csv"
   {
     printf '# Pull requests with records and no Closed record\n\n'
     jq -s -r "$OPEN" "$tmp/out/records.jsonl"
