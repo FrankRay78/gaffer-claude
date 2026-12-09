@@ -22,7 +22,7 @@ The steps in this file are generic. The conventions they run on — the formatte
 
 | Heading | Supplies |
 |---|---|
-| `Build, test and format` | the formatter steps 1a and 3 run, the build-and-test command steps 1b and 3 run, and the optional single-test command *When a suite run is not green* re-runs a failing test with |
+| `Build, test and format` | the formatter steps 1a and 3 run, the build-and-test command steps 1b and 3 run, and the optional single-test command step 2 runs the tests its fixes changed with, and *When a suite run is not green* re-runs a failing test with |
 | `Code quality` | the comment rule step 2 briefs `comment-analyzer` with, counts a breach of as a defect, and holds a fix to |
 | `Commit messages` | the commit-message form steps 1a and 3 use |
 | `Hooks, scripts and plugins` | the pull-request hook step 1b weighs, the hooks that can block a commit, and the plugin the reviewers come from |
@@ -92,6 +92,12 @@ How Review B runs is named by `REVIEW.md` → *Where it runs* — the plugin's `
 
    If a review subagent errors, STOP and report (stop-on-failure) — a wave-1 error means wave 2 is never launched.
 
+   **Run every test the fixes added or changed, as the last thing step 2 does** — after every fix and wave 2, before step 3's format pass. Step 3's re-run runs the whole suite, so a mistake in a test written here would otherwise end the run red with the finding no longer in hand.
+   - **Which tests.** Every test whose code differs from the HEAD step 2 noted, whoever edited it, `pr-review-toolkit:code-simplifier` included; new and untracked test files count. A parameterised test counts as changed when any of its cases or its body changed. An edit to a helper or fixture runs every test in its file.
+   - **Run each** with the single-test command `CONVENTIONS.md` → *Build, test and format* gives, naming only those tests. Each must pass in every case, and the report records whether it passed first time.
+   - **A test that fails is a fix that does not yet work.** Correct it with the same smallest-change rule. A correction keeps every case and the assertion the finding asked for; a case the assertion cannot hold for moves to a test of its own. Run it again, and run any test the correction newly added or changed too. At most two corrections per test, so three runs of it in all: a test still failing on the third run is a confirmed finding that cannot be fixed, so STOP as *Fix it* says, naming the finding (or, for an edit no finding asked for, the test), and the edits applied so far, uncommitted and unverified.
+   - **Where the conventions give no single-test command, make no run here.** Step 3's whole-suite re-run is the check, and the report says no single-test run was made.
+
 3. **Re-verify and commit the review's edits.** Step 0 required a clean tree and step 1a committed its own formatting, so `git status --porcelain` now shows exactly what the review changed — from *any* source (your own fixes **and** any files `pr-review-toolkit:code-simplifier` edited directly) — and nothing else.
    - **If the tree is clean and HEAD is where step 2 noted it:** the review changed nothing and the branch is verified. Skip the format pass, the re-run and the commit — go to step 4.
    - **Otherwise** — the tree has edits, or HEAD has moved because a reviewer committed something itself:
@@ -135,6 +141,7 @@ Report, in this order:
 
 - Whether formatting changed anything, and the commit if it did — step 1a's, and step 3's if its commit carried formatting alongside the fix.
 - The suite result(s). For any run that was not green, what *When a suite run is not green* says the report must: each failing test, its count, and whether the branch touched it — including a failure the run carried on past.
+- Each test step 2 ran on its own after the fixes, and whether it passed first time or after how many corrections; or that no test was added or changed; or, where the conventions give no single-test command, that no single-test run was made.
 - Which reviewers ran, and the commit step 3 made, if the review led to one. If HEAD had moved by step 3 because a reviewer committed itself, name each such commit by hash and say which reviewer made it: it is on the branch, but nothing in `/gaffer:verify` judged it against step 2's rules.
 - Which review findings were fixed-and-committed, and which confirmed ones were not — each *Not fixed* finding and each Suggestion left unapplied, by name and severity. Mark as **unrated** any finding whose severity you set because its reviewer gave none on the scale, with one line on why it was or was not counted a defect. **This report is the only place an unfixed finding is recorded, and it ends there.** Do not raise an issue for one, write it to a file, or ask for it to go in the PR body: nothing carries Review A's findings to the pull request, so that Review B reads the branch untainted by them. The verdict's counts are the one thing that leaves this report, and they carry no finding's text.
 - On the way to a `verified` verdict, add this **above the verdict**, never below it: "Run `/gaffer:raise-pr` to push the branch and open the PR — it derives the PR's closing line from this branch name and verifies it before use, then reports what it settled; check that line to confirm the link was made. Review B posts async on the raised PR, and `/gaffer:capture-learnings` folds it in when you next review the batch."
