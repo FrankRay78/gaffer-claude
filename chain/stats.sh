@@ -35,10 +35,8 @@ refuse() { echo "stats: $1" >&2; usage; exit 1; }
 say() { echo "stats: $*"; }
 die() { echo "stats: $*" >&2; exit 1; }
 
-# is_record_bundle <file> — whether pr-record.sh keeps it as a schema 2 bundle.
-is_record_bundle() {
-  bash "$RECORD" check "$1" >/dev/null 2>&1 && jq -e '.schema == 2' "$1" >/dev/null 2>&1
-}
+# is_record_bundle <file> — whether pr-record.sh keeps it as a bundle.
+is_record_bundle() { bash "$RECORD" check "$1" >/dev/null 2>&1; }
 
 store() {
   [ $# -ge 1 ] && [ $# -le 2 ] || refuse "store needs a bundle"

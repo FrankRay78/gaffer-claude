@@ -292,55 +292,6 @@ jobs:
           fi
           echo "Round posted on PR #$PR_NUMBER at $HEAD_SHA."
 
-      # The round is recorded only once it is confirmed posted: a failed check above skips this and
-      # the record steps after it. The record is an artifact, where no reviewing run reads it, and
-      # gaffer-publish.yml puts it in the description when the pull request closes. The script is
-      # gaffer's main copy. Nothing here changes the run's outcome.
-      - name: Make the record
-        id: record
-        if: steps.guard.outputs.skipped != 'true'
-        continue-on-error: true
-        env:
-          EXECUTION_FILE: ${{ steps.agent.outputs.execution_file }}
-          HEAD_SHA: ${{ steps.pr.outputs.head }}
-          GAFFER: ${{ steps.gaffer.outputs.dir }}
-          # The round the command counts is this plus one; the first follow-up is `Review 1`. Used
-          # where the report gives no round.
-          PRIOR_ROUNDS: ${{ steps.guard.outputs.prior }}
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/record"
-          bash "$GAFFER/chain/pr-record.sh" make --follow-up "$PRIOR_ROUNDS" --result "$EXECUTION_FILE" \
-            --commit "$HEAD_SHA" --findings-from-report > "$RUNNER_TEMP/record.json"
-          file="$RUNNER_TEMP/record/record-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json"
-          bash "$GAFFER/chain/pr-record.sh" bundle "$PR_NUMBER" "$RUNNER_TEMP/record.json" > "$file"
-          bash "$GAFFER/chain/pr-record.sh" check "$file"
-
-      # A re-run is the same workflow run, whose artifact the upload below replaces, so what an
-      # earlier attempt kept is fetched to be kept with this one.
-      - name: Fetch what an earlier attempt recorded
-        id: fetch
-        if: github.run_attempt > 1 && steps.record.outcome == 'success'
-        continue-on-error: true
-        uses: actions/download-artifact@v4
-        with:
-          name: gaffer-record-pr${{ env.PR_NUMBER }}
-          path: ${{ runner.temp }}/record
-
-      - name: Keep the record
-        id: keep
-        if: steps.record.outcome == 'success'
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: gaffer-record-pr${{ env.PR_NUMBER }}
-          path: ${{ runner.temp }}/record
-          overwrite: ${{ steps.fetch.outcome == 'success' }}
-
-      - name: Say the record was not kept
-        if: steps.record.outcome == 'failure' || steps.keep.outcome == 'failure'
-        run: echo "::warning::This round's record was not kept; it will be missing from the tables published when the pull request closes."
-
       # Always, and last. The label is a request to run, so it has to come off whichever way the
       # run went — a failed round that kept its label could never be retried by relabelling.
       # Removing a label the PR no longer carries succeeds, so a failed removal is a real failure,

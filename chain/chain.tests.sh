@@ -113,6 +113,8 @@ new_case() {
   # A clone of o/r, on the branch whose pull request is the one raised() names.
   git -C "$REPO" remote add origin https://github.com/o/r.git
   printf 'o/r\n' > "$STUB_DIR/repo"
+  # Main's settings name a stats repository, the one place the chain sends records.
+  printf '{"stats": {"repo": "o/stats"}}\n' > "$STUB_DIR/main-settings"
   printf 'https://github.com/o/r/pull/9\n' > "$STUB_DIR/branch-pr"
   printf 'Closes #270.\n' > "$STUB_DIR/pr-body.md"
   settings_raw "$BASE_SETTINGS"
@@ -1178,18 +1180,6 @@ ok "report mode lists the draft and the pre-review whatever the settings say" '[
 # gh_calls / gh_writes — how many gh calls the case made, and how many of them edited a pull request.
 gh_calls() { if [ -f "$STUB_DIR/gh-log" ]; then grep -c '' "$STUB_DIR/gh-log"; else echo 0; fi; }
 gh_writes() { if [ -f "$STUB_DIR/gh-log" ]; then grep -c '^pr|edit|' "$STUB_DIR/gh-log"; else echo 0; fi; }
-# row_names — the cost table's row names, in order, from the run's output; cost_cell <row>
-# <1=tokens|2=cost> — one cell of it.
-row_names() {
-  awk -F'|' 'function t(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
-    /^\| / && NF == 5 && t($2) != "Round" && t($2) !~ /^-+$/ { print t($2) }' <<<"$OUTPUT" | paste -sd, -
-}
-cost_cell() {
-  awk -F'|' -v r="$1" -v c="$2" 'function t(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
-    NF == 5 && t($2) == r { print t($(2 + c)); exit }' <<<"$OUTPUT"
-}
-# findings_row <row> — one row of the printed findings table, which has the more cells.
-findings_row() { awk -F'|' -v r="$1" 'function t(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s } NF == 9 && t($2) == r' <<<"$OUTPUT"; }
 # sent <jq filter> — the record the chain dispatched, filtered.
 sent() { jq -c "$1" "$STUB_DIR/dispatched" 2>/dev/null; }
 dispatches() { local c; c=$(grep -c '^workflow|run|' "$STUB_DIR/gh-log" 2>/dev/null); echo "${c:-0}"; }
@@ -1207,7 +1197,7 @@ all_counted() {
   all_costs
 }
 
-echo "The chain sends what its stages found and cost to the record workflow, and writes no description:"
+echo "The chain sends what its stages found and cost to the stats repository, and writes no description:"
 new_case
 all_counted
 printf 'date -u +%%Y-%%m-%%dT%%H:%%M:%%SZ > "$STUB_DIR/built-at"; sleep 2\n' > "$STUB_DIR/act-1"
@@ -1216,8 +1206,8 @@ for n in 2 4; do
 done
 chain 270
 ok "exits 0, the closing line still naming the pull request" '[ "$RC" = 0 ] && [ "$(last_line)" = "chain: done — https://github.com/o/r/pull/9" ]'
-ok "one dispatch, to gaffer-record.yml on origin's repository by name, for that pull request" \
-  '[ "$(dispatches)" = 1 ] && grep -q "^workflow|run|gaffer-record.yml|--repo|o/r|-f|pr=9|-f|record=" "$STUB_DIR/gh-log"'
+ok "one dispatch, to the stats repository's gaffer-record.yml by name, for that pull request" \
+  '[ "$(dispatches)" = 1 ] && grep -q "^workflow|run|gaffer-record.yml|--repo|o/stats|-f|pr=9|-f|record=" "$STUB_DIR/gh-log"'
 ok "the description is not written" 'untouched'
 ok "the record passes the shape check" 'bash "$HERE/pr-record.sh" check "$STUB_DIR/dispatched" >/dev/null'
 ok "a record per stage, in order, for that pull request" '[ "$(sent "[.pr] + [.records[].run]")" = "[9,\"Build\",\"Verify\",\"Raise PR\",\"Pre-review\"]" ]'
@@ -1230,14 +1220,12 @@ ok "the reviewing stages name the commit they started on, and the others none" \
 ok "each record is dated, from when its stage started" \
   '[ "$(sent "[.records[] | select(.at)] | length")" = 4 ] && [ "$(sent ".records[0].at <= \"$(cat "$STUB_DIR/built-at")\"")" = true ]'
 ok "no report text leaves the machine" '! grep -qE "\"result\":|sess-|feature/270-x" "$STUB_DIR/dispatched"'
-ok "the cost table is in the output, a row per stage and the Total" \
-  '[ "$(row_names)" = "Build,Verify,Raise PR,Pre-review,Total" ] && [ "$(cost_cell Build 1)" = "1,000" ] && [ "$(cost_cell Total 2)" = "\$7.75" ]'
-ok "and the findings table" 'findings_row "Verify" | grep -qF "| 0 | 2 | 3 | — | 2 | 3 |" && findings_row Pre-review | grep -qF "| 0 | 1 | 2 | 3 | 4 | 2 |"'
+ok "no cost or findings table is printed" '! grep -qE "^\| (Round|Run) \|" <<<"$OUTPUT"'
 new_case
 all_ok; costs 1 1000 1.00; costs 3 300 0.25; costs 4 4000 4.00
 chain 270
-ok "a stage whose reply carried no figures still gets its row, unknown, and the Total says so" \
-  '[ "$RC" = 0 ] && [ "$(cost_cell Verify 1)" = unknown ] && [ "$(cost_cell Total 1)" = "5,300 + unknown" ] && [ "$(sent ".records | length")" = 4 ]'
+ok "a stage whose reply carried no figures still gets its record, its cost holding none" \
+  '[ "$RC" = 0 ] && [ "$(sent ".records[1].cost | keys")" = "[\"type\"]" ] && [ "$(sent ".records | length")" = 4 ]'
 
 echo "Counts a verdict does not give are unknown, and change nothing else:"
 new_case
@@ -1246,7 +1234,7 @@ reply 4 "$(counted "$(pre_reviewed)" '"three"')"
 chain 270
 ok "exits 0 as before, the closing line unchanged" '[ "$RC" = 0 ] && [ "$(last_line)" = "chain: done — https://github.com/o/r/pull/9" ]'
 ok "the verdict with no counts, and the one with unreadable ones, are recorded without any" \
-  '[ "$(sent "[.records[1, 3] | has(\"findings\")]")" = "[false,false]" ] && findings_row Pre-review | grep -qF "| unknown |"'
+  '[ "$(sent "[.records[1, 3] | has(\"findings\")]")" = "[false,false]" ]'
 
 echo "Records that cannot be kept are said so in one line, and change nothing:"
 new_case
@@ -1255,10 +1243,9 @@ chain 270
 ok "exits 0, the closing line naming the pull request" '[ "$RC" = 0 ] && [ "$(last_line)" = "chain: done — https://github.com/o/r/pull/9" ]'
 ok "one line says the records were not kept, with GitHub's reason" \
   '[ "$(grep -c "not kept" <<<"$OUTPUT")" = 1 ] && grep -q "^chain: .*not kept.*gaffer-record.yml not found on the default branch" <<<"$OUTPUT"'
-ok "both tables are printed" '[ "$(cost_cell Total 1)" = "7,300" ] && findings_row Pre-review | grep -qF "| 4 | 2 |"'
 ok "and nothing is written to the description" 'untouched'
 
-echo "Where main names a stats repository, the records go there instead, as schema 2:"
+echo "Where main names a stats repository, the records go there, as schema 2:"
 new_case
 all_counted
 printf '{"stats": {"repo": "FrankRay78/NetPace-stats"}}\n' > "$STUB_DIR/main-settings"
@@ -1273,15 +1260,20 @@ ok "each stage's record names the model and effort it was configured with, and t
 ok "and carries the cost and counts as before" \
   '[ "$(sent "[.records[].cost.total_cost_usd * 100]")" = "[100,250,25,400]" ] && [ "$(sent ".records[1].findings")" = "$VERIFY_FOUND" ]'
 ok "one line says where they went" 'grep -qx "chain: sent the records of https://github.com/o/r/pull/9 to FrankRay78/NetPace-stats." <<<"$OUTPUT"'
-ok "the findings table is printed as before" 'findings_row Pre-review | grep -qF "| 0 | 1 | 2 | 3 | 4 | 2 |"'
 new_case
 all_counted
 printf '{"clone": "~/x"}\n' > "$STUB_DIR/main-settings"
 chain 270
-ok "main's settings with no stats entry: the dispatch to origin's record workflow, schema 1" \
-  '[ "$(dispatches)" = 1 ] && grep -q "^workflow|run|gaffer-record.yml|--repo|o/r|" "$STUB_DIR/gh-log" && [ "$(sent .schema)" = 1 ]'
-ok "and its line says they are published when the pull request closes" \
-  'grep -qx "chain: sent the records of https://github.com/o/r/pull/9 to gaffer-record.yml; they are published when it closes." <<<"$OUTPUT"'
+ok "main's settings with no stats entry: no dispatch, to origin or anywhere, and nothing written to the description" \
+  '[ "$RC" = 0 ] && [ "$(dispatches)" = 0 ] && untouched'
+ok "and one line says so" \
+  'grep -qx "chain: main.s .gaffer/chain.json names no stats repository, so no records were sent." <<<"$OUTPUT" && [ "$(last_line)" = "chain: done — https://github.com/o/r/pull/9" ]'
+new_case
+all_counted
+rm "$STUB_DIR/main-settings"
+chain 270
+ok "no settings file on main: no dispatch, and the same line" \
+  '[ "$RC" = 0 ] && [ "$(dispatches)" = 0 ] && grep -qx "chain: main.s .gaffer/chain.json names no stats repository, so no records were sent." <<<"$OUTPUT"'
 for entry in '{"stats": {}}' '{"stats": "FrankRay78/NetPace-stats"}' '{"stats": {"repo": "not a repo"}}'; do
   new_case
   all_counted
@@ -1301,7 +1293,7 @@ all_counted
 printf '{"stats": {"repo": "FrankRay78/NetPace-stats"}}\n' > "$STUB_DIR/main-settings"
 CHAIN_MODEL="claude+opus" chain 270
 ok "a model name a schema 2 record cannot hold: no dispatch, and one line naming it" \
-  '[ "$RC" = 0 ] && [ "$(dispatches)" = 0 ] && grep -q "^chain: .*not kept.*schema 2 record.*could not be made: pr-record: .claude+opus. is not a model name" <<<"$OUTPUT"'
+  '[ "$RC" = 0 ] && [ "$(dispatches)" = 0 ] && grep -q "^chain: .*not kept.*model and effort could not be made: pr-record: .claude+opus. is not a model name" <<<"$OUTPUT"'
 new_case
 all_counted
 touch "$STUB_DIR/gh-fail-settings"
@@ -1317,32 +1309,32 @@ ok "a dispatch the stats repository refuses: one line saying so, and the outcome
   '[ "$RC" = 0 ] && [ "$(grep -c "not kept" <<<"$OUTPUT")" = 1 ] && grep -q "^chain: .*not kept.*FrankRay78/NetPace-stats" <<<"$OUTPUT" && [ "$(dispatches)" = 1 ] && ! grep -q "^workflow|run|.*|--repo|o/r|" "$STUB_DIR/gh-log"'
 
 # SCENARIO: Chain fails before a pull request exists
-echo "A chain that stops before a pull request exists prints the tables and sends nothing:"
+echo "A chain that stops before a pull request exists sends nothing, and says so:"
 new_case
 reply 1 "$(ready)"; costs 1 1000 1.00
 reply 2 $'Suite red.\n'"$(failed 'suite red')"; costs 2 2000 2.50
 chain 270
 ok "the closing lines are unchanged and still last" '[ "$RC" = 1 ] && closing | head -n 1 | grep -qxF "chain: FAILED at [2/4] verify — suite red" && last_line | grep -qF "claude --resume sess-2"'
 ok "nothing reached GitHub" '[ "$(gh_calls)" = 0 ]'
-ok "the output carries each stage that ran, with its figures, and their Total" \
-  '[ "$(row_names)" = "Build,Verify,Total" ] && [ "$(cost_cell Verify 2)" = "\$2.50" ] && [ "$(cost_cell Total 1)" = "3,000" ]'
+ok "one line says no records were sent" \
+  'grep -qx "chain: raise-pr handed over no pull request, so no records were sent." <<<"$OUTPUT"'
 new_case
 reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(failed 'gh pr create failed')"; costs 1 1000 1.00; costs 2 2000 2.50; costs 3 300 0.25
 chain 270
-ok "a raise-pr failure is treated the same: costs printed, nothing sent" \
-  '[ "$RC" = 1 ] && [ "$(gh_calls)" = 0 ] && [ "$(row_names)" = "Build,Verify,Raise PR,Total" ] && closing | head -n 1 | grep -qF "FAILED at [3/4] raise-pr"'
+ok "a raise-pr failure is treated the same: nothing sent, and said so" \
+  '[ "$RC" = 1 ] && [ "$(gh_calls)" = 0 ] && grep -qx "chain: raise-pr handed over no pull request, so no records were sent." <<<"$OUTPUT" && closing | head -n 1 | grep -qF "FAILED at [3/4] raise-pr"'
 new_case
 echo 30 > "$STUB_DIR/sleep-1"
 CHAIN_STAGE_TIMEOUT=1 chain 270
-ok "a stage that stalled has a row of unknowns" '[ "$RC" = 1 ] && [ "$(gh_calls)" = 0 ] && [ "$(row_names)" = "Build,Total" ] && [ "$(cost_cell Build 1)" = unknown ] && closing | grep -q stalled'
+ok "a stage that stalled sends nothing either" '[ "$RC" = 1 ] && [ "$(gh_calls)" = 0 ] && grep -qx "chain: raise-pr handed over no pull request, so no records were sent." <<<"$OUTPUT" && closing | grep -q stalled'
 new_case
 reply 1 "$(failed 'issue unbuildable as written')"; costs 1 500 0.50
 chain 270
-ok "a first stage that fails prints its own row" '[ "$RC" = 1 ] && [ "$(gh_calls)" = 0 ] && [ "$(cost_cell Build 1)" = 500 ]'
+ok "a first stage that fails sends nothing, and says so" '[ "$RC" = 1 ] && [ "$(gh_calls)" = 0 ] && grep -qx "chain: raise-pr handed over no pull request, so no records were sent." <<<"$OUTPUT"'
 new_case
 printf 'dirty\n' > "$REPO/x"
 chain 270
-ok "a run refused before any stage prints no costs and makes no gh call" '[ "$RC" = 1 ] && [ "$(calls)" = 0 ] && [ "$(gh_calls)" = 0 ] && [ -z "$(row_names)" ]'
+ok "a run refused before any stage says nothing of records and makes no gh call" '[ "$RC" = 1 ] && [ "$(calls)" = 0 ] && [ "$(gh_calls)" = 0 ] && ! grep -q "records" <<<"$OUTPUT"'
 
 echo "A chain that fails at the pre-review still sends the draft's record:"
 new_case
@@ -1358,7 +1350,7 @@ reply 4 '{"schema": 1, "outcome": "pre-reviewed", "pr": "https://github.com/o/r/
 chain 270
 ok "a pre-review naming another pull request fails, and no record is sent" \
   '[ "$RC" = 1 ] && [ "$(dispatches)" = 0 ] && untouched && closing | head -n 1 | grep -qF "FAILED at [4/4] pre-review"'
-ok "and the output says the records were not kept, and prints them" 'grep -q "^chain: .*not kept" <<<"$OUTPUT" && [ "$(cost_cell Total 2)" = "\$7.75" ]'
+ok "and the output says the records were not kept" 'grep -q "^chain: .*not kept" <<<"$OUTPUT"'
 
 # The URL is a model's, and the dispatch goes out under the user's account, so it is made only for
 # the pull request confirmed as this run's: on origin's repository, and the checked-out branch's.
@@ -1372,8 +1364,8 @@ all_ok; all_costs; foreign
 chain 270
 ok "a pull request on another repository than origin's gets no dispatch, and no pull request call at all" \
   '[ "$RC" = 0 ] && [ "$(dispatches)" = 0 ] && ! grep -q "^pr|" "$STUB_DIR/gh-log" && [ "$(last_line)" = "chain: done — https://github.com/other/repo/pull/9" ]'
-ok "and the output says why the records were not kept, and prints them" \
-  'grep -q "^chain: .*not kept.*not on origin.s repository, o/r" <<<"$OUTPUT" && [ "$(cost_cell Total 2)" = "\$7.75" ]'
+ok "and the output says why the records were not kept" \
+  'grep -q "^chain: .*not kept.*not on origin.s repository, o/r" <<<"$OUTPUT"'
 new_case
 all_ok; all_costs; printf 'https://github.com/o/r/pull/8\n' > "$STUB_DIR/branch-pr"
 chain 270
@@ -1399,7 +1391,7 @@ new_case
 all_ok; all_costs; git -C "$REPO" remote set-url origin git@github.com:old-owner/old-name.git
 chain 270
 ok "an origin URL from before a rename is followed to the repository's current name" \
-  '[ "$RC" = 0 ] && grep -q "^repo|view|old-owner/old-name|" "$STUB_DIR/gh-log" && [ "$(dispatches)" = 1 ] && grep -q "^workflow|run|gaffer-record.yml|--repo|o/r|" "$STUB_DIR/gh-log"'
+  '[ "$RC" = 0 ] && grep -q "^repo|view|old-owner/old-name|" "$STUB_DIR/gh-log" && [ "$(dispatches)" = 1 ] && grep -q "^workflow|run|gaffer-record.yml|--repo|o/stats|" "$STUB_DIR/gh-log"'
 new_case
 all_ok; all_costs; printf 'O/R\n' > "$STUB_DIR/repo"
 chain 270

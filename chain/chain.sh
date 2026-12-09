@@ -31,16 +31,15 @@
 # time-limit note below). Its one write of its own is the record dispatch (see RECORDS).
 #
 # RECORDS. Each stage's reply carries the tokens and API cost of its run, and the verify and
-# pre-review verdicts their findings counts. Every stage that started gets a record — unknown where
-# its reply carried no figures — and the chain prints the cost and findings tables before it stops,
-# success or failure. Where raise-pr's verdict named the pull request it opened, it also sends the
-# records, through pr-record.sh beside this file, once, after the last stage that ran: as schema 2
-# records, each naming its stage's model and effort, to the gaffer-record.yml of the stats
-# repository main's .gaffer/chain.json names as stats.repo; or, where it names none, to the
-# repository's own gaffer-record.yml, where they reach the description only when the pull request
-# closes. The verdict's URL is a model's, so records are sent only for a pull request confirmed as
-# the checked-out branch's on origin's repository, and not at all when the pre-review names another
-# one. Records not sent, or a dispatch refused, are reported and change no outcome.
+# pre-review verdicts their findings counts. Where raise-pr's verdict named the pull request it
+# opened, every stage that started gets a record, naming its model and effort — its cost unknown
+# where its reply carried no figures — and the chain sends them, through pr-record.sh beside this
+# file, once, after the last stage that ran, success or failure, to the gaffer-record.yml of the
+# stats repository main's .gaffer/chain.json names as stats.repo. Where it names none, nothing is
+# recorded. The verdict's URL is a model's, so records are sent only for a pull request confirmed
+# as the checked-out branch's on origin's repository, and not at all when the pre-review names
+# another one. Records not sent, or a dispatch refused, are reported in one line and change no
+# outcome.
 #
 # PERMISSIONS. By default each stage runs under the repository's own permission rules, and a
 # headless session denies anything those rules do not allow — without prompting, so a stage can
@@ -549,9 +548,8 @@ run_stage() {
   echo "chain: [$pos/$STAGE_COUNT] $name — ok"
 }
 
-# The stages that started, by position: their rows for the cost table and what each one's record is
-# made from. Filled by run_stage and read by report_records.
-COST_ROWS=()
+# The stages that started, by position: what each one's record is made from. Filled by run_stage
+# and read by report_records.
 STAGE_ROW=()
 STAGE_AT=()
 STAGE_COMMIT=()
@@ -560,12 +558,9 @@ STAGE_EFFORT=()
 STAGE_FINDINGS=()
 COST_DIR=
 raised_pr=
-# The repository's workflow that keeps what the chain sends it (docs/interfaces.md).
-RECORD_WORKFLOW=gaffer-record.yml
 
 # record_stage <position> <name> <reply> <time> <commit> <model> <effort> — keep a started stage's
-# reply. A reply that could not be kept is a row of unknowns, which is what pr-cost-footer.sh makes
-# of a missing file.
+# reply. A reply that could not be kept gives a record whose cost has no figures.
 record_stage() {
   local row
   case $2 in
@@ -578,7 +573,6 @@ record_stage() {
   STAGE_COMMIT[$1]=$5
   STAGE_MODEL[$1]=$6
   STAGE_EFFORT[$1]=$7
-  COST_ROWS+=(--row "$row" "$COST_DIR/$1.json")
 }
 
 # Set to why no record must be sent, where the run itself has found a reason: the pre-review naming
@@ -618,11 +612,11 @@ unconfirmed_pr() {
     || { echo "the checked-out branch's pull request is $branch_pr, not $url"; return 1; }
 }
 
-# make_records [2] — a record file per started stage, their paths left in $RECORD_FILES; with 2,
-# schema 2 records naming each stage's model and effort. Fails where one could not be made.
+# make_records — a record file per started stage, each naming its stage's model and effort, their
+# paths left in $RECORD_FILES. Fails where one could not be made.
 make_records() {
   local pos file
-  local -a findings configured=()
+  local -a findings
   RECORD_FILES=()
   for pos in "${!STAGE_ROW[@]}"; do
     case ${STAGE_ROW[pos]} in
@@ -630,18 +624,18 @@ make_records() {
       Verify|Pre-review) findings=(--findings "${STAGE_FINDINGS[pos]:-null}") ;;
       *) findings=(--no-findings) ;;
     esac
-    [ "${1:-}" != 2 ] || configured=(--model "${STAGE_MODEL[pos]}" --effort "${STAGE_EFFORT[pos]}")
     file="$COST_DIR/record-$pos.json"
     bash "$CHAIN_DIR/pr-record.sh" make --run "${STAGE_ROW[pos]}" --result "$COST_DIR/$pos.json" \
-      --at "${STAGE_AT[pos]}" --commit "${STAGE_COMMIT[pos]}" "${findings[@]}" ${configured[@]+"${configured[@]}"} </dev/null > "$file" || return 1
+      --at "${STAGE_AT[pos]}" --commit "${STAGE_COMMIT[pos]}" "${findings[@]}" \
+      --model "${STAGE_MODEL[pos]}" --effort "${STAGE_EFFORT[pos]}" </dev/null > "$file" || return 1
     RECORD_FILES+=("$file")
   done
 }
 
-# send_records <url> — dispatch this run's records for the pull request at <url>, or print why they
-# were not kept and return 1; once sent, print where they went: the stats repository, or
-# $RECORD_WORKFLOW. The shape is checked before sending, and an accepted dispatch is taken as kept:
-# the chain does not wait for the workflow, which fails its own run otherwise.
+# send_records <url> — ship this run's records for the pull request at <url> to the stats repository
+# main's settings name, and print its name; print nothing where they name none; or print why they
+# were not kept and return 1. An accepted dispatch is taken as kept: the chain does not wait for
+# the stats repository's workflow, which fails its own run otherwise.
 send_records() {
   local url=$1 repo number bundle why stats
   unconfirmed_pr "$url" || return 1
@@ -652,67 +646,44 @@ send_records() {
     echo "main's .gaffer/chain.json in $repo did not say whether it names a stats repository: $(tr -s '[:space:]' ' ' <"$COST_DIR/stats-repo.err")"
     return 1
   fi
-  if [ -n "$stats" ]; then
-    if ! make_records 2 2>"$COST_DIR/make.err"; then
-      echo "a schema 2 record, naming each stage's model and effort, could not be made: $(grep -m1 '^pr-record: ' "$COST_DIR/make.err")"
-      return 1
-    fi
-    if ! bash "$CHAIN_DIR/pr-record.sh" bundle --repo "$repo" "$number" "${RECORD_FILES[@]}" </dev/null > "$bundle" 2>/dev/null; then
-      echo "the record made is malformed"
-      return 1
-    fi
-    if ! why=$(bash "$CHAIN_DIR/pr-record.sh" ship "$stats" "$bundle" 2>&1); then
-      echo "the records were not shipped to $stats: $(tr -s '[:space:]' ' ' <<<"$why")"
-      return 1
-    fi
-    echo "$stats"
-    return
+  [ -n "$stats" ] || return 0
+  if ! make_records 2>"$COST_DIR/make.err"; then
+    echo "a record naming each stage's model and effort could not be made: $(grep -m1 '^pr-record: ' "$COST_DIR/make.err")"
+    return 1
   fi
-  if ! bash "$CHAIN_DIR/pr-record.sh" bundle "$number" "${RECORD_FILES[@]}" </dev/null > "$bundle" 2>/dev/null \
-    || ! bash "$CHAIN_DIR/pr-record.sh" check "$bundle" </dev/null >/dev/null 2>&1; then
+  if ! bash "$CHAIN_DIR/pr-record.sh" bundle --repo "$repo" "$number" "${RECORD_FILES[@]}" </dev/null > "$bundle" 2>/dev/null; then
     echo "the record made is malformed"
     return 1
   fi
-  # The repository is named, so a fork clone never dispatches to its upstream.
-  if ! why=$(gh workflow run "$RECORD_WORKFLOW" --repo "$repo" -f "pr=$number" -f "record=$(cat "$bundle")" </dev/null 2>&1); then
-    echo "$repo did not take the dispatch of $RECORD_WORKFLOW: $(tr -s '[:space:]' ' ' <<<"$why")"
+  if ! why=$(bash "$CHAIN_DIR/pr-record.sh" ship "$stats" "$bundle" 2>&1); then
+    echo "the records were not shipped to $stats: $(tr -s '[:space:]' ' ' <<<"$why")"
     return 1
   fi
-  echo "$RECORD_WORKFLOW"
+  echo "$stats"
 }
 
-# report_records — print the cost and findings tables, and send the records for the pull request
-# raise-pr's verdict named, where there is one and it is confirmed as this run's (unconfirmed_pr).
+# report_records — send the records for the pull request raise-pr's verdict named, where there is
+# one and it is confirmed as this run's (unconfirmed_pr), and say in one line what became of them.
 # Called once, as the run ends, before the closing lines, which must stay last. Never changes the
-# run's outcome: records not kept are said so, with why, the tables above being their record.
+# run's outcome.
 report_records() {
-  local why= made=1 findings sent_to=
-  [ "${#COST_ROWS[@]}" -gt 0 ] || return 0
-  echo "chain: what each stage cost:"
-  bash "$CHAIN_DIR/pr-cost-footer.sh" --print "${COST_ROWS[@]}" </dev/null \
-    || echo "chain: the stage costs could not be read."
-  make_records || made=0
-  if [ "$made" = 1 ] && findings=$(bash "$CHAIN_DIR/pr-record.sh" findings-table "${RECORD_FILES[@]}" </dev/null); then
-    if [ -n "$findings" ]; then printf 'chain: what each review found:\n%s\n' "$findings"; fi
-  else
-    echo "chain: the findings counts could not be read."
-  fi
+  local why= sent_to=
+  [ "${#STAGE_ROW[@]}" -gt 0 ] || return 0
   if [ -z "$raised_pr" ]; then
     echo "chain: raise-pr handed over no pull request, so no records were sent."
   else
     if [ -n "$record_refusal" ]; then why=$record_refusal
-    elif [ "$made" = 0 ]; then why="a record could not be made"
     elif ! sent_to=$(send_records "$raised_pr"); then why=${sent_to:-they could not be sent, for no reason given}
     fi
     if [ -n "$why" ]; then
-      echo "chain: the records were not kept — $why; the tables above are their only record."
-    elif [ "$sent_to" = "$RECORD_WORKFLOW" ]; then
-      echo "chain: sent the records of $raised_pr to $RECORD_WORKFLOW; they are published when it closes."
+      echo "chain: the records were not kept — $why."
+    elif [ -z "$sent_to" ]; then
+      echo "chain: main's .gaffer/chain.json names no stats repository, so no records were sent."
     else
       echo "chain: sent the records of $raised_pr to $sent_to."
     fi
   fi
-  COST_ROWS=()
+  STAGE_ROW=()
 }
 
 # Only the starting point is checked here: /build checks the fetch, unpushed commits and the
