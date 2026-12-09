@@ -112,7 +112,8 @@ run_figures_of() {
 }
 
 # gaffer_commit — the commit of the gaffer checkout this script is in, which is the commit the run
-# was made from wherever the caller loaded gaffer from. Prints nothing where it is not a git checkout.
+# was made from where the caller loads gaffer and runs this script from the same clone. Prints
+# nothing where it is not a git checkout.
 gaffer_commit() {
   git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse HEAD 2>/dev/null </dev/null || true
 }
