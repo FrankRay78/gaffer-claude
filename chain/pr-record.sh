@@ -219,12 +219,11 @@ make_record() {
     --arg reason "$reason" --arg notes "$notes" --argjson figures "$(run_figures_of "$result")" \
     --argjson cost "$(cost_of "$result")" --arg findings "$findings" --arg review "$review" "$TITLE_UNSAFE"'
     def or_null: if . == "" then null else . end;
-    # A reason is one short line: what a record may not hold is a space, and it is cut as a title is.
     def tidy: explode | map(if unsafe then 32 else . end) | implode | gsub("\\A\\s+|\\s+\\z"; "") | .[0:200];
     {id: $id, run: $run, at: $at, commit: ($commit | or_null), model: ($model | or_null),
      effort: ($effort | or_null), gaffer: $gaffer, outcome: $outcome, cost: $cost}
     + $figures
-    + (if ($reason | tidy) == "" then {} else {reason: ($reason | tidy)} end)
+    + ($reason | tidy | if . == "" then {} else {reason: .} end)
     + (if $notes == "" then {} else {options: {withNotes: ($notes == "with-notes")}} end)
     + (if $findings == "" then {} else {findings: ($findings | fromjson)} end)
     + (if $review == "" then {} else {review: ($review | fromjson)} end)'
@@ -393,13 +392,13 @@ BUNDLE_SHAPE="$TITLE_UNSAFE"'
     and ((has("risk") | not) or (.risk | IN("Low", "Medium", "High")))
     and ((has("humanReview") | not) or (.humanReview | IN("Optional", "Light", "Detailed")));
   def is_review: .run == "PR Review" or (.run | startswith("Review "));
-  # A reason is one short line holding none of the code points TITLE_UNSAFE names, and is on a failure only.
   def reason: .outcome == "failed" and (.reason | type == "string" and length >= 1 and length <= 200
     and (explode | any(unsafe) | not));
   def figures_ok: . as $r | ["durationMs", "durationApiMs", "turns"]
     | all(.[]; . as $k | ($r | has($k) | not) or ($r[$k] | count));
-  def options: (is_review | not) or (has("options") and (.options | only(["withNotes"])
-    and has("withNotes") and (.withNotes | type == "boolean")));
+  def options: if is_review then has("options") and (.options | only(["withNotes"])
+      and has("withNotes") and (.withNotes | type == "boolean"))
+    else has("options") | not end;
   def record: type == "object"
     and (.id | matches("\\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\z"))
     and (.at | time) and (.commit | sha)
@@ -409,11 +408,11 @@ BUNDLE_SHAPE="$TITLE_UNSAFE"'
         and (.gaffer | type == "string" and sha) and (.outcome | IN("succeeded", "failed"))
         and ((has("reason") | not) or reason)
         and figures_ok
-        and options and ((has("options") | not) or is_review)
+        and options
         and (.model == null or (.model | matches("\\A[A-Za-z0-9][A-Za-z0-9._:@/\\[\\]-]{0,99}\\z")))
         and (.effort == null or (.effort | IN("low", "medium", "high", "xhigh", "max")))
         and (.cost == null or (.cost | cost)) and counted
-        and ((has("review") | not) or ((.run == "PR Review" or (.run | startswith("Review "))) and (.review | review)))
+        and ((has("review") | not) or (is_review and (.review | review)))
       end;
   length == 1 and (.[0] | only(["schema", "repo", "pr", "records"]) and .schema == 2
     and (.pr | count and . > 0)

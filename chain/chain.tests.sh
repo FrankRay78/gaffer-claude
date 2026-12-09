@@ -126,8 +126,7 @@ reply() {
     '{type:"result",subtype:"success",is_error:false,result:$r,session_id:$s}' > "$STUB_DIR/reply-$1.json"
 }
 # costs <n> <tokens> <usd> — call n's reply also carries the run's figures, as a real reply does:
-# the total cost, and the tokens under the one model it ran on, and its duration in milliseconds
-# (ten times the tokens), its API duration (eight times) and its turns (a hundredth of them).
+# the total cost, and the tokens under the one model it ran on, and its duration, API duration and turns.
 costs() {
   local f="$STUB_DIR/reply-$1.json"
   jq --argjson t "$2" --argjson c "$3" '. + {total_cost_usd: $c, duration_ms: ($t * 10), duration_api_ms: ($t * 8), num_turns: ($t / 100 | floor), modelUsage: {"claude-opus": {inputTokens: $t, costUSD: $c}}}' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
@@ -1370,6 +1369,12 @@ reply 4 "$(failed $'one\n\ttwo \xe2\x80\xae three '"$(head -c 400 /dev/zero | tr
 chain 270
 ok "a reason is kept on one line and cut to a bounded length, whatever the verdict held" \
   '[ "$(sent ".records[3].reason | length")" = 200 ] && ! grep -q "‮" "$STUB_DIR/dispatched" && bash "$HERE/pr-record.sh" check "$STUB_DIR/dispatched" >/dev/null'
+new_case
+all_counted
+jq -n '{type:"result",subtype:"error_during_execution",is_error:true,result:"API Error: 529 overloaded LEAKCHECK",session_id:"sess-4"}' > "$STUB_DIR/reply-4.json"
+chain 270
+ok "a stage that errored with no verdict is recorded as failed, with no reason and none of its text" \
+  '[ "$RC" = 1 ] && [ "$(sent ".records[3] | [.outcome, has(\"reason\")]")" = "[\"failed\",false]" ] && ! grep -q LEAKCHECK "$STUB_DIR/dispatched"'
 new_case
 all_counted
 reply 4 '{"schema": 1, "outcome": "pre-reviewed", "pr": "https://github.com/o/r/pull/10"}'; costs 4 4000 4.00

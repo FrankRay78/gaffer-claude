@@ -323,6 +323,13 @@ bundled b.json --repo o/r 5 timed untimed exec2 odd nowhere
 run check b.json
 ok "they pass the shape check" '[ "$RC" = 0 ]'
 
+echo "A script outside any git checkout makes no record:"
+new_case
+result a.json 1000 1.00
+mkdir "$STUB_DIR/copy" && cp "$SCRIPT" "$STUB_DIR/copy/pr-record.sh"
+OUTPUT="$(cd "$STUB_DIR" && bash copy/pr-record.sh make --run Verify --result a.json --no-findings </dev/null 2>"$STUB_DIR/err")"; RC=$?
+ok "make refuses, naming the gaffer checkout, and prints no record" '[ "$RC" != 0 ] && [ -z "$OUTPUT" ] && grep -q "gaffer checkout" "$STUB_DIR/err"'
+
 echo "A record says whether the run succeeded or failed, and why:"
 new_case
 result a.json 1000 1.00
@@ -434,7 +441,7 @@ refuses "a Closed record with a gaffer commit" '.records[1].gaffer = "0123456"'
 refuses "a Closed record with an outcome" '.records[1].outcome = "succeeded"'
 refuses "a tier that is not one" '.records[0].review.risk = "Severe"'
 refuses "a review with an unknown key" '.records[0].review.why = "text"'
-refuses "a review on a run that is not a review" '.records[0].run = "Verify"'
+refuses "a review on a run that is not a review" '.records[0].run = "Verify" | .records[0] |= del(.options)'
 refuses "a Closed record with a cost" '.records[1].cost = {type: "result"}'
 refuses "a Closed record with a model" '.records[1].model = null'
 refuses "a Closed record with no close" '.records[1] |= del(.close)'
