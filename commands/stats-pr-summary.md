@@ -13,6 +13,10 @@ It is **read-only**: it writes nothing to GitHub or the working tree and makes n
 
 ## User Input
 
+```text
+$ARGUMENTS
+```
+
 Optional. A pull request number (`158` or `#158`), meaning the current repository's pull request of that number, or a full pull request URL (`https://github.com/<owner>/<repo>/pull/<n>`) on any repository. Empty means the open pull request of the current branch. Anything else: stop, saying the argument is neither a pull request number nor a pull request URL.
 
 ---
@@ -22,7 +26,7 @@ Optional. A pull request number (`158` or `#158`), meaning the current repositor
 **Stop-on-failure is global:** where a step ends in a stop, print its one plain statement and **nothing else** — no header, no partial summary — and run no later step.
 
 1. **Resolve the pull request, `<P>` (`<owner>/<repo>`) and `<N>`.**
-   - A URL names both.
+   - A URL names both. Resolve its `<owner>/<repo>` with the `gh repo view` call the next bullet makes, since the records folder is named for the repository's current name in its exact case, which a URL may not match.
    - A number is the current repository's: take `<owner>/<repo>` from `git remote get-url origin`, then resolve it once with `gh repo view <owner/repo> --json nameWithOwner --jq .nameWithOwner`, since an origin URL written before a rename or transfer still works but names the old repository. The pull request is not looked up on GitHub: a number that names no pull request is read at step 3 as nothing recorded for it.
    - No argument: resolve `<P>` as for a number, then `gh pr view "$(git rev-parse --abbrev-ref HEAD)" --repo <P> --json number,state`. Where `gh` says no pull request is found for the branch, or `state` is not `OPEN`, stop: "No open pull request for the current branch — pass a pull request number or URL." Any other failure: stop, quoting what `gh` printed.
 
