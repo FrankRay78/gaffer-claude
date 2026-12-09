@@ -67,7 +67,9 @@ store() {
 
 # One row per closed pull request, from every record (records.jsonl, slurped). A cost that could
 # not be read in full is null, and so is a stage any of whose runs has one: a partial sum would
-# read as the whole.
+# read as the whole. A run's tokens are null on the same terms, every model's four figures or none,
+# and so is a row with such a run. They are kept in tenths of a million, as the page shows them, so
+# the bottom row is the sum of the cells above it.
 ROWS='
   def total: map(numbers) | if length == 0 then null else add end;
   def cents: .cost as $c
@@ -76,6 +78,11 @@ ROWS='
        then [$c.modelUsage[].costUSD] | add
        else null end)
     | if . == null then null else (. * 100 | round) end;
+  def complete: if all(.[]; type == "number") then add else null end;
+  def tokens: .cost as $c
+    | if ($c.modelUsage // {} | length) > 0
+      then [$c.modelUsage[] | [.inputTokens, .outputTokens, .cacheReadInputTokens, .cacheCreationInputTokens] | complete] | complete
+      else [$c.usage // {} | .input_tokens, .output_tokens, .cache_creation_input_tokens, .cache_read_input_tokens] | complete end;
   def sum_of(f): [.[] | select(.run | f) | cents] | if length == 0 or any(. == null) then null else add end;
   def size: .added + .deleted;
   def uniq: reduce .[] as $x ([]; if any(.[]; . == $x) then . else . + [$x] end);
@@ -93,6 +100,8 @@ ROWS='
        build: sum_of(. == "Build"), verify: sum_of(. == "Verify"), raise: sum_of(. == "Raise PR"),
        prereview: sum_of(. == "Pre-review"), review: sum_of(. == "PR Review"), followup1: sum_of(. == "Review 1"),
        followup2: sum_of(startswith("Review ") and . != "Review 1"), refresh: sum_of(. == "Refresh"),
+       tokens: (map(select(.run != "Closed") | tokens)
+         | if length == 0 or any(. == null) then null else add / 100000 | round end),
        configured: ($configured | map(pair) | uniq | map(. as $p
          | "\($p): \([$configured[] | select(pair == $p) | .run] | uniq | join(", "))") | join(" · "))}
     | .chain = ([.build, .verify, .raise, .prereview] | total)
@@ -107,12 +116,13 @@ PAGE='
   def lines: if . == null then "" else commafy end;
   def text: if . == null then "" else gsub("\\\\"; "\\\\") | gsub("\\|"; "\\|") end;
   def bold: if . == "" then "" else "**\(.)**" end;
+  def millions: if . == null then "" elif . < 0 then "-" + (-. | millions) else "\(. / 10 | floor | commafy).\(. % 10)M" end;
   def sum(f): map(f | numbers) | if length == 0 then null else add end;
-  "| PR | Title | Closed | Code | Tests | Docs | Risk | Human review | Build | Verify | Raise PR | Pre-review | Chain subtotal | Review | Follow-up 1 | Follow-up 2+ | Review subtotal | Refresh | Total cost | Model and effort |",
-  "| --- | --- | --- | ---: | ---: | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
-  (.[] | "| [\(.repo | split("/")[1])#\(.pr)](https://github.com/\(.repo)/pull/\(.pr)) | \(.title | text)\(if .merged then "" else " *(not merged)*" end) | \(.closed[0:10]) | \(.code | lines) | \(.tests | lines) | \(.docs | lines) | \(.risk | text) | \(.human | text) | \([.build, .verify, .raise, .prereview, .chain, .review, .followup1, .followup2, .reviews, .refresh, .total] | map(money) | join(" | ")) | \(.configured | text) |"),
+  "| PR | Title | Closed | Code | Tests | Docs | Risk | Human review | Build | Verify | Raise PR | Pre-review | Chain subtotal | Review | Follow-up 1 | Follow-up 2+ | Review subtotal | Refresh | Total cost | Total tokens | Model and effort |",
+  "| --- | --- | --- | ---: | ---: | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+  (.[] | "| [\(.repo | split("/")[1])#\(.pr)](https://github.com/\(.repo)/pull/\(.pr)) | \(.title | text)\(if .merged then "" else " *(not merged)*" end) | \(.closed[0:10]) | \(.code | lines) | \(.tests | lines) | \(.docs | lines) | \(.risk | text) | \(.human | text) | \([.build, .verify, .raise, .prereview, .chain, .review, .followup1, .followup2, .reviews, .refresh, .total] | map(money) | join(" | ")) | \(.tokens | millions) | \(.configured | text) |"),
   (if length == 0 then empty else
-    "| **Total** | | | \([sum(.code), sum(.tests), sum(.docs)] | map(lines | bold) | join(" | ")) | | | \([sum(.build), sum(.verify), sum(.raise), sum(.prereview), sum(.chain), sum(.review), sum(.followup1), sum(.followup2), sum(.reviews), sum(.refresh), sum(.total)] | map(money | bold) | join(" | ")) | |"
+    "| **Total** | | | \([sum(.code), sum(.tests), sum(.docs)] | map(lines | bold) | join(" | ")) | | | \([sum(.build), sum(.verify), sum(.raise), sum(.prereview), sum(.chain), sum(.review), sum(.followup1), sum(.followup2), sum(.reviews), sum(.refresh), sum(.total)] | map(money | bold) | join(" | ")) | \(sum(.tokens) | millions | bold) | |"
   end)'
 
 # A field a spreadsheet would read as a formula is opened with a quote mark.
@@ -120,11 +130,12 @@ CSV='
   def q: if . == null then "\"\"" else (if test("^[=+@-]") then "'"'"'" + . else . end) | "\"\(gsub("\""; "\"\""))\"" end;
   def money: if . == null then "" elif . < 0 then "-" + (-. | money)
     else "\((. / 100) | floor).\(. % 100 | tostring | if length == 1 then "0" + . else . end)" end;
-  "Repo,PR,Url,Title,Merged,Closed,CodeLines,TestLines,DocsLines,Risk,HumanReview,BuildCost,VerifyCost,RaisePrCost,PreReviewCost,ChainSubtotalCost,ReviewCost,FollowUp1Cost,FollowUp2Cost,ReviewSubtotalCost,RefreshCost,TotalCost,ModelAndEffort",
+  def millions: if . == null then "" elif . < 0 then "-" + (-. | millions) else "\(. / 10 | floor).\(. % 10)" end;
+  "Repo,PR,Url,Title,Merged,Closed,CodeLines,TestLines,DocsLines,Risk,HumanReview,BuildCost,VerifyCost,RaisePrCost,PreReviewCost,ChainSubtotalCost,ReviewCost,FollowUp1Cost,FollowUp2Cost,ReviewSubtotalCost,RefreshCost,TotalCost,TotalTokensMillions,ModelAndEffort",
   (.[] | [(.repo | q), .pr, "https://github.com/\(.repo)/pull/\(.pr)", (.title | q), .merged, (.closed[0:10] | q),
       .code, .tests, .docs, (.risk | q), (.human | q),
       ([.build, .verify, .raise, .prereview, .chain, .review, .followup1, .followup2, .reviews, .refresh, .total] | map(money) | join(",")),
-      (.configured | q)]
+      (.tokens | millions), (.configured | q)]
     | map(tostring) | join(","))'
 
 OPEN='
@@ -191,8 +202,9 @@ What each closed pull request's automated cycle cost, newest close first, stage 
 - **Build**, **Verify**, **Raise PR**, **Pre-review** — each chain stage's API cost, a stage run more than once summed; **Chain subtotal** is the four added.
 - **Review** — the first review's cost; **Follow-up 1** — the next round's; **Follow-up 2+** — every later round, summed; **Review subtotal** is the three added.
 - **Refresh** — every refresh session, summed. **Total cost** — the subtotals and Refresh added.
+- **Total tokens** — every run's tokens, cache reads and writes included, in millions; empty where any run's could not be read in full.
 - **Model and effort** — what each stage was configured to run on, and the stages that ran on it.
-- An empty cell means nothing was recorded: a stage not run, or a run whose cost could not be read. Every subtotal and total is the sum of the cells beside it. The bottom row sums every row, unmerged pull requests included.
+- An empty cell means nothing was recorded: a stage not run, or a run whose cost or tokens could not be read. Every cost subtotal and total is the sum of the cells beside it. The bottom row sums every row, unmerged pull requests included.
 
 The same rows as CSV: [costs.csv](costs.csv). Every record: [records.jsonl](records.jsonl). Pull requests not yet closed: [open.md](open.md).
 
