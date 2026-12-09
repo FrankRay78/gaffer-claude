@@ -92,8 +92,10 @@ Report, in this order:
 
 **Close the report with the verdict as its last line** — one JSON object on one line, at column 1, nothing else on that line and nothing after it. Exactly one of:
 
-- `{"schema": 1, "outcome": "pre-reviewed", "pr": "<url>", "findings": {"critical": <n>, "major": <n>, "minor": <n>, "mechanical": <n>, "fixed": <n>, "left": <n>}}` — the review ran, every item the table says to fix is fixed and pushed over a green suite or one step 3 carried on past, and the pull request is ready for review.
+- `{"schema": 1, "outcome": "pre-reviewed", "pr": "<url>", "findings": {"critical": <n>, "major": <n>, "minor": <n>, "mechanical": <n>, "fixed": <n>, "left": <n>, "items": [<entries>]}}` — the review ran, every item the table says to fix is fixed and pushed over a green suite or one step 3 carried on past, and the pull request is ready for review.
 - `{"schema": 1, "outcome": "failed", "reason": "<short reason>"}` — on any failure.
+
+`findings` may also carry `items`, the review's entries ([`docs/chain.md`](../docs/chain.md) → *What a finding entry holds*), which the run's own record keeps and derives its counts from. Give one for every entry on the review's own findings line, except any about the pull request's title, with the `outcome` this command settled: `fixed` for each item step 2 fixed, in the code or the body; otherwise `left`, with the reason `out-of-scope` for a Pre-existing item, `deferred` for a Minor note and `not-worth-fixing` for a mechanical note that failed the no-added-complexity test, and the outcome `no-change-needed` for a mechanical note whose claim did not hold. A candidate the review rejected or dropped unverified keeps the verdict and outcome the review gave it. The entries carry no `n`, and are given from the same decisions as the counts.
 
 `findings` counts what this run reported: `critical` and `major` the review's findings of each severity, `minor` and `mechanical` its notes of each kind, `fixed` the findings and notes step 2 fixed, in the code or the body, and `left` every one it did not, Pre-existing items and mechanical notes left for either reason among them. An item about the title, which step 1 drops, is not counted. The `failed` verdict carries no `findings`.
 
