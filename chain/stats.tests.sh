@@ -135,8 +135,8 @@ new_case
 fixture
 run build
 ok "it succeeds and writes the four extracts" '[ "$RC" = 0 ] && [ "$(cd "$ROOT/out" && ls | paste -sd,)" = "costs.csv,costs.md,open.md,records.jsonl" ]'
-ok "the header is today's columns, with model and effort" \
-  'grep -qxF "| PR | Title | Closed | Code | Tests | Docs | Risk | Human review | Build | Verify | Raise PR | Pre-review | Chain subtotal | Review | Follow-up 1 | Follow-up 2+ | Review subtotal | Refresh | Total cost | Model and effort |" "$ROOT/out/costs.md"'
+ok "the header is today's columns, with total tokens, and model and effort" \
+  'grep -qxF "| PR | Title | Closed | Code | Tests | Docs | Risk | Human review | Build | Verify | Raise PR | Pre-review | Chain subtotal | Review | Follow-up 1 | Follow-up 2+ | Review subtotal | Refresh | Total cost | Total tokens | Model and effort |" "$ROOT/out/costs.md"'
 ok "newest close first, and a pull request with no Closed record has no row" \
   '[ "$(grep -oE "^\| \[r#[0-9]+\]" "$ROOT/out/costs.md" | paste -sd,)" = "| [r#7],| [r#5]" ]'
 r5=$(row "r#5" | sed 's|https://github.com/o/r/pull/5||')
@@ -149,19 +149,19 @@ ok "the chain subtotal is the cells beside it" '[ "$(cut -d/ -f13 <<<"$r5")" = "
 ok "review, follow-up 1, every later round summed, and their subtotal" '[ "$(cut -d/ -f14-17 <<<"$r5")" = "\$5.00/\$0.60/\$1.00/\$6.60" ]'
 ok "refresh sessions summed, and the total of every subtotal" '[ "$(cut -d/ -f18-19 <<<"$r5")" = "\$0.25/\$11.10" ]'
 ok "the model and effort each stage was configured with" \
-  '[ "$(cut -d/ -f20- <<<"$r5")" = "claude-opus-5-5 max: Build, Verify · claude-sonnet-5-5 low: Raise PR · claude-opus-5-5 high: Pre-review, PR Review, Review 1, Review 2, Review 3 · claude-sonnet-5-5 medium: Refresh" ]'
+  '[ "$(cut -d/ -f21- <<<"$r5")" = "claude-opus-5-5 max: Build, Verify · claude-sonnet-5-5 low: Raise PR · claude-opus-5-5 high: Pre-review, PR Review, Review 1, Review 2, Review 3 · claude-sonnet-5-5 medium: Refresh" ]'
 r7=$(row "r#7" | sed 's|https://github.com/o/r/pull/7||')
 ok "a pull request closed unmerged says so, and a | in a title is escaped" 'grep -qF "| Try a \| pipe *(not merged)* |" "$ROOT/out/costs.md"'
 ok "a review that gave no tier leaves it empty, and a chain that never ran leaves its cells empty" \
   '[ "$(cut -d/ -f7-13 <<<"$r7")" = "/Optional/////" ]'
 ok "a total row sums sizes and costs over every row" \
-  'grep -qxF "| **Total** | | | **1,239** | **310** | **42** | | | **\$1.00** | **\$3.00** | **\$0.25** | | **\$4.25** | **\$7.00** | **\$0.60** | **\$1.00** | **\$8.60** | **\$0.25** | **\$13.10** | |" "$ROOT/out/costs.md"'
+  'grep -qxF "| **Total** | | | **1,239** | **310** | **42** | | | **\$1.00** | **\$3.00** | **\$0.25** | | **\$4.25** | **\$7.00** | **\$0.60** | **\$1.00** | **\$8.60** | **\$0.25** | **\$13.10** | | |" "$ROOT/out/costs.md"'
 
 echo "The CSV holds the same rows, plain:"
 ok "a header, then one line per closed pull request, newest first" \
-  '[ "$(head -1 "$ROOT/out/costs.csv")" = "Repo,PR,Url,Title,Merged,Closed,CodeLines,TestLines,DocsLines,Risk,HumanReview,BuildCost,VerifyCost,RaisePrCost,PreReviewCost,ChainSubtotalCost,ReviewCost,FollowUp1Cost,FollowUp2Cost,ReviewSubtotalCost,RefreshCost,TotalCost,ModelAndEffort" ] && [ "$(wc -l < "$ROOT/out/costs.csv")" = 3 ]'
+  '[ "$(head -1 "$ROOT/out/costs.csv")" = "Repo,PR,Url,Title,Merged,Closed,CodeLines,TestLines,DocsLines,Risk,HumanReview,BuildCost,VerifyCost,RaisePrCost,PreReviewCost,ChainSubtotalCost,ReviewCost,FollowUp1Cost,FollowUp2Cost,ReviewSubtotalCost,RefreshCost,TotalCost,TotalTokensMillions,ModelAndEffort" ] && [ "$(wc -l < "$ROOT/out/costs.csv")" = 3 ]'
 ok "numbers plain, text quoted, a title's pipe as written" \
-  '[ "$(sed -n 2p "$ROOT/out/costs.csv")" = "\"o/r\",7,https://github.com/o/r/pull/7,\"Try a | pipe\",false,\"2026-12-04\",5,0,0,\"\",\"Optional\",,,,,,2.00,,,2.00,,2.00,\"claude-opus-5-5 high: PR Review\"" ]'
+  '[ "$(sed -n 2p "$ROOT/out/costs.csv")" = "\"o/r\",7,https://github.com/o/r/pull/7,\"Try a | pipe\",false,\"2026-12-04\",5,0,0,\"\",\"Optional\",,,,,,2.00,,,2.00,,2.00,,\"claude-opus-5-5 high: PR Review\"" ]'
 ok "a sum is to the cent" 'sed -n 3p "$ROOT/out/costs.csv" | grep -qF ",1.00,3.00,0.25,,4.25,5.00,0.60,1.00,6.60,0.25,11.10,"'
 
 echo "Every record is listed flat, and open pull requests are named:"
@@ -233,6 +233,41 @@ ok "a backslash before a | in a title does not end its cell" 'grep -qF "| =HYPER
 ok "a title a spreadsheet would read as a formula is opened with a quote mark, its quotes doubled" \
   'sed -n 2p "$ROOT/out/costs.csv" | grep -qF ",\"'"'"'=HYPERLINK(\"\"x\"\") a\\|b\","'
 ok "and the CSV signs a negative cost too" 'sed -n 2p "$ROOT/out/costs.csv" | grep -qF ",1.50,,-1.50,"'
+
+echo "Total tokens counts every run's tokens, in millions:"
+new_case
+# tok_rec <run> <cost-fields> — a $1, m/high record whose cost carries those fields too.
+tok_rec() { rec "$1" 2026-12-01T10:00:00Z 1 m high | jq -c --argjson c "$2" '.cost += $c'; }
+# four <in> <out> <cache-read> <cache-write> — one model's token figures.
+four() { printf '{"inputTokens": %s, "outputTokens": %s, "cacheReadInputTokens": %s, "cacheCreationInputTokens": %s}' "$@"; }
+# tok_pr <pr> <record…> — the pull request's records and a Closed record, stored.
+tok_pr() {
+  local pr=$1; shift
+  bundle o/r "$pr" "$@" "$(closed "2026-12-${pr}T09:00:00Z" true "Tokens $pr" 1 0 0 0 0 0)"
+  bash "$SCRIPT" store "$ROOT/bundle.json" "$ROOT" >/dev/null
+}
+tok_pr 11 "$(tok_rec Build "{\"modelUsage\": {\"a\": $(four 1000000 200000 3000000 60000), \"b\": $(four 100000 0 0 0)}}")" \
+  "$(tok_rec Verify '{"usage": {"input_tokens": 1000000, "output_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 2000000}}')" \
+  "$(tok_rec 'PR Review' "{\"modelUsage\": {\"a\": $(four 500000 0 0 0)}, \"usage\": {\"input_tokens\": 9000000, \"output_tokens\": 0, \"cache_creation_input_tokens\": 0, \"cache_read_input_tokens\": 0}}")" \
+  "$(tok_rec Refresh "{\"modelUsage\": {\"a\": $(four 100000 0 0 0)}}")"
+tok_pr 12 "$(tok_rec Build "{\"modelUsage\": {\"a\": $(four 5000000 0 0 0)}}")" "$(rec Verify 2026-12-01T11:00:00Z 1 m high)"
+tok_pr 13 "$(tok_rec Build "{\"modelUsage\": {\"a\": $(four 1260000 0 0 0)}}")"
+tok_pr 14 "$(tok_rec Build "{\"modelUsage\": {\"a\": $(four 5000000 0 0 0), \"b\": {}}}")"
+tok_pr 15 "$(tok_rec Build '{"modelUsage": {"a": {"inputTokens": 5000000, "outputTokens": 0, "cacheReadInputTokens": 0}}}')"
+tok_pr 16 "$(tok_rec Build '{"modelUsage": {"a": {"inputTokens": 1}}, "usage": {"input_tokens": 9000000, "output_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}}')"
+tok_pr 17 "$(tok_rec Build "{\"modelUsage\": {\"a\": $(four 40000 0 0 0)}}")"
+tok_pr 18 "$(tok_rec Build "{\"modelUsage\": {\"a\": $(four 1234560000 0 0 0)}}")"
+run build
+tokens_of() { row "r#$1" | sed "s|https://github.com/o/r/pull/$1||" | cut -d/ -f20; }
+ok "every run's tokens, cache reads and writes and a refresh included, modelUsage over usage, to a tenth of a million" \
+  '[ "$RC" = 0 ] && [ "$(tokens_of 11)" = "8.0M" ] && [ "$(tokens_of 13)" = "1.3M" ] && [ "$(tokens_of 17)" = "0.0M" ]'
+ok "thousands of millions are separated" '[ "$(tokens_of 18)" = "1,234.6M" ]'
+ok "empty where a run has no token figures, not a partial sum" '[ "$(tokens_of 12)" = "" ]'
+ok "empty where a model's figures are missing or incomplete, and usage is not used in their place" \
+  '[ "$(tokens_of 14)/$(tokens_of 15)/$(tokens_of 16)" = "//" ]'
+ok "the bottom row sums the cells above it, as rounded" 'grep -qE "^\| \*\*Total\*\* .*\| \*\*1,243\.9M\*\* \| \|$" "$ROOT/out/costs.md"'
+ok "the CSV gives the same figures, plain" \
+  '[ "$(awk -F, "NR > 1 { print \$2 \"=\" \$23 }" "$ROOT/out/costs.csv" | sort -n | paste -sd,)" = "11=8.0,12=,13=1.3,14=,15=,16=,17=0.0,18=1234.6" ]'
 
 echo "A stats repository with no records builds empty extracts:"
 new_case
