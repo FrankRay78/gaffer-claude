@@ -89,9 +89,8 @@ ROWS='
   def size: .added + .deleted;
   def counts(f): [.[] | select(.run | f)] | sort_by(.at, .id) as $runs
     | ["critical", "major", "minor", "mechanical", "fixed", "left"]
-    | map(. as $k | if ($runs | length) == 0 then null
-        else [$runs[] | .findings | if type == "object" then .[$k] else null end] as $v
-          | if any($v[]; type != "number") then null elif $k == "left" then $v | last else $v | add end end);
+    | map(. as $k | [$runs[] | .findings | if type == "object" then .[$k] else null end]
+        | if length == 0 or any(.[]; type != "number") then null elif $k == "left" then last else add end);
   group_by([.repo, .pr])
   | map((map(select(.run == "Closed")) | sort_by(.close.closedAt) | last) as $closed
     | select($closed != null)
@@ -133,7 +132,7 @@ FINDINGS="$CSV_TEXT"'
   ["Verify", "PreReview", "PrReview", "FollowUp1", "FollowUp2"] as $stages
   | ["Critical", "Major", "Minor", "Mechanical", "Fixed", "Left"] as $counts
   | (["Repo", "PR"] + [$stages[] as $s | $counts[] as $c | $s + $c] | join(",")),
-  (.[] | [(.repo | q), .pr] + (.findings | add | map(if . == null then "" else tostring end)) | map(tostring) | join(","))'
+  (.[] | [(.repo | q), .pr] + (.findings | add | map(. // "")) | map(tostring) | join(","))'
 
 OPEN='
   group_by([.repo, .pr])

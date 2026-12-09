@@ -41,11 +41,10 @@ rec() {
     {id: $id, run: $run, at: $at, commit: null,
      model: (if $model == "" then null else $model end), effort: (if $effort == "" then null else $effort end),
      variant: "control",
-     cost: (if $usd == "-" then {type: "result"} else {type: "result", total_cost_usd: ($usd | tonumber)} end),
-     findings: (if $findings == "" then {critical: 0, major: 0, minor: null, mechanical: null, fixed: null, left: 0}
-       elif $findings == "-" then null else ($findings | fromjson) end)}
-    | if $findings == "-" then del(.findings) else . end
-    | . + (if $review == "" then {} else {review: ($review | fromjson)} end)'
+     cost: (if $usd == "-" then {type: "result"} else {type: "result", total_cost_usd: ($usd | tonumber)} end)}
+    + (if $findings == "" then {findings: {critical: 0, major: 0, minor: null, mechanical: null, fixed: null, left: 0}}
+       elif $findings == "-" then {} else {findings: ($findings | fromjson)} end)
+    + (if $review == "" then {} else {review: ($review | fromjson)} end)'
 }
 # closed <at> <merged> <title> <code+> <code-> <tests+> <tests-> <docs+> <docs-> — a Closed record.
 closed() {
@@ -268,7 +267,7 @@ bundle o/r 21 "$(rec 'PR Review' 2026-12-01T10:00:00Z 1 m high '' "$(findings 1 
   "$(rec 'Review 3' 2026-12-01T13:00:00Z 1 m high '' -)" \
   "$(closed 2026-12-02T09:00:00Z true 'Rounds' 1 0 0 0 0 0)"
 bash "$SCRIPT" store "$ROOT/bundle.json" "$ROOT" >/dev/null
-# Rounds 2 to 4, of which one did not look for a minor count and the earliest gave no Left.
+# Follow-up 2+ is Review 2 to 4: only Review 2 counted minor, and it gave no Left.
 bundle o/r 22 "$(rec 'Review 1' 2026-12-01T11:00:00Z 1 m high '' "$(findings 1 1 n n 1 1)")" \
   "$(rec 'Review 2' 2026-12-01T12:00:00Z 1 m high '' '{"critical": 2, "major": 2, "minor": 4, "mechanical": null, "fixed": 2}')" \
   "$(rec 'Review 3' 2026-12-01T13:00:00Z 1 m high '' "$(findings 3 3 n n 3 3)")" \
@@ -319,6 +318,8 @@ tokens_of() { cells costs.csv o/r "$1" TotalTokensMillions; }
 ok "every run's tokens, cache reads and writes and a refresh included, modelUsage over usage, to a tenth of a million" \
   '[ "$RC" = 0 ] && [ "$(tokens_of 11)" = "8.0" ] && [ "$(tokens_of 13)" = "1.3" ] && [ "$(tokens_of 17)" = "0.0" ]'
 ok "a thousand millions is plain" '[ "$(tokens_of 18)" = "1234.6" ]'
+ok "every one of those pull requests has a row, so an empty cell below is a cell and not a missing row" \
+  '[ "$(awk -F, "NR > 1 { print \$2 }" "$ROOT/out/costs.csv" | sort -n | paste -sd,)" = "11,12,13,14,15,16,17,18" ]'
 ok "empty where a run has no token figures, not a partial sum" '[ "$(tokens_of 12)" = "" ]'
 ok "empty where a model's figures are missing or incomplete, and usage is not used in their place" \
   '[ "$(tokens_of 14)/$(tokens_of 15)/$(tokens_of 16)" = "//" ]'
