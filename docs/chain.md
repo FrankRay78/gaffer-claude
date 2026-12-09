@@ -89,7 +89,7 @@ What it holds:
 
 ### The columns of the extracts
 
-`costs.csv` and `findings-counts.csv` have one row per pull request with a `Closed` record, newest close first, and the same rows in the same order, keyed by `Repo` (`<owner>/<name>`) and `PR`. A cell is empty where nothing was recorded: a stage that did not run, or a run whose figure could not be read. A cell that covers several runs is empty if any run it combines could not be read, so a partial sum never looks like the whole. A text field a spreadsheet would read as a formula is opened with a quote mark.
+`costs.csv` and `findings-counts.csv` have one row per pull request with a `Closed` record, newest close first, and the same rows in the same order, keyed by `Repo` (`<owner>/<name>`) and `PR`. A cell is empty where nothing was recorded: a stage that did not run, or a run whose figure could not be read. A stage's cost, tokens or findings cell that covers several runs is empty if any run it combines could not be read, so a partial sum never looks like the whole; a subtotal or total adds whichever of the cells beside it have figures. A text field a spreadsheet would read as a formula is opened with a quote mark.
 
 **`costs.csv`**
 

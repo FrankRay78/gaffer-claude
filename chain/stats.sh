@@ -12,7 +12,7 @@
 # record delivered twice is stored once and a hand correction to it stands.
 #
 # BUILD. out/costs.csv and out/findings-counts.csv, a row per pull request with a Closed record
-# (docs/chain.md → Setting up a stats repository describes every column); out/records.jsonl, every
+# (docs/chain.md → The columns of the extracts describes every column); out/records.jsonl, every
 # record with its repository and pull request; and out/open.md, the pull requests with records but
 # no Closed record. Anything under records/ that is not one record in its own file at
 # records/<owner>/<repo>/<pr>/<name>.json, or a record kept twice, fails the build, naming it, and
