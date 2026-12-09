@@ -65,8 +65,9 @@ cat "$STUB_DIR/reply-$n.json"
 if [ -f "$STUB_DIR/rc-$n" ]; then exit "$(cat "$STUB_DIR/rc-$n")"; fi
 STUB
 # The stub gh: origin's repository as it is now named, in `repo`; the checked-out branch's pull
-# request, in `branch-pr`, and its title in `pr-title`; and the one pull request a case's chain raises, its description in
-# pr-body.md, read by `gh pr view` and replaced by `gh pr edit --body-file`. `gh workflow run` keeps
+# request, in `branch-pr`, and its title in `pr-title`; and the one pull request a case's chain
+# raises, its description in pr-body.md, read by `gh pr view` and replaced by
+# `gh pr edit --body-file`. `gh workflow run` keeps
 # the record it was sent in `dispatched`. A lookup the case gave no file for fails. One log line per
 # call to gh-log, so a case can show that nothing reached GitHub. A gh-fail-dispatch file refuses the
 # dispatch, as GitHub does for a repository with no such workflow. Main's settings, read through the
@@ -83,8 +84,8 @@ case "$1 $2" in
     case "$(opt --json)" in
       url*)
         [ -f "$STUB_DIR/branch-pr" ] || exit 1
-        found=$(jq -n --arg u "$(cat "$STUB_DIR/branch-pr")" --rawfile t "$STUB_DIR/pr-title" '{url: $u, title: $t}')
-        if [ -n "$(opt --jq)" ]; then jq -r "$(opt --jq)" <<<"$found"; else printf '%s\n' "$found"; fi ;;
+        jq -n --arg f "$(opt --json)" --arg u "$(cat "$STUB_DIR/branch-pr")" --rawfile t "$STUB_DIR/pr-title" \
+          '{url: $u, title: $t} | with_entries(select(.key | IN($f | split(",")[])))' ;;
       *) jq -n --rawfile b "$STUB_DIR/pr-body.md" '{body: $b}' ;;
     esac ;;
   "pr edit") cp "$(opt --body-file)" "$STUB_DIR/pr-body.md" ;;

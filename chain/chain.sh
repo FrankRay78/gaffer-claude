@@ -592,8 +592,8 @@ record_refusal=
 # repository, under its current name, that gh finds there for the checked-out branch. Origin is
 # looked up rather than read from its URL, which still works after a rename or transfer but names
 # the old repository; every pull request call names it, because `gh`, left to choose, looks on the
-# upstream of a fork clone. The same lookup leaves the pull request's title, as GitHub holds it, in
-# $pr_title.
+# upstream of a fork clone. The branch's pull request lookup also leaves its title, as GitHub holds
+# it, in $pr_title.
 unconfirmed_pr() {
   local url=$1 pr_repo origin named repo head_branch found branch_pr
   [[ $url =~ ^https://github\.com/([^[:space:]/]+/[^[:space:]/]+)/pull/[0-9]+$ ]] \

@@ -5,10 +5,9 @@
 #
 # A RECORD is one run's name, time, reviewed commit, the gaffer commit that ran it, configured model
 # and effort, duration and turns, how it ended, cost and findings counts, or a closed pull
-# request's Closed record. The chain's Raise PR record also carries the pull request's title.
-# chain.sh makes one per stage, and a
+# request's Closed record. chain.sh makes one per stage, and a
 # repository's workflows one per posted review round, per refresh agent session and per close. A
-# record never holds report text.
+# record never holds report text. The chain's Raise PR record also carries the pull request's title.
 #
 # FINDINGS. An object keyed critical, major, minor, mechanical, fixed and left. In a record a whole
 # number is a count, null is "not looked for", and a missing key, or no object at all, is a count
@@ -298,9 +297,9 @@ main_settings() {
   printf '%s\n' "$out"
 }
 
-# The code points a record's title may not hold, since it is shown on one line of a table: C0 and C1
-# controls, DEL, the line and paragraph separators and the bidirectional overrides. clean_title makes
-# a pull request's title one the shape check keeps.
+# The code points a record's title may not hold: C0 and C1 controls, DEL, the line and paragraph
+# separators and the bidirectional overrides. clean_title makes a pull request's title one the shape
+# check keeps.
 TITLE_UNSAFE='def unsafe: . < 32 or (. >= 127 and . <= 159) or . == 8232 or . == 8233
   or (. >= 8234 and . <= 8238) or (. >= 8294 and . <= 8297);
   def clean_title: explode | map(if unsafe then 32 else . end) | implode | .[0:256];'
@@ -490,8 +489,8 @@ BUNDLE_SHAPE="$TITLE_UNSAFE$FINDING_DEFS"'
   def run_name: matches("\\A(Build|Verify|Raise PR|Pre-review|PR Review|Refresh|Review [1-9][0-9]{0,3})\\z");
   def counted: (has("findings") | not) or (.findings
     | only(["critical", "major", "minor", "mechanical", "fixed", "left"]) and all(.[]; . == null or count));
-  # A title is the one string no pattern can hold, so it is bounded and holds no code point
-  # TITLE_UNSAFE names. A renderer escapes any `|` in it.
+  # No pattern can hold a title, so it is bounded and holds no code point TITLE_UNSAFE names. A
+  # renderer escapes any `|` in it.
   def title: type == "string" and length <= 256 and (explode | any(unsafe) | not);
   def added_deleted: only(["added", "deleted"]) and has("added") and has("deleted") and all(.[]; count);
   def close: only(["title", "merged", "closedAt", "lines"])
