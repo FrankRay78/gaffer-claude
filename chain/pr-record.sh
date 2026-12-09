@@ -20,10 +20,10 @@
 # message gave, and, for a review round, whether it ran with notes; with --review-from-report a
 # review's record carries the risk tier and human-review level its findings line gives. A findings
 # object may also list the run's findings one by one (`items`) and, for a follow-up round, the
-# outcome it settled on earlier ones (`settled`): the record keeps both, and its six counts are then
-# derived from them, never taken from what the run said (docs/chain.md → The record).
-# `close` makes the Closed record, which counts
-# the pull request's lines from GitHub's file list. Records are bundled with the source repository
+# outcome it settled on earlier ones (`settled`): the record keeps both when both pass the shape
+# check, and its six counts are then derived from them, never taken from what the run said
+# (docs/chain.md → The record). `close` makes the Closed record, which counts the pull request's
+# lines from GitHub's file list. Records are bundled with the source repository
 # and are what a stats repository keeps (docs/chain.md → The record). `stats-repo` reads the stats
 # repository a source repository's main settings name, and `ship` dispatches a bundle to it
 # (docs/chain.md → Shipping to a stats repository).
@@ -187,7 +187,7 @@ make_record() {
     report)
       report=$(report_line "$result")
       [ -z "$report" ] || { raw=$(jq -c .findings <<<"$report"); findings=$(readable_findings "$raw"); } ;;
-    given) raw=$findings; findings=$(readable_findings "$findings") ;;
+    given) raw=$findings; findings=$(readable_findings "$raw") ;;
     none) findings='{"critical":null,"major":null,"minor":null,"mechanical":null,"fixed":null,"left":null}' ;;
   esac
   [ "$review_from_report" = 0 ] || [ -n "$report" ] || report=$(report_line "$result")
@@ -212,12 +212,14 @@ make_record() {
   fi
   [ -z "$review_id" ] || [ "$run" = 'PR Review' ] || [ -n "$follow_up" ] || refuse "--review-id is for a PR Review or a follow-up round"
   # The entries are kept only as a whole and only as the shape check would keep them: an entry it
-  # would refuse is a model's slip, and costs the record its detail, never its cost or its counts,
-  # which then stand as given.
+  # would refuse costs the record all its detail, never its cost or its counts, which then stand
+  # as given.
   [ -z "$raw" ] || detail=$(jq -c --arg run "$run" "$TITLE_UNSAFE$FINDING_DEFS"'
     select(type == "object" and ($run | f_reviews_run))
-    | (if has("items") and (.items | f_items) then {items} else {} end)
-      + (if ($run | f_round) and has("settled") and (.settled | f_settled) then {settled} else {} end)
+    | select((has("items") | not) or (.items | f_items))
+    | select(($run | f_round | not) or (has("settled") | not) or (.settled | f_settled))
+    | (if has("items") then {items} else {} end)
+      + (if ($run | f_round) and has("settled") then {settled} else {} end)
     | if has("items") or has("settled") then . else empty end' <<<"$raw" 2>/dev/null) || detail='{}'
   [ -n "$detail" ] || detail='{}'
   if [ "$review_from_report" = 1 ]; then
@@ -330,9 +332,9 @@ FINDING_DEFS='
   def f_round: startswith("Review ");
   # The six counts a run'"'"'s entries give. Only confirmed entries are counted. A PR Review fixes
   # nothing and leaves every item it counted; a follow-up round fixes the earlier findings it settled
-  # as fixed or no change needed, and leaves those it settled as open and its own new findings, never
-  # its notes, which are never open; any
-  # other stage fixes the items it recorded fixed and leaves the rest.
+  # as fixed or no change needed, and leaves those it settled as open and its own confirmed critical
+  # and major ones, never its minor or mechanical notes; any other stage fixes the items it recorded
+  # fixed and leaves the rest.
   def f_derived($run; $items; $settled):
     ($items | map(select(.verdict == "confirmed"))) as $c
     | ({critical: 0, major: 0, minor: 0, mechanical: 0}

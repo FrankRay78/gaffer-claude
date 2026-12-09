@@ -345,7 +345,7 @@ detailed() {
   local c=$1 s=$2; shift 2
   printf '%s\n' "$@" | jq -s -c --argjson c "$c" --arg s "$s" '$c + {items: .} + (if $s == "-" then {} else {settled: ($s | fromjson)} end)'
 }
-# fcol <extract-column…> — the findings.csv cells of each row of o/r#5, one row to a line.
+# fcells <extract-column…> — the findings.csv cells of each row of o/r#5, one row to a line.
 fcells() { cells findings.csv "${REPO:-o/r}" "${PRN:-5}" "$@"; }
 SHA=0123456789abcdef0123456789abcdef01234567
 

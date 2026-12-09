@@ -14,8 +14,8 @@
 # BUILD. out/costs.csv and out/findings-counts.csv, a row per pull request with a Closed record
 # (docs/chain.md → The columns of the extracts describes every column); out/findings.csv, a row per
 # finding any record lists, its outcome the latest word on it (docs/chain.md → The findings
-# extract); out/records.jsonl, every
-# record with its repository and pull request; and out/open.md, the pull requests with records but
+# extract); out/records.jsonl, every record with its repository and pull request; and out/open.md,
+# the pull requests with records but
 # no Closed record. Anything under records/ that is not one record in its own file at
 # records/<owner>/<repo>/<pr>/<name>.json, or a record kept twice, fails the build, naming it, and
 # leaves out/ as it was.
@@ -139,8 +139,8 @@ FINDINGS="$CSV_TEXT"'
 # One row per finding of every record that lists them, pull request by pull request, in the order
 # the records were made. A finding a review posted is known by its review's id and its number in
 # that review, which is how a later round names it, and the latest settlement of it, by the time of
-# the record that made it, is its outcome. One no round settled stays as the run recorded it, and
-# where that is open and the pull request has a Closed record, it is left, unresolved at close.
+# the record that made it, is its outcome. One no round settled stays as the run recorded it. Where
+# the outcome is open and the pull request has a Closed record, it is left, unresolved at close.
 # A settlement reaches the findings of its own repository and pull request only.
 FINDING_ROWS='
   def outcome_of($settled; $closed):

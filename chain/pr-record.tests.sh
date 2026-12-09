@@ -8,8 +8,8 @@
 # on PATH, so nothing reaches GitHub. For `close` and `stats-repo` the stub answers with pull.json,
 # files.json and settings.json, whose absence is GitHub's Not Found, or with no-main its answer for a missing branch, or with no-repo its answer
 # for a repository it cannot find; for `ship` it writes a dispatch's inputs to dispatched, and every
-# dispatch's, on a line each, to dispatches. A
-# gh-fail-pull, gh-fail-files, gh-fail-settings or gh-fail-dispatch file fails that one call.
+# dispatch's, on a line each, to dispatches. A gh-fail-pull, gh-fail-files, gh-fail-settings or
+# gh-fail-dispatch file fails that one call; gh-fail-dispatch-second fails every dispatch after the first.
 #
 #   Usage:  bash chain/pr-record.tests.sh
 
@@ -50,6 +50,7 @@ case "$1 $2" in
     cat "$STUB_DIR/settings.json" ;;
   "workflow run")
     [ -f "$STUB_DIR/gh-fail-dispatch" ] && { echo "gh: HTTP 403" >&2; exit 1; }
+    [ -f "$STUB_DIR/gh-fail-dispatch-second" ] && [ -f "$STUB_DIR/dispatches" ] && { echo "gh: HTTP 403" >&2; exit 1; }
     printf '%s\n' "$(opt -f)" > "$STUB_DIR/dispatched"
     printf '%s\n' "$(opt -f | paste -sd'\t')" >> "$STUB_DIR/dispatches" ;;
   *) echo "stub gh: unexpected call: $*" >&2; exit 1 ;;
@@ -720,6 +721,12 @@ ok "entries on a stage that reviews nothing are not kept, and the counts stand a
 made slip --run Verify --result a.json --findings "$(detailed "$(f 0 2 0 n 0 2)" "$(it - major tests confirmed open)" "$(it - major style confirmed open)")"
 ok "one entry the shape check would refuse costs the record its entries, not its counts" \
   '[ "$(jq -c "[has(\"items\"), .findings]" "$STUB_DIR/slip")" = "[false,$(fc 0 2 0 n 0 2)]" ]'
+made badround --follow-up 1 --result a.json --with-notes --findings "$(detailed "$(f 0 2 0 n 1 2)" "$(it - major tests confirmed open)" "$(it - major style confirmed open)" | jq -c '. + {settled: [{review: 4242, n: 1, outcome: "fixed"}]}')"
+ok "a round's one refused entry costs it its settlements too, and its counts stand" \
+  '[ "$(jq -c "[has(\"items\"), has(\"settled\"), .findings]" "$STUB_DIR/badround")" = "[false,false,$(fc 0 2 0 n 1 2)]" ]'
+made badsettled --follow-up 1 --result a.json --with-notes --findings "$(detailed "$(f 0 2 0 n 1 2)" "$(it - major tests confirmed open)" | jq -c '. + {settled: [{review: 4242, n: 1, outcome: "bogus"}]}')"
+ok "a round's refused settlement costs it its entries too, and its counts stand" \
+  '[ "$(jq -c "[has(\"items\"), has(\"settled\"), .findings]" "$STUB_DIR/badsettled")" = "[false,false,$(fc 0 2 0 n 1 2)]" ]'
 made lone --run Verify --result a.json --findings "$(detailed "$(f 0 2 0 n 0 2)" "$(it - major tests confirmed open)")"
 ok "entries that are all good are kept" '[ "$(jq -c "[has(\"items\"), .findings.major]" "$STUB_DIR/lone")" = "[true,1]" ]'
 
@@ -734,7 +741,6 @@ bundled whole.json --repo o/r 5 r1.big r2.big r3.big
 ok "the bundle is past the cap, as the case needs" '[ "$(jq -c . "$STUB_DIR/whole.json" | wc -c)" -gt 60000 ]'
 run ship FrankRay78/NetPace-stats whole.json
 ok "each record is a dispatch of its own" '[ "$RC" = 0 ] && [ "$(wc -l < "$STUB_DIR/dispatches" | tr -d " ")" = 3 ]'
-# dispatches_are_whole — every dispatch is one bundle of one record for pull request 5, which check keeps.
 dispatches_are_whole() {
   local pr record all=1
   while IFS=$'\t' read -r pr record; do
@@ -748,6 +754,11 @@ dispatches_are_whole() {
 ok "each dispatch is a whole bundle for the same pull request, which check keeps" 'dispatches_are_whole'
 ok "and together they are every record, each once" \
   '[ "$(sed -n "s/.*record=//p" "$STUB_DIR/dispatches" | jq -r ".records[0].id" | sort | paste -sd,)" = "$(jq -r ".records[].id" "$STUB_DIR/whole.json" | sort | paste -sd,)" ]'
+ok "a refused dispatch partway says how many were sent, and sends no more" '
+  rm -f "$STUB_DIR/dispatches"; touch "$STUB_DIR/gh-fail-dispatch-second"
+  run ship FrankRay78/NetPace-stats whole.json
+  rm -f "$STUB_DIR/gh-fail-dispatch-second"
+  [ "$RC" != 0 ] && grep -qF "after 1 of 3 dispatches" <<<"$OUTPUT" && [ "$(wc -l < "$STUB_DIR/dispatches" | tr -d " ")" = 1 ]'
 ok "a bundle that fits is still one dispatch" '
   rm -f "$STUB_DIR/dispatches"; bundled small.json --repo o/r 5 r1 r2 r3
   run ship FrankRay78/NetPace-stats small.json; [ "$RC" = 0 ] && [ "$(wc -l < "$STUB_DIR/dispatches" | tr -d " ")" = 1 ]'
