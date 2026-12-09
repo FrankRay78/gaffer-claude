@@ -762,8 +762,13 @@ ok "a refused dispatch partway says how many were sent, and sends no more" '
 ok "a bundle that fits is still one dispatch" '
   rm -f "$STUB_DIR/dispatches"; bundled small.json --repo o/r 5 r1 r2 r3
   run ship FrankRay78/NetPace-stats small.json; [ "$RC" = 0 ] && [ "$(wc -l < "$STUB_DIR/dispatches" | tr -d " ")" = 1 ]'
+jq -c --arg t "$(printf '%070000d' 0)" '.cost.modelUsage[$t] = {}' "$STUB_DIR/r3" > "$STUB_DIR/r3.huge"
+bundled hopeless.json --repo o/r 5 r1 r2 r3.huge
+rm -f "$STUB_DIR/dispatches" "$STUB_DIR/gh-log"
+run ship FrankRay78/NetPace-stats hopeless.json
+ok "a record too large even without its entries refuses the bundle, and the records before it are not dispatched" \
+  '[ "$RC" != 0 ] && grep -qF "even without its findings" <<<"$OUTPUT" && ! grep -q "^workflow|" "$STUB_DIR/gh-log" 2>/dev/null && [ ! -s "$STUB_DIR/dispatches" ]'
 
-# SCENARIO: a round with many findings still reaches the stats repository
 echo "A record too large on its own is shipped without its entries, marked truncated:"
 new_case
 result a.json 1000 1.00
