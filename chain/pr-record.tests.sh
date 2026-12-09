@@ -631,6 +631,9 @@ ok "an entry dropped before verification is recorded, not verified, left as defe
   '[ "$(jq -c "[.items[5] | .verdict, .outcome, .reason]" "$STUB_DIR/pre")" = "[\"unverified\",\"left\",\"deferred\"]" ]'
 made verify --run Verify --result a.json --findings "$(detailed "$(f 0 0 0 n 0 0)" "$(it - major tests confirmed fixed)" "$(it - minor tests confirmed left deferred)")"
 ok "a count given as not looked for stays so while nothing contradicts it" '[ "$(jq -c .findings "$STUB_DIR/verify")" = "$(fc 0 1 1 n 1 1)" ]'
+made nonotes --run 'PR Review' --result a.json --commit "$SHA" --without-notes --findings "$(detailed "$(f 0 1 n n 0 1)" "$(it 1 major tests confirmed open)" "$(it - minor conventions unverified left deferred)")"
+ok "a note a verifier confirmed in a run without notes is recorded unverified, so minor stays not looked for and left counts no note" \
+  '[ "$(jq -c .findings "$STUB_DIR/nonotes")" = "$(fc 0 1 n n 0 1)" ]'
 made none --run Verify --result a.json --findings "$(f 0 1 1 n 1 1)"
 ok "a record whose findings have no entries has none, and keeps the counts it was given" \
   '[ "$(jq -c "[has(\"items\"), .findings]" "$STUB_DIR/none")" = "[false,$(fc 0 1 1 n 1 1)]" ]'
