@@ -124,7 +124,7 @@ refused() { local name=$1; shift; run "$@"; ok "$name" '[ "$RC" != 0 ] && grep -
 echo "A record holds the figures and counts, and none of the report:"
 new_case
 result a.json 1000 1.00 $'SECRET report text\n'"$(line 0 1 n n n 1)"
-made rec --run 'PR Review' --result a.json --at 2026-12-04T14:00:00Z --commit "$SHA" --findings-from-report
+made rec --run 'PR Review' --result a.json --at 2026-12-04T14:00:00Z --commit "$SHA" --findings-from-report --with-notes
 bundled b.json --repo o/r 5 rec
 OUTPUT=$(cat "$STUB_DIR/b.json")
 ok "no report text, session id or other reply field is in it" '! grep -qE "SECRET|session_id|contextWindow|server_tool_use|subtype" <<<"$OUTPUT"'
@@ -176,7 +176,7 @@ ok "a schema 1 bundle, which is no longer kept" '[ "$RC" != 0 ] && grep -qF "is 
 echo "Unreadable or lost counts are recorded as unknown:"
 new_case
 execution review.json 5000 5.00 'Posted, and that is all I have to say.'
-made pr --run 'PR Review' --result review.json --at 2026-12-04T14:00:00Z --findings-from-report
+made pr --run 'PR Review' --result review.json --at 2026-12-04T14:00:00Z --findings-from-report --with-notes
 ok "the record is still made, with no findings" '[ -s "$STUB_DIR/pr" ] && jq -e "has(\"findings\") | not" "$STUB_DIR/pr" >/dev/null'
 result v.json 10 0.10
 made ve --run Verify --result v.json --at 2026-12-04T11:00:00Z --findings '{"critical": 0, "major": "two", "minor": -1, "mechanical": null, "fixed": 0}'
@@ -188,7 +188,7 @@ bundled b.json --repo o/r 5 ve pre pr
 run check b.json
 ok "records with unknown counts pass the shape check" '[ "$RC" = 0 ]'
 new_case
-made pr --run 'PR Review' --result nowhere.json --findings-from-report
+made pr --run 'PR Review' --result nowhere.json --findings-from-report --with-notes
 OUTPUT=$(cat "$STUB_DIR/pr")
 ok "with no time given, the record is dated now" 'jq -e ".at | test(\"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$\")" <<<"$OUTPUT" >/dev/null'
 printf 'killed mid-reply {"type": "res\n' > "$STUB_DIR/cut.json"
@@ -200,14 +200,14 @@ ok "a column the record does not have is dropped, and the rest kept" '[ "$RC" = 
 
 new_case
 result a.json 10 0.10 "$(line 9 9 n n n 9)"$'\nmore prose'
-made pr --run 'PR Review' --result a.json --findings-from-report
+made pr --run 'PR Review' --result a.json --findings-from-report --with-notes
 ok "a findings line the report only quotes is not read" 'jq -e "has(\"findings\") | not" "$STUB_DIR/pr" >/dev/null'
 
 echo "A follow-up round is named from the round it reported:"
 named() {
   new_case
   execution a.json 1 0.01 "$1"
-  made fu --follow-up 2 --result a.json --findings-from-report
+  made fu --follow-up 2 --result a.json --findings-from-report --with-notes
   OUTPUT=$(jq -r .run "$STUB_DIR/fu")
 }
 named '{"findings": {"critical": 0}, "round": 2}'; ok "round 2, the first follow-up, is Review 1" '[ "$OUTPUT" = "Review 1" ]'
@@ -226,8 +226,8 @@ refused "make not told where the findings come from" make --run Verify --result 
 refused "make with an unknown argument" make --run Verify --result a.json --no-findings --colour
 refused "make with an option missing its value" make --run Verify --result
 refused "make with no run named" make --result a.json --no-findings
-refused "make with follow-up round nought" make --follow-up 0 --result a.json --no-findings
-refused "make with a follow-up round that is not a number" make --follow-up two --result a.json --no-findings
+refused "make with follow-up round nought" make --follow-up 0 --result a.json --no-findings --with-notes
+refused "make with a follow-up round that is not a number" make --follow-up two --result a.json --no-findings --with-notes
 made rec --run Verify --result a.json --no-findings
 refused "bundle with no --repo" bundle 5 rec
 refused "bundle with a pull request number that is not one" bundle --repo o/r x rec
@@ -249,27 +249,27 @@ new_case
 result a.json 1000 1.00
 made rec --run Verify --result a.json --at 2026-12-04T11:00:00Z --commit "$SHA" --findings "$(f 0 1 2 n 1 1)"
 OUTPUT=$(cat "$STUB_DIR/rec")
-ok "it holds an id, the run, time, commit, cost and findings, a model and effort, and its variant" \
-  '[ "$(jq -c "keys" <<<"$OUTPUT")" = "[\"at\",\"commit\",\"cost\",\"effort\",\"findings\",\"id\",\"model\",\"run\",\"variant\"]" ]'
-ok "its model and effort are null, and its variant control" '[ "$(jq -c "[.model, .effort, .variant]" <<<"$OUTPUT")" = "[null,null,\"control\"]" ]'
+ok "it holds an id, the run, time, commit, cost and findings, a model and effort, the gaffer commit, and how it ended" \
+  '[ "$(jq -c "keys" <<<"$OUTPUT")" = "[\"at\",\"commit\",\"cost\",\"effort\",\"findings\",\"gaffer\",\"id\",\"model\",\"outcome\",\"run\"]" ]'
+ok "its model and effort are null, and it succeeded" '[ "$(jq -c "[.model, .effort, .outcome]" <<<"$OUTPUT")" = "[null,null,\"succeeded\"]" ]'
 ok "its id is a version 4 UUID" '[[ $(jq -r .id <<<"$OUTPUT") =~ $UUID4 ]]'
 bundled b.json --repo o/r 5 rec
 ok "it bundles as schema 2, naming the repository" '[ "$(jq -c "[.schema, .repo, .pr]" "$STUB_DIR/b.json")" = "[2,\"o/r\",5]" ]'
 run check b.json
 ok "which passes the shape check" '[ "$RC" = 0 ]'
 
-echo "A record carries an id, the configured model and effort, and its variant:"
+echo "A record carries an id, and the configured model and effort:"
 new_case
 result a.json 1000 1.00
 made rec --run Verify --result a.json --at 2026-12-04T11:00:00Z --commit "$SHA" --findings "$(f 0 1 2 n 1 1)" --model claude-opus-5-5 --effort high
 OUTPUT=$(cat "$STUB_DIR/rec")
-ok "it names the model and effort it was given, and the variant control" '[ "$(jq -c "[.model, .effort, .variant]" <<<"$OUTPUT")" = "[\"claude-opus-5-5\",\"high\",\"control\"]" ]'
+ok "it names the model and effort it was given" '[ "$(jq -c "[.model, .effort]" <<<"$OUTPUT")" = "[\"claude-opus-5-5\",\"high\"]" ]'
 ok "its id is a version 4 UUID" '[[ $(jq -r .id <<<"$OUTPUT") =~ $UUID4 ]]'
 ok "and it still holds the run, time, commit, cost and findings" '[ "$(jq -c "[.run, .at, .commit, .findings.minor, (.cost.total_cost_usd == 1)]" <<<"$OUTPUT")" = "[\"Verify\",\"2026-12-04T11:00:00Z\",\"$SHA\",2,true]" ]'
 made rec2 --run Verify --result a.json --at 2026-12-04T11:00:00Z --commit "$SHA" --findings "$(f 0 1 2 n 1 1)" --model claude-opus-5-5 --effort high
 ok "two records made alike have different ids" '[ "$(jq -r .id "$STUB_DIR/rec")" != "$(jq -r .id "$STUB_DIR/rec2")" ]'
 made only_model --run Build --result a.json --no-findings --model claude-sonnet-5-5
-ok "an effort not given is recorded as null" '[ "$(jq -c "[.model, .effort, .variant]" "$STUB_DIR/only_model")" = "[\"claude-sonnet-5-5\",null,\"control\"]" ]'
+ok "an effort not given is recorded as null" '[ "$(jq -c "[.model, .effort]" "$STUB_DIR/only_model")" = "[\"claude-sonnet-5-5\",null]" ]'
 made only_effort --run Build --result a.json --no-findings --effort low
 ok "and a model not given is recorded as null" '[ "$(jq -c "[.model, .effort]" "$STUB_DIR/only_effort")" = "[null,\"low\"]" ] && [[ $(jq -r .id "$STUB_DIR/only_effort") =~ $UUID4 ]]'
 bundled b.json --repo FrankRay78/NetPace 5 rec only_model only_effort
@@ -280,23 +280,89 @@ ok "which passes the shape check" '[ "$RC" = 0 ]'
 echo "A review record carries the review's risk tier and human-review level from its report:"
 new_case
 execution review.json 5000 5.00 $'Posted.\n{"findings": '"$(f 1 1 n n n 2)"', "risk": "Medium", "humanReview": "Detailed"}'
-made pr --run 'PR Review' --result review.json --at 2026-12-04T14:00:00Z --commit "$SHA" --findings-from-report --review-from-report --model m --effort max
+made pr --run 'PR Review' --result review.json --at 2026-12-04T14:00:00Z --commit "$SHA" --findings-from-report --review-from-report --model m --effort max --with-notes
 ok "the review holds the tier and the level" '[ "$(jq -c .review "$STUB_DIR/pr")" = "{\"risk\":\"Medium\",\"humanReview\":\"Detailed\"}" ] && [ "$(jq -c .findings.critical "$STUB_DIR/pr")" = 1 ]'
 execution follow.json 600 0.60 $'Round posted.\n```json\n{"findings": '"$(f 0 1 n n 2 1)"$', "round": 3, "risk": "High"}\n```'
-made fu --follow-up 9 --result follow.json --at 2026-12-04T15:00:00Z --commit "$SHA" --findings-from-report --review-from-report
+made fu --follow-up 9 --result follow.json --at 2026-12-04T15:00:00Z --commit "$SHA" --findings-from-report --review-from-report --with-notes
 ok "a follow-up round's too, a level the report left out missing, and the round still named from the report" '[ "$(jq -c "[.run, .review]" "$STUB_DIR/fu")" = "[\"Review 2\",{\"risk\":\"High\"}]" ]'
 execution odd.json 600 0.60 $'Posted.\n{"findings": '"$(f 0 0 n n n 0)"', "risk": "Severe", "humanReview": "light"}'
-made odd --run 'PR Review' --result odd.json --findings-from-report --review-from-report
+made odd --run 'PR Review' --result odd.json --findings-from-report --review-from-report --with-notes
 ok "a tier or level the report wrote otherwise is left out, and no review is recorded with neither" '[ "$(jq -c "has(\"review\")" "$STUB_DIR/odd")" = false ] && [[ $(jq -r .id "$STUB_DIR/odd") =~ $UUID4 ]]'
-made given --run 'PR Review' --result review.json --findings "$(f 0 0 0 n n 0)" --review-from-report
-made none --follow-up 1 --result follow.json --no-findings --review-from-report
+made given --run 'PR Review' --result review.json --findings "$(f 0 0 0 n n 0)" --review-from-report --with-notes
+made none --follow-up 1 --result follow.json --no-findings --review-from-report --with-notes
 ok "the report is read for the review when the findings come from elsewhere" '[ "$(jq -c "[.review, .findings.critical]" "$STUB_DIR/given")" = "[{\"risk\":\"Medium\",\"humanReview\":\"Detailed\"},0]" ] && [ "$(jq -c "[.run, .review]" "$STUB_DIR/none")" = "[\"Review 2\",{\"risk\":\"High\"}]" ]'
 execution plain.json 600 0.60 $'Posted.\n'"$(line 0 0 n n n 0)"
-made plain --run 'PR Review' --result plain.json --findings-from-report --review-from-report
+made plain --run 'PR Review' --result plain.json --findings-from-report --review-from-report --with-notes
 ok "and so does a report whose findings line gives neither" '[ "$(jq -c "has(\"review\")" "$STUB_DIR/plain")" = false ]'
 bundled b.json --repo o/r 5 pr fu odd plain
 run check b.json
 ok "they pass the shape check" '[ "$RC" = 0 ]'
+
+echo "A record names the gaffer commit that made it, and holds the run's duration and turns:"
+new_case
+result a.json 1000 1.00
+jq '. + {duration_ms: 61234, duration_api_ms: 50210, num_turns: 17}' "$STUB_DIR/a.json" > "$STUB_DIR/timed.json"
+made timed --run Verify --result timed.json --no-findings
+made untimed --run Verify --result a.json --no-findings
+# SCENARIO: a prompt change can be judged
+ok "it names the commit of the gaffer checkout it was made from" '[ "$(jq -r .gaffer "$STUB_DIR/timed")" = "$(git -C "$HERE" rev-parse HEAD)" ]'
+ok "it holds the duration, API duration and turns the result gave" \
+  '[ "$(jq -c "[.durationMs, .durationApiMs, .turns]" "$STUB_DIR/timed")" = "[61234,50210,17]" ]'
+ok "a result that gives none leaves all three out" '[ "$(jq -c "[has(\"durationMs\"), has(\"durationApiMs\"), has(\"turns\")]" "$STUB_DIR/untimed")" = "[false,false,false]" ]'
+execution exec.json 1000 1.00 done
+jq -c 'map(if .type == "result" then . + {duration_ms: 5, num_turns: 2} else . end)' "$STUB_DIR/exec.json" > "$STUB_DIR/exec2.json"
+made exec2 --run Verify --result exec2.json --no-findings
+ok "the figures are read from an execution file's result message as well, each left out where it is missing" \
+  '[ "$(jq -c "[.durationMs, has(\"durationApiMs\"), .turns]" "$STUB_DIR/exec2")" = "[5,false,2]" ]'
+jq '. + {duration_ms: -1, duration_api_ms: 1.5, num_turns: "many"}' "$STUB_DIR/a.json" > "$STUB_DIR/odd.json"
+made odd --run Verify --result odd.json --no-findings
+ok "a figure that is not a whole number of at least nought is left out" '[ "$(jq -c "[has(\"durationMs\"), has(\"durationApiMs\"), has(\"turns\")]" "$STUB_DIR/odd")" = "[false,false,false]" ]'
+made nowhere --run Verify --result nowhere.json --no-findings
+ok "a run with no reply has none of them, and still names the gaffer commit" '[ "$(jq -c "[has(\"durationMs\"), has(\"gaffer\")]" "$STUB_DIR/nowhere")" = "[false,true]" ]'
+bundled b.json --repo o/r 5 timed untimed exec2 odd nowhere
+run check b.json
+ok "they pass the shape check" '[ "$RC" = 0 ]'
+
+echo "A record says whether the run succeeded or failed, and why:"
+new_case
+result a.json 1000 1.00
+made ok_rec --run Verify --result a.json --no-findings
+ok "a run is a success unless it is said to have failed, and a success has no reason" '[ "$(jq -c "[.outcome, has(\"reason\")]" "$STUB_DIR/ok_rec")" = "[\"succeeded\",false]" ]'
+made failed_rec --run Pre-review --result a.json --no-findings --outcome failed --reason 'suite red after fixing finding 2'
+# SCENARIO: a failed stage is visible
+ok "a failed run says so and gives its reason" '[ "$(jq -c "[.outcome, .reason]" "$STUB_DIR/failed_rec")" = "[\"failed\",\"suite red after fixing finding 2\"]" ]'
+made no_reason --run Pre-review --result a.json --no-findings --outcome failed
+made blank --run Pre-review --result a.json --no-findings --outcome failed --reason $'  \n '
+ok "a failure with no reason, or only blanks, has none" '[ "$(jq -c "[has(\"reason\"), .outcome]" "$STUB_DIR/no_reason")" = "[false,\"failed\"]" ] && [ "$(jq -c "has(\"reason\")" "$STUB_DIR/blank")" = false ]'
+made messy --run Pre-review --result a.json --no-findings --outcome failed --reason $'one\n\ttwo\xe2\x80\xae| three '"$(head -c 400 /dev/zero | tr '\0' x)"
+ok "a reason is made one line with no control or bidirectional character, and cut to 200 characters" \
+  '[ "$(jq -r .reason "$STUB_DIR/messy" | cut -c1-20)" = "one  two | three xxx" ] && [ "$(jq ".reason | length" "$STUB_DIR/messy")" = 200 ]'
+bundled b.json --repo o/r 5 ok_rec failed_rec no_reason blank messy
+run check b.json
+ok "they pass the shape check" '[ "$RC" = 0 ]'
+refused "an outcome that is neither" make --run Verify --result a.json --no-findings --outcome unknown
+refused "a reason on a run that did not fail" make --run Verify --result a.json --no-findings --reason 'because'
+refused "a reason with no value" make --run Verify --result a.json --no-findings --outcome failed --reason
+
+echo "A review's record says whether it ran with notes, and no other run's does:"
+new_case
+result a.json 1000 1.00 "$(line 0 1 n n n 1)"
+made with --run 'PR Review' --result a.json --findings-from-report --with-notes
+made without --run 'PR Review' --result a.json --findings-from-report --without-notes
+made round --follow-up 1 --result a.json --findings-from-report --without-notes
+ok "a PR review's record says it ran with notes, or without" \
+  '[ "$(jq -c .options "$STUB_DIR/with")" = "{\"withNotes\":true}" ] && [ "$(jq -c .options "$STUB_DIR/without")" = "{\"withNotes\":false}" ]'
+ok "a follow-up round's record says the same of its own run" '[ "$(jq -c "[.run, .options]" "$STUB_DIR/round")" = "[\"Review 1\",{\"withNotes\":false}]" ]'
+made verify --run Verify --result a.json --no-findings
+ok "a stage with no such option records none" '[ "$(jq -c "has(\"options\")" "$STUB_DIR/verify")" = false ]'
+bundled b.json --repo o/r 5 with without round verify
+run check b.json
+ok "they pass the shape check" '[ "$RC" = 0 ]'
+refused "a PR review not told whether it ran with notes" make --run 'PR Review' --result a.json --findings-from-report
+refused "a follow-up round not told whether it ran with notes" make --follow-up 1 --result a.json --findings-from-report
+refused "a run told both" make --run 'PR Review' --result a.json --findings-from-report --with-notes --without-notes
+refused "notes asked of a run that has no such option" make --run Verify --result a.json --no-findings --with-notes
+refused "no notes asked of a run that has no such option" make --run Build --result a.json --no-findings --without-notes
 
 echo "A model, effort, repository or review is refused where it cannot be recorded:"
 new_case
@@ -307,7 +373,7 @@ refused "a model with a space in it" make --run Verify --result a.json --no-find
 refused "an empty model" make --run Verify --result a.json --no-findings --model ''
 LC_ALL=en_US.UTF-8 run make --run Verify --result a.json --no-findings --model 'claudé'
 ok "a model with a letter outside ASCII, whatever the locale" '[ "$RC" != 0 ] && grep -qF "not a model name" <<<"$OUTPUT"'
-refused "a variant, which is always control this round" make --run Verify --result a.json --no-findings --variant control
+refused "a variant, which no record carries" make --run Verify --result a.json --no-findings --variant control
 refused "a review asked of a run that is not a review" make --run Verify --result a.json --no-findings --review-from-report
 refused "a model on a Closed run, which close makes" make --run Closed --result a.json --no-findings --model m
 made rec --run Verify --result a.json --no-findings
@@ -320,7 +386,7 @@ refused "bundle with --repo given twice" bundle --repo o/r 5 rec --repo
 echo "The shape check holds a bundle to the schema:"
 new_case
 result a.json 1000 1.00 $'Posted.\n{"findings": '"$(f 0 1 n n n 1)"', "risk": "Low", "humanReview": "Optional"}'
-made rv --run 'PR Review' --result a.json --at 2026-12-04T14:00:00Z --commit "$SHA" --findings-from-report --review-from-report --model claude-opus-5-5 --effort high
+made rv --run 'PR Review' --result a.json --at 2026-12-04T14:00:00Z --commit "$SHA" --findings-from-report --review-from-report --model claude-opus-5-5 --effort high --with-notes
 closed_pull
 (cd "$STUB_DIR" && PATH="$SB/bin:$PATH" bash "$SCRIPT" close "$PR" </dev/null > cl)
 bundled good.json --repo o/r 5 rv cl
@@ -334,7 +400,7 @@ good="$(cat "$STUB_DIR/good.json")"
 refuses "a bundle with no repository" 'del(.repo)'
 refuses "a repository that is not owner/name" '.repo = "NetPace -->"'
 refuses "a bundle marked schema 1, even holding records of today's shape" 'del(.repo) | .schema = 1'
-refuses "a record of the old shape, with no id, model, effort or variant" '.records[0] |= del(.id, .model, .effort, .variant, .review)'
+refuses "a record of the old shape, with no id, model, effort, gaffer commit or outcome" '.records[0] |= del(.id, .model, .effort, .gaffer, .outcome, .options, .review)'
 refuses "a schema this script does not know" '.schema = 3'
 refuses "a bundle with no schema" 'del(.schema)'
 refuses "an id that is not a UUID" '.records[0].id = "1234"'
@@ -343,8 +409,29 @@ refuses "a record with no model key" '.records[0] |= del(.model)'
 refuses "a record with no effort key" '.records[0] |= del(.effort)'
 refuses "a model carrying Markdown" '.records[0].model = "a | b"'
 refuses "an effort that is not one" '.records[0].effort = "extreme"'
-refuses "a variant other than control" '.records[0].variant = "imported"'
-refuses "a Closed record of a variant other than control" '.records[1].variant = "trial"'
+refuses "a variant of any value" '.records[0].variant = "control"'
+refuses "a Closed record with a variant" '.records[1].variant = "control"'
+refuses "a record with no gaffer commit" '.records[0] |= del(.gaffer)'
+refuses "a gaffer commit that is not a sha" '.records[0].gaffer = "-->"'
+refuses "a gaffer commit that is null" '.records[0].gaffer = null'
+refuses "a record with no outcome" '.records[0] |= del(.outcome)'
+refuses "an outcome that is neither" '.records[0].outcome = "unknown"'
+refuses "a reason on a success" '.records[0].reason = "text"'
+refuses "an empty reason on a failure" '.records[0] |= (.outcome = "failed" | .reason = "")'
+refuses "a reason that is not text" '.records[0] |= (.outcome = "failed" | .reason = 5)'
+refuses "a reason of two lines" '.records[0] |= (.outcome = "failed" | .reason = "a\nb")'
+refuses "a reason carrying a bidirectional override" '.records[0] |= (.outcome = "failed" | .reason = "a‮b")'
+refuses "a reason too long to be one" '.records[0] |= (.outcome = "failed" | .reason = ("x" * 201))'
+refuses "a duration that is not a whole number" '.records[0].durationMs = 1.5'
+refuses "a negative API duration" '.records[0].durationApiMs = -1'
+refuses "turns that are text" '.records[0].turns = "many"'
+refuses "an option on a run that has none" '.records[0].run = "Verify" | .records[0] |= del(.review)'
+refuses "a review with no options" '.records[0] |= del(.options)'
+refuses "options that are not an object" '.records[0].options = true'
+refuses "withNotes that is not true or false" '.records[0].options.withNotes = "yes"'
+refuses "an unknown option" '.records[0].options.verbose = true'
+refuses "a Closed record with a gaffer commit" '.records[1].gaffer = "0123456"'
+refuses "a Closed record with an outcome" '.records[1].outcome = "succeeded"'
 refuses "a tier that is not one" '.records[0].review.risk = "Severe"'
 refuses "a review with an unknown key" '.records[0].review.why = "text"'
 refuses "a review on a run that is not a review" '.records[0].run = "Verify"'
@@ -383,9 +470,9 @@ printf '%s\n' '[{"filename": "src/App/Main.cs", "additions": 10, "deletions": 2}
 printf '{"title": "Count the lines", "state": "closed", "merged": true, "closed_at": "2026-12-07T17:59:24Z", "merge_commit_sha": "%s", "head": {"sha": "abcdef0"}, "changed_files": 14}\n' "$SHA" > "$STUB_DIR/pull.json"
 printf '%s\n' '{"clone": "~/x", "stats": {"repo": "o/stats", "lines": {"tests": ["**/*.Tests/**", "**/*.tests.sh", "tests/**", "spec/?.cs"], "docs": ["**/*.md", "guide/*.txt"]}}}' > "$STUB_DIR/settings.json"
 run close "$PR"
-ok "it names the pull request's title, that it merged, and when it closed" '[ "$RC" = 0 ] && [ "$(jq -c "[.run, .at, .commit, .variant, .close.title, .close.merged, .close.closedAt]" <<<"$OUTPUT")" = "[\"Closed\",\"2026-12-07T17:59:24Z\",\"$SHA\",\"control\",\"Count the lines\",true,\"2026-12-07T17:59:24Z\"]" ]'
+ok "it names the pull request's title, that it merged, and when it closed" '[ "$RC" = 0 ] && [ "$(jq -c "[.run, .at, .commit, .close.title, .close.merged, .close.closedAt]" <<<"$OUTPUT")" = "[\"Closed\",\"2026-12-07T17:59:24Z\",\"$SHA\",\"Count the lines\",true,\"2026-12-07T17:59:24Z\"]" ]'
 ok "it sorts each file by the setting's patterns, tests before docs, the rest code" '[ "$(jq -c .close.lines <<<"$OUTPUT")" = "{\"code\":{\"added\":1017,\"deleted\":9},\"tests\":{\"added\":51038,\"deleted\":8},\"docs\":{\"added\":7,\"deleted\":4}}" ]'
-ok "it has an id, and no cost, findings, model or effort" '[[ $(jq -r .id <<<"$OUTPUT") =~ $UUID4 ]] && [ "$(jq -c "[has(\"cost\"), has(\"findings\"), has(\"model\"), has(\"effort\")]" <<<"$OUTPUT")" = "[false,false,false,false]" ]'
+ok "it has an id, and no cost, findings, model, effort, gaffer commit or outcome" '[[ $(jq -r .id <<<"$OUTPUT") =~ $UUID4 ]] && [ "$(jq -c "[has(\"cost\"), has(\"findings\"), has(\"model\"), has(\"effort\"), has(\"gaffer\"), has(\"outcome\"), has(\"variant\")]" <<<"$OUTPUT")" = "[false,false,false,false,false,false,false]" ]'
 ok "it reads main's settings, never the pull request's, as the raw file" 'grep -qF "contents/.gaffer/chain.json?ref=main|-H|Accept: application/vnd.github.raw|" "$STUB_DIR/gh-log"'
 printf '%s\n' '{"clone": "~/x", "stats": {"repo": "o/stats"}}' > "$STUB_DIR/settings.json"
 run close "$PR"

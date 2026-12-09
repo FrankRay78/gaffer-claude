@@ -126,10 +126,11 @@ reply() {
     '{type:"result",subtype:"success",is_error:false,result:$r,session_id:$s}' > "$STUB_DIR/reply-$1.json"
 }
 # costs <n> <tokens> <usd> — call n's reply also carries the run's figures, as a real reply does:
-# the total cost, and the tokens under the one model it ran on.
+# the total cost, and the tokens under the one model it ran on, and its duration in milliseconds
+# (ten times the tokens), its API duration (eight times) and its turns (a hundredth of them).
 costs() {
   local f="$STUB_DIR/reply-$1.json"
-  jq --argjson t "$2" --argjson c "$3" '. + {total_cost_usd: $c, modelUsage: {"claude-opus": {inputTokens: $t, costUSD: $c}}}' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+  jq --argjson t "$2" --argjson c "$3" '. + {total_cost_usd: $c, duration_ms: ($t * 10), duration_api_ms: ($t * 8), num_turns: ($t / 100 | floor), modelUsage: {"claude-opus": {inputTokens: $t, costUSD: $c}}}' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
 }
 
 # The verdicts the stage prompts write, as gaffer's docs/verdict-schema.md states them: one JSON object,
@@ -1221,11 +1222,20 @@ ok "each record is dated, from when its stage started" \
   '[ "$(sent "[.records[] | select(.at)] | length")" = 4 ] && [ "$(sent ".records[0].at <= \"$(cat "$STUB_DIR/built-at")\"")" = true ]'
 ok "no report text leaves the machine" '! grep -qE "\"result\":|sess-|feature/270-x" "$STUB_DIR/dispatched"'
 ok "no cost or findings table is printed" '! grep -qE "^\| (Round|Run) \|" <<<"$OUTPUT"'
+# SCENARIO: a prompt change can be judged
+ok "each record names the commit of the gaffer checkout the chain ran from" \
+  '[ "$(sent "[.records[].gaffer] | unique")" = "[\"$(git -C "$HERE" rev-parse HEAD)\"]" ]'
+ok "each carries its run's duration, API duration and turns, as its reply gave them" \
+  '[ "$(sent "[.records[] | [.durationMs, .durationApiMs, .turns]]")" = "[[10000,8000,10],[20000,16000,20],[3000,2400,3],[40000,32000,40]]" ]'
+ok "each succeeded, and none gives a reason or an option" \
+  '[ "$(sent "[.records[] | [.outcome, has(\"reason\"), has(\"options\")]] | unique")" = "[[\"succeeded\",false,false]]" ]'
 new_case
 all_ok; costs 1 1000 1.00; costs 3 300 0.25; costs 4 4000 4.00
 chain 270
 ok "a stage whose reply carried no figures still gets its record, its cost holding none" \
   '[ "$RC" = 0 ] && [ "$(sent ".records[1].cost | keys")" = "[\"type\"]" ] && [ "$(sent ".records | length")" = 4 ]'
+ok "and it carries no duration or turns, which the reply did not give" \
+  '[ "$(sent ".records[1] | [has(\"durationMs\"), has(\"durationApiMs\"), has(\"turns\")]")" = "[false,false,false]" ]'
 
 echo "Counts a verdict does not give are unknown, and change nothing else:"
 new_case
@@ -1255,8 +1265,9 @@ ok "one dispatch, to the stats repository's gaffer-record.yml, and none to origi
   '[ "$(dispatches)" = 1 ] && grep -q "^workflow|run|gaffer-record.yml|--repo|FrankRay78/NetPace-stats|-f|pr=9|-f|record=" "$STUB_DIR/gh-log"'
 ok "a schema 2 bundle naming origin's repository and the pull request, which passes the shape check" \
   '[ "$(sent "[.schema, .repo, .pr]")" = "[2,\"o/r\",9]" ] && bash "$HERE/pr-record.sh" check "$STUB_DIR/dispatched" >/dev/null'
-ok "each stage's record names the model and effort it was configured with, and the variant control" \
-  '[ "$(sent "[.records[] | \"\\(.run) \\(.model) \\(.effort) \\(.variant)\"]")" = "[\"Build $DEFAULT_BUILD control\",\"Verify $DEFAULT_VERIFY control\",\"Raise PR $DEFAULT_RAISE_PR control\",\"Pre-review $DEFAULT_PRE_REVIEW control\"]" ]'
+ok "each stage's record names the model and effort it was configured with" \
+  '[ "$(sent "[.records[] | \"\\(.run) \\(.model) \\(.effort)\"]")" = "[\"Build $DEFAULT_BUILD\",\"Verify $DEFAULT_VERIFY\",\"Raise PR $DEFAULT_RAISE_PR\",\"Pre-review $DEFAULT_PRE_REVIEW\"]" ]'
+ok "no record carries a variant" '[ "$(sent "[.records[] | has(\"variant\")] | unique")" = "[false]" ]'
 ok "and carries the cost and counts as before" \
   '[ "$(sent "[.records[].cost.total_cost_usd * 100]")" = "[100,250,25,400]" ] && [ "$(sent ".records[1].findings")" = "$VERIFY_FOUND" ]'
 ok "one line says where they went" 'grep -qx "chain: sent the records of https://github.com/o/r/pull/9 to FrankRay78/NetPace-stats." <<<"$OUTPUT"'
@@ -1344,6 +1355,21 @@ chain 270
 ok "the run still fails at the pre-review, its closing lines last" '[ "$RC" = 1 ] && closing | head -n 1 | grep -qxF "chain: FAILED at [4/4] pre-review — suite red after fixing finding 2" && last_line | grep -qF "claude --resume sess-4"'
 ok "a record for every stage that ran, the failed pre-review's counts unknown" \
   '[ "$(dispatches)" = 1 ] && [ "$(sent "[.records[].run]")" = "[\"Build\",\"Verify\",\"Raise PR\",\"Pre-review\"]" ] && [ "$(sent ".records[3] | has(\"findings\")")" = false ] && untouched'
+# SCENARIO: a failed stage is visible
+ok "the pre-review's record says it failed and gives the stage's reason, and the others succeeded" \
+  '[ "$(sent "[.records[] | [.outcome, .reason]]")" = "[[\"succeeded\",null],[\"succeeded\",null],[\"succeeded\",null],[\"failed\",\"suite red after fixing finding 2\"]]" ]'
+new_case
+all_counted
+reply 4 "$(failed '')"; costs 4 4000 4.00
+chain 270
+ok "a failure whose verdict gave no reason is recorded as failed with none" \
+  '[ "$RC" = 1 ] && [ "$(sent ".records[3] | [.outcome, has(\"reason\")]")" = "[\"failed\",false]" ]'
+new_case
+all_counted
+reply 4 "$(failed $'one\n\ttwo \xe2\x80\xae three '"$(head -c 400 /dev/zero | tr '\0' x)")"; costs 4 4000 4.00
+chain 270
+ok "a reason is kept on one line and cut to a bounded length, whatever the verdict held" \
+  '[ "$(sent ".records[3].reason | length")" = 200 ] && ! grep -q "‮" "$STUB_DIR/dispatched" && bash "$HERE/pr-record.sh" check "$STUB_DIR/dispatched" >/dev/null'
 new_case
 all_counted
 reply 4 '{"schema": 1, "outcome": "pre-reviewed", "pr": "https://github.com/o/r/pull/10"}'; costs 4 4000 4.00

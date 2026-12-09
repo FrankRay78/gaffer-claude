@@ -40,17 +40,18 @@ rec() {
     --arg model "${4-}" --arg effort "${5-}" --arg review "${6-}" --arg findings "${7-}" '
     {id: $id, run: $run, at: $at, commit: null,
      model: (if $model == "" then null else $model end), effort: (if $effort == "" then null else $effort end),
-     variant: "control",
+     gaffer: "89abcdef0123456789abcdef0123456789abcdef", outcome: "succeeded",
      cost: (if $usd == "-" then {type: "result"} else {type: "result", total_cost_usd: ($usd | tonumber)} end)}
     + (if $findings == "" then {findings: {critical: 0, major: 0, minor: null, mechanical: null, fixed: null, left: 0}}
        elif $findings == "-" then {} else {findings: ($findings | fromjson)} end)
-    + (if $review == "" then {} else {review: ($review | fromjson)} end)'
+    + (if $review == "" then {} else {review: ($review | fromjson)} end)
+    + (if $run == "PR Review" or ($run | startswith("Review ")) then {options: {withNotes: true}} else {} end)'
 }
 # closed <at> <merged> <title> <code+> <code-> <tests+> <tests-> <docs+> <docs-> — a Closed record.
 closed() {
   jq -n -c --arg id "$(next_id)" --arg at "$1" --argjson m "$2" --arg t "$3" \
     --argjson a "[${4},${5},${6},${7},${8},${9}]" '
-    {id: $id, run: "Closed", at: $at, commit: null, variant: "control",
+    {id: $id, run: "Closed", at: $at, commit: null,
      close: {title: $t, merged: $m, closedAt: $at,
        lines: {code: {added: $a[0], deleted: $a[1]}, tests: {added: $a[2], deleted: $a[3]}, docs: {added: $a[4], deleted: $a[5]}}}}'
 }
