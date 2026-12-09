@@ -339,6 +339,9 @@ stage_verdict() {
     # string — legal, and a plausible thing to write — is flattened to a space with the rest of the
     # whitespace runs, rather than cutting the parked reason off at its first line.
     reason=$(verdict_string reason | tr -s '[:space:]' ' ' | sed -E -e 's/^ //' -e 's/ $//')
+    # Only a reason the stage gave is kept for its record: the closing lines of any other failure
+    # can quote the report, which a record never holds.
+    STAGE_REASON[pos]=$reason
     # A failure with no reason is a malformed report, but the stage still failed. Say so, rather
     # than closing with a dangling dash that reads like the reason was lost in transit.
     fail "$pos" "$name" "${reason:-the stage reported a failure with no reason}"
@@ -431,6 +434,7 @@ branch_state() {
 # leave commits or uncommitted edits behind — so the closing output has to say whether there is
 # work on the branch before anyone continues it by hand.
 fail() {
+  STAGE_OUTCOME[$1]=failed
   report_records
   branch_state
   echo "chain: FAILED at [$1/$STAGE_COUNT] $2 — $3"
@@ -556,6 +560,8 @@ STAGE_COMMIT=()
 STAGE_MODEL=()
 STAGE_EFFORT=()
 STAGE_FINDINGS=()
+STAGE_OUTCOME=()
+STAGE_REASON=()
 COST_DIR=
 raised_pr=
 
@@ -616,7 +622,7 @@ unconfirmed_pr() {
 # paths left in $RECORD_FILES. Fails where one could not be made.
 make_records() {
   local pos file
-  local -a findings
+  local -a findings reason
   RECORD_FILES=()
   for pos in "${!STAGE_ROW[@]}"; do
     case ${STAGE_ROW[pos]} in
@@ -624,10 +630,14 @@ make_records() {
       Verify|Pre-review) findings=(--findings "${STAGE_FINDINGS[pos]:-null}") ;;
       *) findings=(--no-findings) ;;
     esac
+    # A stage that did not fail succeeded: a run that stops later leaves the earlier stages' verdicts accepted.
+    reason=()
+    [ -z "${STAGE_REASON[pos]:-}" ] || reason=(--reason "${STAGE_REASON[pos]}")
     file="$COST_DIR/record-$pos.json"
     bash "$CHAIN_DIR/pr-record.sh" make --run "${STAGE_ROW[pos]}" --result "$COST_DIR/$pos.json" \
       --at "${STAGE_AT[pos]}" --commit "${STAGE_COMMIT[pos]}" "${findings[@]}" \
-      --model "${STAGE_MODEL[pos]}" --effort "${STAGE_EFFORT[pos]}" </dev/null > "$file" || return 1
+      --model "${STAGE_MODEL[pos]}" --effort "${STAGE_EFFORT[pos]}" \
+      --outcome "${STAGE_OUTCOME[pos]:-succeeded}" ${reason[@]+"${reason[@]}"} </dev/null > "$file" || return 1
     RECORD_FILES+=("$file")
   done
 }

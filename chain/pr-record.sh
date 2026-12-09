@@ -3,8 +3,9 @@
 # pr-record.sh — make the record of a run or of a pull request's close, and ship records to the
 # stats repository a source repository names.
 #
-# A RECORD is one run's name, time, reviewed commit, configured model and effort, cost and findings
-# counts, or a closed pull request's Closed record. chain.sh makes one per stage, and a
+# A RECORD is one run's name, time, reviewed commit, the gaffer commit that ran it, configured model
+# and effort, duration and turns, how it ended, cost and findings counts, or a closed pull
+# request's Closed record. chain.sh makes one per stage, and a
 # repository's workflows one per posted review round, per refresh agent session and per close. A
 # record never holds report text.
 #
@@ -13,9 +14,11 @@
 # that could not be read.
 #
 # SCHEMA 2, the one schema. Every record has an id (a version 4 UUID, made here and never
-# changed) and its variant, always control; a run's record has the stage's configured model and
-# effort, null where not given, and with --review-from-report a review's record carries the risk
-# tier and human-review level its findings line gives. `close` makes the Closed record, which counts
+# changed); a run's record has the stage's configured model and effort, null where not given, the
+# commit of the gaffer checkout this script is in, whether the run succeeded or failed and, on a
+# failure, a reason where the stage gave one, the duration, API duration and turns the result
+# message gave, and, for a review round, whether it ran with notes; with --review-from-report a
+# review's record carries the risk tier and human-review level its findings line gives. `close` makes the Closed record, which counts
 # the pull request's lines from GitHub's file list. Records are bundled with the source repository
 # and are what a stats repository keeps (docs/chain.md → The record). `stats-repo` reads the stats
 # repository a source repository's main settings name, and `ship` dispatches a bundle to it
@@ -28,6 +31,7 @@
 #   Usage:  pr-record.sh make (--run <name> | --follow-up <n>) --result <file> [--at <time>]
 #                  [--commit <sha>] (--findings <json> | --findings-from-report | --no-findings)
 #                  [--model <model>] [--effort <effort>] [--review-from-report]
+#                  [--outcome succeeded|failed] [--reason <text>] [--with-notes | --without-notes]
 #           pr-record.sh close <pull-request-url>
 #           pr-record.sh bundle --repo <owner>/<name> <pr-number> <record-file>...
 #           pr-record.sh check <bundle-file>
@@ -39,7 +43,7 @@ set -euo pipefail
 PR_URL='^https://github\.com/([^/[:space:]]+/[^/[:space:]]+)/pull/([0-9]+)$'
 
 usage() {
-  echo "usage: pr-record.sh make (--run <name> | --follow-up <n>) --result <file> [--at <time>] [--commit <sha>] (--findings <json> | --findings-from-report | --no-findings) [--model <model>] [--effort <effort>] [--review-from-report]" >&2
+  echo "usage: pr-record.sh make (--run <name> | --follow-up <n>) --result <file> [--at <time>] [--commit <sha>] (--findings <json> | --findings-from-report | --no-findings) [--model <model>] [--effort <effort>] [--review-from-report] [--outcome succeeded|failed] [--reason <text>] [--with-notes | --without-notes]" >&2
   echo "       pr-record.sh close <pull-request-url>" >&2
   echo "       pr-record.sh bundle --repo <owner>/<name> <pr-number> <record-file>..." >&2
   echo "       pr-record.sh check <bundle-file>" >&2
@@ -93,6 +97,27 @@ cost_of() {
   ' "$1" 2>/dev/null || echo '{"type":"result"}'
 }
 
+# run_figures_of <result-file> — the run's duration, API duration and turns, as the record's fields,
+# each left out where the result message does not give a whole number for it. A file that cannot be
+# read gives none.
+run_figures_of() {
+  [ -f "$1" ] && [ -r "$1" ] || { echo '{}'; return; }
+  jq -s -c "($RESULT_MESSAGE) as \$r"'
+    | def whole: type == "number" and . >= 0 and . == floor;
+      {}
+      + (if ($r.duration_ms | whole) then {durationMs: $r.duration_ms} else {} end)
+      + (if ($r.duration_api_ms | whole) then {durationApiMs: $r.duration_api_ms} else {} end)
+      + (if ($r.num_turns | whole) then {turns: $r.num_turns} else {} end)
+  ' "$1" 2>/dev/null || echo '{}'
+}
+
+# gaffer_commit — the commit of the gaffer checkout this script is in, which is the commit the run
+# was made from where the caller loads gaffer and runs this script from the same clone. Prints
+# nothing where it is not a git checkout.
+gaffer_commit() {
+  git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse HEAD 2>/dev/null </dev/null || true
+}
+
 # report_line <result-file> — the `{"findings": …}` object that ends the run's report, or nothing.
 # Read from the final non-blank line, or the line above a closing code fence.
 report_line() {
@@ -121,7 +146,7 @@ readable_findings() {
 
 make_record() {
   local run='' follow_up='' result='' at='' commit='' source='' findings='' report='' round=''
-  local model='' effort='' review_from_report=0 review=''
+  local model='' effort='' review_from_report=0 review='' outcome=succeeded reason='' notes=''
   while [ $# -gt 0 ]; do
     case "$1" in
       --run) [ $# -ge 2 ] || refuse "$1 needs a value"; run=$2; shift 2 ;;
@@ -137,6 +162,12 @@ make_record() {
       --effort) [ $# -ge 2 ] || refuse "$1 needs a value"; effort=$2; shift 2
         case $effort in low|medium|high|xhigh|max) ;; *) refuse "--effort is one of: $EFFORTS" ;; esac ;;
       --review-from-report) review_from_report=1; shift ;;
+      --outcome) [ $# -ge 2 ] || refuse "$1 needs a value"; outcome=$2; shift 2
+        case $outcome in succeeded|failed) ;; *) refuse "--outcome is one of: succeeded failed" ;; esac ;;
+      --reason) [ $# -ge 2 ] || refuse "$1 needs a value"; reason=$2; shift 2 ;;
+      --with-notes|--without-notes)
+        [ -z "$notes" ] || refuse "make is told once whether the run had notes"
+        notes=${1#--}; shift ;;
       *) refuse "unknown argument '$1'" ;;
     esac
   done
@@ -165,6 +196,12 @@ make_record() {
   [ -n "$run" ] || refuse "make needs --run or --follow-up"
 
   [ "$run" != Closed ] || refuse "a Closed record is made by close, not make"
+  [ -z "$reason" ] || [ "$outcome" = failed ] || refuse "--reason is for a run that failed"
+  if [ "$run" = 'PR Review' ] || [ -n "$follow_up" ]; then
+    [ -n "$notes" ] || refuse "a review's record says whether it ran with notes: --with-notes or --without-notes"
+  else
+    [ -z "$notes" ] || refuse "--with-notes and --without-notes are for a PR Review or a follow-up round"
+  fi
   if [ "$review_from_report" = 1 ]; then
     [ "$run" = 'PR Review' ] || [ -n "$follow_up" ] || refuse "--review-from-report is for a PR Review or a follow-up round"
     # A tier or level the report wrote any other way is left out, as an unreadable count is.
@@ -173,15 +210,22 @@ make_record() {
       + (if .humanReview | IN("Optional", "Light", "Detailed") then {humanReview} else {} end)
       | select(length > 0)' <<<"$report")
   fi
-  local id
+  local id gaffer
   id=$(new_id)
   [[ $id =~ $ID_PATTERN ]] || die "could not make a record id; no record was made."
+  gaffer=$(gaffer_commit)
+  [[ $gaffer =~ ^[0-9a-f]{7,64}$ ]] || die "could not read the commit of the gaffer checkout; no record was made."
   jq -n -c --arg id "$id" --arg run "$run" --arg at "$at" --arg commit "$commit" \
-    --arg model "$model" --arg effort "$effort" \
-    --argjson cost "$(cost_of "$result")" --arg findings "$findings" --arg review "$review" '
+    --arg model "$model" --arg effort "$effort" --arg gaffer "$gaffer" --arg outcome "$outcome" \
+    --arg reason "$reason" --arg notes "$notes" --argjson figures "$(run_figures_of "$result")" \
+    --argjson cost "$(cost_of "$result")" --arg findings "$findings" --arg review "$review" "$TITLE_UNSAFE"'
     def or_null: if . == "" then null else . end;
+    def tidy: explode | map(if unsafe then 32 else . end) | implode | gsub("\\A\\s+|\\s+\\z"; "") | .[0:200];
     {id: $id, run: $run, at: $at, commit: ($commit | or_null), model: ($model | or_null),
-     effort: ($effort | or_null), variant: "control", cost: $cost}
+     effort: ($effort | or_null), gaffer: $gaffer, outcome: $outcome, cost: $cost}
+    + $figures
+    + ($reason | tidy | if . == "" then {} else {reason: .} end)
+    + (if $notes == "" then {} else {options: {withNotes: ($notes == "with-notes")}} end)
     + (if $findings == "" then {} else {findings: ($findings | fromjson)} end)
     + (if $review == "" then {} else {review: ($review | fromjson)} end)'
 }
@@ -265,7 +309,6 @@ close_record() {
       then error("GitHub listed \($all | length) of the \($pull.changed_files) files changed") else . end
     | {id: $id, run: "Closed", at: $pull.closed_at,
        commit: (if $pull.merged == true then $pull.merge_commit_sha else $pull.head.sha end),
-       variant: "control",
        close: {
          title: ($pull.title | explode | map(if unsafe then 32 else . end) | implode | .[0:256]),
          merged: ($pull.merged == true),
@@ -349,16 +392,28 @@ BUNDLE_SHAPE="$TITLE_UNSAFE"'
   def review: only(["risk", "humanReview"])
     and ((has("risk") | not) or (.risk | IN("Low", "Medium", "High")))
     and ((has("humanReview") | not) or (.humanReview | IN("Optional", "Light", "Detailed")));
+  def is_review: .run == "PR Review" or (.run | startswith("Review "));
+  def reason: .outcome == "failed" and (.reason | type == "string" and length >= 1 and length <= 200
+    and (explode | any(unsafe) | not));
+  def figures_ok: . as $r | ["durationMs", "durationApiMs", "turns"]
+    | all(.[]; . as $k | ($r | has($k) | not) or ($r[$k] | count));
+  def options: if is_review then has("options") and (.options | only(["withNotes"])
+      and has("withNotes") and (.withNotes | type == "boolean"))
+    else has("options") | not end;
   def record: type == "object"
     and (.id | matches("\\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\z"))
-    and (.at | time) and (.commit | sha) and (.variant == "control")
-    and if .run == "Closed" then only(["id", "run", "at", "commit", "variant", "close"]) and (.close | close)
-      else only(["id", "run", "at", "commit", "model", "effort", "variant", "cost", "findings", "review"])
+    and (.at | time) and (.commit | sha)
+    and if .run == "Closed" then only(["id", "run", "at", "commit", "close"]) and (.close | close)
+      else only(["id", "run", "at", "commit", "model", "effort", "gaffer", "outcome", "reason", "durationMs", "durationApiMs", "turns", "options", "cost", "findings", "review"])
         and (.run | run_name) and has("model") and has("effort")
+        and (.gaffer | type == "string" and sha) and (.outcome | IN("succeeded", "failed"))
+        and ((has("reason") | not) or reason)
+        and figures_ok
+        and options
         and (.model == null or (.model | matches("\\A[A-Za-z0-9][A-Za-z0-9._:@/\\[\\]-]{0,99}\\z")))
         and (.effort == null or (.effort | IN("low", "medium", "high", "xhigh", "max")))
         and (.cost == null or (.cost | cost)) and counted
-        and ((has("review") | not) or ((.run == "PR Review" or (.run | startswith("Review "))) and (.review | review)))
+        and ((has("review") | not) or (is_review and (.review | review)))
       end;
   length == 1 and (.[0] | only(["schema", "repo", "pr", "records"]) and .schema == 2
     and (.pr | count and . > 0)
