@@ -7,8 +7,9 @@
 # dispatching to the stats repository. All of it is provable from outside with a stub `gh` first
 # on PATH, so nothing reaches GitHub. For `close` and `stats-repo` the stub answers with pull.json,
 # files.json and settings.json, whose absence is GitHub's Not Found, or with no-main its answer for a missing branch, or with no-repo its answer
-# for a repository it cannot find; for `ship` it writes a dispatch's inputs to dispatched. A
-# gh-fail-pull, gh-fail-files, gh-fail-settings or gh-fail-dispatch file fails that one call.
+# for a repository it cannot find; for `ship` it writes a dispatch's inputs to dispatched, and every
+# dispatch's, on a line each, to dispatches. A gh-fail-pull, gh-fail-files, gh-fail-settings or
+# gh-fail-dispatch file fails that one call; gh-fail-dispatch-second fails every dispatch after the first.
 #
 #   Usage:  bash chain/pr-record.tests.sh
 
@@ -49,7 +50,9 @@ case "$1 $2" in
     cat "$STUB_DIR/settings.json" ;;
   "workflow run")
     [ -f "$STUB_DIR/gh-fail-dispatch" ] && { echo "gh: HTTP 403" >&2; exit 1; }
-    printf '%s\n' "$(opt -f)" > "$STUB_DIR/dispatched" ;;
+    [ -f "$STUB_DIR/gh-fail-dispatch-second" ] && [ -f "$STUB_DIR/dispatches" ] && { echo "gh: HTTP 403" >&2; exit 1; }
+    printf '%s\n' "$(opt -f)" > "$STUB_DIR/dispatched"
+    printf '%s\n' "$(opt -f | paste -sd'\t')" >> "$STUB_DIR/dispatches" ;;
   *) echo "stub gh: unexpected call: $*" >&2; exit 1 ;;
 esac
 STUB
@@ -91,6 +94,7 @@ f() {
   for a in "$@"; do if [ "$a" = n ]; then v+=(null); else v+=("$a"); fi; done
   printf '{"critical": %s, "major": %s, "minor": %s, "mechanical": %s, "fixed": %s, "left": %s}' "${v[@]}"
 }
+fc() { f "$@" | jq -c .; }
 line() { printf '{"findings": %s}' "$(f "$@")"; }
 
 # made <name> <make args…> — one record, written to <name> in the case directory.
@@ -582,6 +586,211 @@ ok "a bundle too large for a dispatch's input is refused, saying so" '[ "$RC" !=
 touch "$STUB_DIR/gh-fail-dispatch"
 run ship FrankRay78/NetPace-stats b2.json
 ok "a refused dispatch is a failure" '[ "$RC" != 0 ] && grep -q "^pr-record: " <<<"$OUTPUT"'
+
+# it <n|-> <severity> <kind> <verdict> [outcome|-] [reason|-] — one finding entry; `-` leaves a field out.
+it() {
+  jq -n -c --arg n "$1" --arg s "$2" --arg k "$3" --arg v "$4" --arg o "${5--}" --arg r "${6--}" '
+    (if $n == "-" then {} else {n: ($n | tonumber)} end)
+    + {severity: $s, kind: $k, file: "commands/review-pr.md", line: 12, summary: "A claim about the line", verdict: $v}
+    + (if $o == "-" then {} else {outcome: $o} end) + (if $r == "-" then {} else {reason: $r} end)'
+}
+# detailed <counts-json> <item-json>… — a findings object holding those counts and entries.
+detailed() { local c=$1; shift; printf '%s\n' "$@" | jq -s -c --argjson c "$c" '$c + {items: .}'; }
+
+# SCENARIO: noise is visible
+echo "Each finding a review raised is recorded as an entry, and the counts are derived from them:"
+new_case
+# The counts the model gave disagree with its entries, and the entries win.
+review_line=$(jq -n -c --argjson f "$(detailed "$(f 9 9 n n n 9)" \
+  "$(it 1 critical correctness confirmed open)" "$(it 2 major tests confirmed open)" "$(it 3 minor conventions confirmed open)" \
+  "$(it - major security rejected)" "$(it - minor other rejected)")" '{findings: $f, risk: "Low", humanReview: "Optional"}')
+result a.json 1000 1.00 $'Posted.\n'"$review_line"
+made rec --run 'PR Review' --result a.json --at 2026-12-04T14:00:00Z --commit "$SHA" --findings-from-report --review-from-report --with-notes --review-id 4242
+ok "the record holds all five entries, the two the verifier rejected among them" \
+  '[ "$(jq -c "[(.items | length), ([.items[] | select(.verdict == \"rejected\")] | length)]" "$STUB_DIR/rec")" = "[5,2]" ]'
+ok "each entry has its severity, kind, place, summary and verdict" \
+  '[ "$(jq -c ".items[0] | [.severity, .kind, .file, .line, .summary, .verdict, .outcome]" "$STUB_DIR/rec")" = "[\"critical\",\"correctness\",\"commands/review-pr.md\",12,\"A claim about the line\",\"confirmed\",\"open\"]" ]'
+ok "a rejected entry carries no outcome" '[ "$(jq -c "[.items[3:][] | has(\"outcome\")]" "$STUB_DIR/rec")" = "[false,false]" ]'
+ok "only the confirmed entries are counted, whatever counts were given; not looked for stays so" \
+  '[ "$(jq -c ".findings" "$STUB_DIR/rec")" = "$(fc 1 1 1 n n 3)" ]'
+ok "the review that posted them is named, so a later round can settle them" '[ "$(jq -c .reviewId "$STUB_DIR/rec")" = 4242 ]'
+bundled b.json --repo o/r 5 rec
+run check b.json
+ok "and the bundle passes the shape check" '[ "$RC" = 0 ]'
+
+echo "Entries from a stage that fixes its own findings give fixed and left their per-stage meaning:"
+new_case
+result a.json 1000 1.00
+made pre --run Pre-review --result a.json --commit "$SHA" --findings "$(detailed "$(f 0 0 0 0 0 0)" \
+  "$(it - critical correctness confirmed fixed)" "$(it - major contracts confirmed left out-of-scope)" "$(it - minor conventions confirmed left deferred)" \
+  "$(it - mechanical conventions confirmed fixed)" "$(it - mechanical tests confirmed left not-worth-fixing)" \
+  "$(it - minor other unverified left deferred)" "$(it - major tests rejected)")"
+ok "counts are the confirmed entries by severity, fixed those fixed and left those confirmed and not fixed" \
+  '[ "$(jq -c .findings "$STUB_DIR/pre")" = "$(fc 1 1 1 2 2 3)" ]'
+ok "an entry dropped before verification is recorded, not verified, left as deferred" \
+  '[ "$(jq -c "[.items[5] | .verdict, .outcome, .reason]" "$STUB_DIR/pre")" = "[\"unverified\",\"left\",\"deferred\"]" ]'
+made verify --run Verify --result a.json --findings "$(detailed "$(f 0 0 0 n 0 0)" "$(it - major tests confirmed fixed)" "$(it - minor tests confirmed left deferred)")"
+ok "a count given as not looked for stays so while nothing contradicts it" '[ "$(jq -c .findings "$STUB_DIR/verify")" = "$(fc 0 1 1 n 1 1)" ]'
+made nonotes --run 'PR Review' --result a.json --commit "$SHA" --without-notes --findings "$(detailed "$(f 0 1 n n 0 1)" "$(it 1 major tests confirmed open)" "$(it - minor conventions unverified left deferred)")"
+ok "a note a verifier confirmed in a run without notes is recorded unverified, so minor stays not looked for and left counts no note" \
+  '[ "$(jq -c .findings "$STUB_DIR/nonotes")" = "$(fc 0 1 n n 0 1)" ]'
+made none --run Verify --result a.json --findings "$(f 0 1 1 n 1 1)"
+ok "a record whose findings have no entries has none, and keeps the counts it was given" \
+  '[ "$(jq -c "[has(\"items\"), .findings]" "$STUB_DIR/none")" = "[false,$(fc 0 1 1 n 1 1)]" ]'
+bundled b.json --repo o/r 5 pre verify none
+run check b.json
+ok "they pass the shape check" '[ "$RC" = 0 ]'
+
+# SCENARIO: a later round settles an outcome
+echo "A follow-up round records the outcome of earlier findings against them:"
+new_case
+round_line=$(jq -n -c --argjson f "$(detailed "$(f 0 0 0 n 0 0)" "$(it 7 major tests confirmed open)" "$(it 8 minor tests confirmed left deferred)")" \
+  '{findings: ($f + {settled: [{review: 4242, n: 1, outcome: "fixed"}, {review: 4242, n: 2, outcome: "no-change-needed"}, {review: 4242, n: 3, outcome: "open"}]}), round: 2}')
+result a.json 1000 1.00 $'Posted.\n'"$round_line"
+made fu --follow-up 1 --result a.json --at 2026-12-04T15:00:00Z --commit "$SHA" --findings-from-report --with-notes --review-id 4300
+ok "the record names each earlier finding by review and number, with its outcome" \
+  '[ "$(jq -c "[.settled[] | [.review, .n, .outcome]]" "$STUB_DIR/fu")" = "[[4242,1,\"fixed\"],[4242,2,\"no-change-needed\"],[4242,3,\"open\"]]" ]'
+ok "fixed is the earlier findings fixed or accepted, and left every finding still open, new ones included and notes not" \
+  '[ "$(jq -c .findings "$STUB_DIR/fu")" = "$(fc 0 1 1 n 2 2)" ]'
+ok "the round's own findings are numbered on, and the round names its review" '[ "$(jq -c "[.items[].n, .reviewId]" "$STUB_DIR/fu")" = "[7,8,4300]" ]'
+bundled b.json --repo o/r 5 fu
+run check b.json
+ok "and the bundle passes the shape check" '[ "$RC" = 0 ]'
+good="$(cat "$STUB_DIR/b.json")"
+refuses "an outcome a settlement may not take" '.records[0].settled[0].outcome = "left"'
+refuses "a settlement with no review" 'del(.records[0].settled[0].review)'
+refuses "a settlement naming review 0" '.records[0].settled[0].review = 0'
+refuses "a settlement with no number" 'del(.records[0].settled[0].n)'
+refuses "a settlement with an extra key" '.records[0].settled[0].why = "x"'
+refuses "settlements that are not a list" '.records[0].settled = {}'
+refuses "counts that disagree with the settlements" '.records[0].findings.fixed = 0'
+refuses "a review id of nought" '.records[0].reviewId = 0'
+refuses "a review id written as text" '.records[0].reviewId = "4300"'
+
+echo "The shape check holds entries to the documented list and bounds:"
+new_case
+result a.json 1000 1.00 $'Posted.\n'"$review_line"
+made rec --run 'PR Review' --result a.json --at 2026-12-04T14:00:00Z --commit "$SHA" --findings-from-report --with-notes --review-id 4242
+bundled b.json --repo o/r 5 rec
+good="$(cat "$STUB_DIR/b.json")"
+refuses "a kind outside the list" '.records[0].items[0].kind = "style"'
+refuses "a severity outside the four" '.records[0].items[0].severity = "blocker"'
+refuses "a verdict outside the three" '.records[0].items[0].verdict = "maybe"'
+refuses "an outcome outside the four" '.records[0].items[0].outcome = "done"'
+refuses "an outcome on a rejected entry" '.records[0].items[3].outcome = "fixed"'
+refuses "no outcome on a confirmed entry" 'del(.records[0].items[0].outcome)'
+refuses "a left reason on an entry that is not left" '.records[0].items[0].reason = "deferred"'
+refuses "a left entry with no reason" '.records[0].items[0].outcome = "left"'
+refuses "a reason outside the four" '.records[0].items[0] |= (.outcome = "left" | .reason = "because")'
+refuses "a summary with a line break" '.records[0].items[0].summary = "a\nb"'
+refuses "a summary with a bidirectional override" '.records[0].items[0].summary = "a‮b"'
+refuses "a summary of 201 characters" '.records[0].items[0].summary = ([range(201) | "x"] | join(""))'
+refuses "an empty summary" '.records[0].items[0].summary = ""'
+refuses "a path that climbs out" '.records[0].items[0].file = "../etc/passwd"'
+refuses "an absolute path" '.records[0].items[0].file = "/etc/passwd"'
+refuses "a path with a line break" '.records[0].items[0].file = "a\nb"'
+refuses "a path with a pipe" '.records[0].items[0].file = "a|b"'
+refuses "a line of nought" '.records[0].items[0].line = 0'
+refuses "a line that is not whole" '.records[0].items[0].line = 1.5'
+refuses "a number of nought" '.records[0].items[0].n = 0'
+refuses "two entries with one number" '.records[0].items[1].n = .records[0].items[0].n'
+refuses "a key the entry does not have" '.records[0].items[0].note = "x"'
+refuses "entries that are not a list" '.records[0].items = {}'
+refuses "counts that disagree with the entries" '.records[0].findings.critical = 2'
+refuses "a left count that disagrees with the entries" '.records[0].findings.left = 0'
+refuses "settlements on a round that is not a follow-up" '.records[0].settled = [{review: 1, n: 1, outcome: "fixed"}]'
+refuses "entries on a run that reviews nothing" '.records[0].run = "Build" | del(.records[0].options)'
+refuses "a truncation marker beside the entries it says were dropped" '.records[0].truncated = true'
+refuses "a truncation marker that is false" 'del(.records[0].items) | .records[0].truncated = false'
+printf '%s\n' "$good" | jq -c 'del(.records[0].items) | .records[0].truncated = true' > "$STUB_DIR/trunc.json"
+run check trunc.json
+ok "a record marked truncated, without entries and keeping its counts, is kept" '[ "$RC" = 0 ]'
+printf '%s\n' "$good" | jq -c '.records[0].items[0] |= (.file = null | .line = null)' > "$STUB_DIR/nofile.json"
+run check nofile.json
+ok "an entry with no place, as one about the pull request itself, is kept" '[ "$RC" = 0 ]'
+printf '%s\n' "$good" | jq -c '.records[0].items[0].summary = ([range(200) | "x"] | join(""))' > "$STUB_DIR/long.json"
+run check long.json
+ok "a summary of 200 characters is kept" '[ "$RC" = 0 ]'
+
+echo "Wrong invocation of make with entries is refused:"
+new_case
+result a.json 1000 1.00
+refused "--review-id on a run that is no review" make --run Build --result a.json --no-findings --review-id 5
+refused "--review-id of nought" make --run 'PR Review' --result a.json --no-findings --with-notes --review-id 0
+refused "--review-id that is not a number" make --run 'PR Review' --result a.json --no-findings --with-notes --review-id abc
+made nothing --run Build --result a.json --findings "$(detailed "$(f 0 1 0 0 0 1)" "$(it - major tests confirmed open)")"
+ok "entries on a stage that reviews nothing are not kept, and the counts stand as given" \
+  '[ "$(jq -c "[has(\"items\"), .findings]" "$STUB_DIR/nothing")" = "[false,$(fc 0 1 0 0 0 1)]" ]'
+made slip --run Verify --result a.json --findings "$(detailed "$(f 0 2 0 n 0 2)" "$(it - major tests confirmed open)" "$(it - major style confirmed open)")"
+ok "one entry the shape check would refuse costs the record its entries, not its counts" \
+  '[ "$(jq -c "[has(\"items\"), .findings]" "$STUB_DIR/slip")" = "[false,$(fc 0 2 0 n 0 2)]" ]'
+made badround --follow-up 1 --result a.json --with-notes --findings "$(detailed "$(f 0 2 0 n 1 2)" "$(it - major tests confirmed open)" "$(it - major style confirmed open)" | jq -c '. + {settled: [{review: 4242, n: 1, outcome: "fixed"}]}')"
+ok "a round's one refused entry costs it its settlements too, and its counts stand" \
+  '[ "$(jq -c "[has(\"items\"), has(\"settled\"), .findings]" "$STUB_DIR/badround")" = "[false,false,$(fc 0 2 0 n 1 2)]" ]'
+made badsettled --follow-up 1 --result a.json --with-notes --findings "$(detailed "$(f 0 2 0 n 1 2)" "$(it - major tests confirmed open)" | jq -c '. + {settled: [{review: 4242, n: 1, outcome: "bogus"}]}')"
+ok "a round's refused settlement costs it its entries too, and its counts stand" \
+  '[ "$(jq -c "[has(\"items\"), has(\"settled\"), .findings]" "$STUB_DIR/badsettled")" = "[false,false,$(fc 0 2 0 n 1 2)]" ]'
+made lone --run Verify --result a.json --findings "$(detailed "$(f 0 2 0 n 0 2)" "$(it - major tests confirmed open)")"
+ok "entries that are all good are kept" '[ "$(jq -c "[has(\"items\"), .findings.major]" "$STUB_DIR/lone")" = "[true,1]" ]'
+
+echo "A bundle past the dispatch's cap is shipped one record at a time:"
+new_case
+result a.json 1000 1.00
+made r1 --run Build --result a.json --at 2026-12-04T10:00:00Z --no-findings
+made r2 --run Verify --result a.json --at 2026-12-04T11:00:00Z --findings "$(f 0 1 2 n 1 1)"
+made r3 --run Pre-review --result a.json --at 2026-12-04T12:00:00Z --findings "$(f 0 0 0 0 0 0)"
+for r in r1 r2 r3; do jq -c --arg t "$(printf '%025000d' 0)" '.cost.modelUsage[$t] = {}' "$STUB_DIR/$r" > "$STUB_DIR/$r.big"; done
+bundled whole.json --repo o/r 5 r1.big r2.big r3.big
+ok "the bundle is past the cap, as the case needs" '[ "$(jq -c . "$STUB_DIR/whole.json" | wc -c)" -gt 60000 ]'
+run ship FrankRay78/NetPace-stats whole.json
+ok "each record is a dispatch of its own" '[ "$RC" = 0 ] && [ "$(wc -l < "$STUB_DIR/dispatches" | tr -d " ")" = 3 ]'
+dispatches_are_whole() {
+  local pr record all=1
+  while IFS=$'\t' read -r pr record; do
+    [ "$pr" = "pr=5" ] || all=0
+    printf '%s' "${record#record=}" > "$STUB_DIR/one.json"
+    (cd "$STUB_DIR" && bash "$SCRIPT" check one.json >/dev/null 2>&1) || all=0
+    [ "$(jq -r '[.repo, .pr, (.records | length)] | join(" ")' "$STUB_DIR/one.json")" = "o/r 5 1" ] || all=0
+  done < "$STUB_DIR/dispatches"
+  [ "$all" = 1 ]
+}
+ok "each dispatch is a whole bundle for the same pull request, which check keeps" 'dispatches_are_whole'
+ok "and together they are every record, each once" \
+  '[ "$(sed -n "s/.*record=//p" "$STUB_DIR/dispatches" | jq -r ".records[0].id" | sort | paste -sd,)" = "$(jq -r ".records[].id" "$STUB_DIR/whole.json" | sort | paste -sd,)" ]'
+ok "a refused dispatch partway says how many were sent, and sends no more" '
+  rm -f "$STUB_DIR/dispatches"; touch "$STUB_DIR/gh-fail-dispatch-second"
+  run ship FrankRay78/NetPace-stats whole.json
+  rm -f "$STUB_DIR/gh-fail-dispatch-second"
+  [ "$RC" != 0 ] && grep -qF "after 1 of 3 dispatches" <<<"$OUTPUT" && [ "$(wc -l < "$STUB_DIR/dispatches" | tr -d " ")" = 1 ]'
+ok "a bundle that fits is still one dispatch" '
+  rm -f "$STUB_DIR/dispatches"; bundled small.json --repo o/r 5 r1 r2 r3
+  run ship FrankRay78/NetPace-stats small.json; [ "$RC" = 0 ] && [ "$(wc -l < "$STUB_DIR/dispatches" | tr -d " ")" = 1 ]'
+jq -c --arg t "$(printf '%070000d' 0)" '.cost.modelUsage[$t] = {}' "$STUB_DIR/r3" > "$STUB_DIR/r3.huge"
+bundled hopeless.json --repo o/r 5 r1 r2 r3.huge
+rm -f "$STUB_DIR/dispatches" "$STUB_DIR/gh-log"
+run ship FrankRay78/NetPace-stats hopeless.json
+ok "a record too large even without its entries refuses the bundle, and the records before it are not dispatched" \
+  '[ "$RC" != 0 ] && grep -qF "even without its findings" <<<"$OUTPUT" && ! grep -q "^workflow|" "$STUB_DIR/gh-log" 2>/dev/null && [ ! -s "$STUB_DIR/dispatches" ]'
+
+echo "A record too large on its own is shipped without its entries, marked truncated:"
+new_case
+result a.json 1000 1.00
+many=(); for i in $(seq 1 300); do many+=("$(it "$i" major tests confirmed open | jq -c '.summary = ([range(200) | "x"] | join(""))')"); done
+made big --run 'PR Review' --result a.json --at 2026-12-04T14:00:00Z --commit "$SHA" --findings "$(detailed "$(f 0 0 n n n 0)" "${many[@]}")" --with-notes --review-id 77
+made small --run Verify --result a.json --at 2026-12-04T11:00:00Z --findings "$(f 0 1 2 n 1 1)"
+bundled whole.json --repo o/r 5 small big
+ok "the record alone is past the cap, as the case needs" '[ "$(jq -c ".records[1]" "$STUB_DIR/whole.json" | wc -c)" -gt 60000 ]'
+run check whole.json
+ok "though it passes the shape check" '[ "$RC" = 0 ]'
+run ship FrankRay78/NetPace-stats whole.json
+ok "both are shipped, one dispatch each" '[ "$RC" = 0 ] && [ "$(wc -l < "$STUB_DIR/dispatches" | tr -d " ")" = 2 ]'
+sent=$(sed -n '2s/.*record=//p' "$STUB_DIR/dispatches")
+ok "the large one has no entries and says it was truncated" '[ "$(jq -c ".records[0] | [has(\"items\"), .truncated]" <<<"$sent")" = "[false,true]" ]'
+ok "it keeps its identity, cost, counts and review id" \
+  '[ "$(jq -c ".records[0] | [.id, .run, .cost, .findings, .reviewId]" <<<"$sent")" = "$(jq -c ".records[1] | [.id, .run, .cost, .findings, .reviewId]" "$STUB_DIR/whole.json")" ]'
+ok "the small one is shipped whole" '[ "$(sed -n "1s/.*record=//p" "$STUB_DIR/dispatches" | jq -c ".records[0]")" = "$(jq -c ".records[0]" "$STUB_DIR/whole.json")" ]'
+ok "what is shipped passes the shape check" '
+  printf "%s" "$sent" > "$STUB_DIR/sent.json"; (cd "$STUB_DIR" && bash "$SCRIPT" check sent.json >/dev/null 2>&1)'
 
 echo ""
 echo "RESULT: $pass passed, $fail failed"

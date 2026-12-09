@@ -18,8 +18,12 @@
 # commit of the gaffer checkout this script is in, whether the run succeeded or failed and, on a
 # failure, a reason where the stage gave one, the duration, API duration and turns the result
 # message gave, and, for a review round, whether it ran with notes; with --review-from-report a
-# review's record carries the risk tier and human-review level its findings line gives. `close` makes the Closed record, which counts
-# the pull request's lines from GitHub's file list. Records are bundled with the source repository
+# review's record carries the risk tier and human-review level its findings line gives. A findings
+# object may also list the run's findings one by one (`items`) and, for a follow-up round, the
+# outcome it settled on earlier ones (`settled`): the record keeps both when both pass the shape
+# check, and its six counts are then derived from them, never taken from what the run said
+# (docs/chain.md → The record). `close` makes the Closed record, which counts the pull request's
+# lines from GitHub's file list. Records are bundled with the source repository
 # and are what a stats repository keeps (docs/chain.md → The record). `stats-repo` reads the stats
 # repository a source repository's main settings name, and `ship` dispatches a bundle to it
 # (docs/chain.md → Shipping to a stats repository).
@@ -32,6 +36,7 @@
 #                  [--commit <sha>] (--findings <json> | --findings-from-report | --no-findings)
 #                  [--model <model>] [--effort <effort>] [--review-from-report]
 #                  [--outcome succeeded|failed] [--reason <text>] [--with-notes | --without-notes]
+#                  [--review-id <id>]
 #           pr-record.sh close <pull-request-url>
 #           pr-record.sh bundle --repo <owner>/<name> <pr-number> <record-file>...
 #           pr-record.sh check <bundle-file>
@@ -43,7 +48,7 @@ set -euo pipefail
 PR_URL='^https://github\.com/([^/[:space:]]+/[^/[:space:]]+)/pull/([0-9]+)$'
 
 usage() {
-  echo "usage: pr-record.sh make (--run <name> | --follow-up <n>) --result <file> [--at <time>] [--commit <sha>] (--findings <json> | --findings-from-report | --no-findings) [--model <model>] [--effort <effort>] [--review-from-report] [--outcome succeeded|failed] [--reason <text>] [--with-notes | --without-notes]" >&2
+  echo "usage: pr-record.sh make (--run <name> | --follow-up <n>) --result <file> [--at <time>] [--commit <sha>] (--findings <json> | --findings-from-report | --no-findings) [--model <model>] [--effort <effort>] [--review-from-report] [--outcome succeeded|failed] [--reason <text>] [--with-notes | --without-notes] [--review-id <id>]" >&2
   echo "       pr-record.sh close <pull-request-url>" >&2
   echo "       pr-record.sh bundle --repo <owner>/<name> <pr-number> <record-file>..." >&2
   echo "       pr-record.sh check <bundle-file>" >&2
@@ -147,6 +152,7 @@ readable_findings() {
 make_record() {
   local run='' follow_up='' result='' at='' commit='' source='' findings='' report='' round=''
   local model='' effort='' review_from_report=0 review='' outcome=succeeded reason='' notes=''
+  local review_id='' raw='' detail='{}'
   while [ $# -gt 0 ]; do
     case "$1" in
       --run) [ $# -ge 2 ] || refuse "$1 needs a value"; run=$2; shift 2 ;;
@@ -165,6 +171,8 @@ make_record() {
       --outcome) [ $# -ge 2 ] || refuse "$1 needs a value"; outcome=$2; shift 2
         case $outcome in succeeded|failed) ;; *) refuse "--outcome is one of: succeeded failed" ;; esac ;;
       --reason) [ $# -ge 2 ] || refuse "$1 needs a value"; reason=$2; shift 2 ;;
+      --review-id) [ $# -ge 2 ] || refuse "$1 needs a value"; review_id=$2; shift 2
+        [[ $review_id =~ ^[1-9][0-9]{0,17}$ ]] || refuse "--review-id needs a whole number above nought" ;;
       --with-notes|--without-notes)
         [ -z "$notes" ] || refuse "make is told once whether the run had notes"
         notes=${1#--}; shift ;;
@@ -178,8 +186,8 @@ make_record() {
   case $source in
     report)
       report=$(report_line "$result")
-      [ -z "$report" ] || findings=$(readable_findings "$(jq -c .findings <<<"$report")") ;;
-    given) findings=$(readable_findings "$findings") ;;
+      [ -z "$report" ] || { raw=$(jq -c .findings <<<"$report"); findings=$(readable_findings "$raw"); } ;;
+    given) raw=$findings; findings=$(readable_findings "$raw") ;;
     none) findings='{"critical":null,"major":null,"minor":null,"mechanical":null,"fixed":null,"left":null}' ;;
   esac
   [ "$review_from_report" = 0 ] || [ -n "$report" ] || report=$(report_line "$result")
@@ -202,6 +210,18 @@ make_record() {
   else
     [ -z "$notes" ] || refuse "--with-notes and --without-notes are for a PR Review or a follow-up round"
   fi
+  [ -z "$review_id" ] || [ "$run" = 'PR Review' ] || [ -n "$follow_up" ] || refuse "--review-id is for a PR Review or a follow-up round"
+  # The entries are kept only as a whole and only as the shape check would keep them: an entry it
+  # would refuse costs the record all its detail, never its cost or its counts, which then stand
+  # as given.
+  [ -z "$raw" ] || detail=$(jq -c --arg run "$run" "$TITLE_UNSAFE$FINDING_DEFS"'
+    select(type == "object" and ($run | f_reviews_run))
+    | select((has("items") | not) or (.items | f_items))
+    | select(($run | f_round | not) or (has("settled") | not) or (.settled | f_settled))
+    | (if has("items") then {items} else {} end)
+      + (if ($run | f_round) and has("settled") then {settled} else {} end)
+    | if has("items") or has("settled") then . else empty end' <<<"$raw" 2>/dev/null) || detail='{}'
+  [ -n "$detail" ] || detail='{}'
   if [ "$review_from_report" = 1 ]; then
     [ "$run" = 'PR Review' ] || [ -n "$follow_up" ] || refuse "--review-from-report is for a PR Review or a follow-up round"
     # A tier or level the report wrote any other way is left out, as an unreadable count is.
@@ -217,17 +237,28 @@ make_record() {
   [[ $gaffer =~ ^[0-9a-f]{7,64}$ ]] || die "could not read the commit of the gaffer checkout; no record was made."
   jq -n -c --arg id "$id" --arg run "$run" --arg at "$at" --arg commit "$commit" \
     --arg model "$model" --arg effort "$effort" --arg gaffer "$gaffer" --arg outcome "$outcome" \
-    --arg reason "$reason" --arg notes "$notes" --argjson figures "$(run_figures_of "$result")" \
-    --argjson cost "$(cost_of "$result")" --arg findings "$findings" --arg review "$review" "$TITLE_UNSAFE"'
+    --arg reason "$reason" --arg notes "$notes" --arg reviewid "$review_id" \
+    --slurpfile detail_file <(printf '%s' "$detail") --argjson figures "$(run_figures_of "$result")" \
+    --argjson cost "$(cost_of "$result")" --arg findings "$findings" --arg review "$review" "$TITLE_UNSAFE$FINDING_DEFS"'
     def or_null: if . == "" then null else . end;
     def tidy: explode | map(if unsafe then 32 else . end) | implode | gsub("\\A\\s+|\\s+\\z"; "") | .[0:200];
-    {id: $id, run: $run, at: $at, commit: ($commit | or_null), model: ($model | or_null),
+    $detail_file[0] as $detail
+    | {id: $id, run: $run, at: $at, commit: ($commit | or_null), model: ($model | or_null),
      effort: ($effort | or_null), gaffer: $gaffer, outcome: $outcome, cost: $cost}
     + $figures
     + ($reason | tidy | if . == "" then {} else {reason: .} end)
     + (if $notes == "" then {} else {options: {withNotes: ($notes == "with-notes")}} end)
-    + (if $findings == "" then {} else {findings: ($findings | fromjson)} end)
-    + (if $review == "" then {} else {review: ($review | fromjson)} end)'
+    + (if $detail == {} then (if $findings == "" then {} else {findings: ($findings | fromjson)} end)
+       else
+         # With the entries the counts are theirs. One the run gave as not looked for stays so while
+         # no entry contradicts it.
+         f_derived($run; $detail.items // []; $detail.settled // []) as $d
+         | (if $findings == "" then {} else ($findings | fromjson) end) as $given
+         | {findings: ($d | with_entries(.key as $k | if ($given | has($k)) and $given[$k] == null and .value == 0 then .value = null else . end))}
+           + $detail
+       end)
+    + (if $review == "" then {} else {review: ($review | fromjson)} end)
+    + (if $reviewid == "" then {} else {reviewId: ($reviewid | tonumber)} end)'
 }
 
 # A path pattern as a regular expression: `**/` is any number of directories, a trailing `/**`
@@ -267,6 +298,55 @@ main_settings() {
 # C0 and C1 controls, DEL, the line and paragraph separators and the bidirectional overrides.
 TITLE_UNSAFE='def unsafe: . < 32 or (. >= 127 and . <= 159) or . == 8232 or . == 8233
   or (. >= 8234 and . <= 8238) or (. >= 8294 and . <= 8297);'
+
+# The finding entries of a review round, and what the counts derived from them are. Shared by make,
+# which keeps the entries it can read and derives the counts from them, and by the shape check, which
+# holds a stored record to both. Documented in docs/chain.md → The record.
+FINDING_DEFS='
+  def f_only(allowed): type == "object" and ((keys - allowed) == []);
+  def f_pos: type == "number" and . >= 1 and . == floor;
+  def f_text: type == "string" and length >= 1 and length <= 200 and (explode | any(unsafe) | not);
+  def f_path: type == "string" and length <= 300
+    and test("\\A[A-Za-z0-9._@+=,~\\[\\]()-][A-Za-z0-9._@+=,~/\\[\\]() -]*\\z")
+    and (test("(\\A|/)\\.\\.(/|\\z)") | not);
+  def f_item: f_only(["n", "severity", "kind", "file", "line", "summary", "verdict", "outcome", "reason"])
+    and has("severity") and has("kind") and has("summary") and has("verdict")
+    and (.severity | IN("critical", "major", "minor", "mechanical"))
+    and (.kind | IN("correctness", "security", "contracts", "tests", "conventions", "call-chain", "other"))
+    and ((has("n") | not) or (.n | f_pos))
+    and ((has("file") | not) or .file == null or (.file | f_path))
+    and ((has("line") | not) or .line == null or (.line | f_pos))
+    and (.summary | f_text)
+    and (.verdict | IN("confirmed", "rejected", "unverified"))
+    and (if .verdict == "rejected" then (has("outcome") | not) and (has("reason") | not)
+         else has("outcome") and (.outcome | IN("fixed", "left", "no-change-needed", "open"))
+           and (if .outcome == "left"
+                then has("reason") and (.reason | IN("deferred", "out-of-scope", "not-worth-fixing", "unresolved-at-close"))
+                else (has("reason") | not) end)
+         end);
+  def f_items: type == "array" and all(.[]; f_item) and ([.[] | .n? // empty] | length == (unique | length));
+  def f_settled: type == "array" and all(.[]; f_only(["review", "n", "outcome"])
+    and has("review") and has("n") and has("outcome") and (.review | f_pos) and (.n | f_pos)
+    and (.outcome | IN("fixed", "no-change-needed", "open")));
+  def f_reviews_run: IN("Verify", "Pre-review", "PR Review") or startswith("Review ");
+  def f_round: startswith("Review ");
+  # The six counts a run'"'"'s entries give. Only confirmed entries are counted. A PR Review fixes
+  # nothing and leaves every item it counted; a follow-up round fixes the earlier findings it settled
+  # as fixed or no change needed, and leaves those it settled as open and its own confirmed critical
+  # and major ones, never its minor or mechanical notes; any other stage fixes the items it recorded
+  # fixed and leaves the rest.
+  def f_derived($run; $items; $settled):
+    ($items | map(select(.verdict == "confirmed"))) as $c
+    | ({critical: 0, major: 0, minor: 0, mechanical: 0}
+       | with_entries(.key as $k | .value = ([$c[] | select(.severity == $k)] | length)))
+      + (if $run == "PR Review" then {fixed: 0, left: ($c | length)}
+         elif ($run | f_round) then
+           {fixed: ([$settled[] | select(.outcome | IN("fixed", "no-change-needed"))] | length),
+            left: (([$settled[] | select(.outcome == "open")] | length)
+                   + ([$c[] | select(.severity | IN("critical", "major"))] | length))}
+         else {fixed: ([$c[] | select(.outcome == "fixed")] | length), left: ([$c[] | select(.outcome != "fixed")] | length)}
+         end);
+'
 
 # close_record <pull-request-url> — the Closed record of a closed pull request, from GitHub alone.
 # Lines are classed by main's stats.lines, never by the pull request's own copy of the settings.
@@ -334,18 +414,41 @@ stats_repo() {
 # A workflow dispatch's inputs together are capped at about 65,000 characters.
 DISPATCH_LIMIT=60000
 
-# ship <stats-repo> <bundle-file> — dispatch a bundle to the stats repository.
+# ship <stats-repo> <bundle-file> — dispatch a bundle to the stats repository. A bundle past the
+# cap goes as one dispatch per record, each a whole bundle of its own that `check` keeps, so the
+# stats repository reassembles nothing. A record that is past the cap alone goes without its
+# entries, marked truncated, keeping its cost and counts: what a run cost is never lost to what it
+# found. A record still past the cap without them is refused, and nothing is dispatched.
 ship() {
   [ $# -eq 2 ] || refuse "ship needs the stats repository and a bundle"
-  local stats=$1 file=$2 record
+  local stats=$1 file=$2 record chunk i total truncated=0
+  local -a chunks=()
   matches "$stats" "$REPO_REGEX" || refuse "'$stats' is not a repository: <owner>/<name>"
   is_bundle "$file" || die "$file is not a record bundle this script can keep; nothing was shipped."
   record=$(jq -c . "$file")
-  [ "${#record}" -le "$DISPATCH_LIMIT" ] \
-    || die "$file is too large for a workflow dispatch's input (${#record} characters); nothing was shipped."
-  gh workflow run gaffer-record.yml --repo "$stats" -f "pr=$(jq -r .pr "$file")" -f "record=$record" </dev/null >&2 \
-    || die "$stats refused the dispatch of $file; nothing was shipped."
-  say "shipped $(jq '.records | length' "$file") record(s) of $(jq -r '"\(.repo)#\(.pr)"' "$file") to $stats."
+  if [ "${#record}" -le "$DISPATCH_LIMIT" ]; then
+    chunks=("$record")
+  else
+    total=$(jq '.records | length' "$file")
+    for ((i = 0; i < total; i++)); do
+      chunk=$(jq -c --argjson i "$i" '.records |= [.[$i]]' "$file")
+      if [ "${#chunk}" -gt "$DISPATCH_LIMIT" ]; then
+        chunk=$(jq -c '.records[0] |= (del(.items, .settled) | .truncated = true)' <<<"$chunk")
+        truncated=$((truncated + 1))
+      fi
+      [ "${#chunk}" -le "$DISPATCH_LIMIT" ] \
+        || die "$file holds a record too large for a workflow dispatch's input even without its findings (${#chunk} characters); nothing was shipped."
+      jq -e -s "$BUNDLE_SHAPE" <<<"$chunk" >/dev/null 2>&1 || die "$file holds a record that cannot be shipped without its findings; nothing was shipped."
+      chunks+=("$chunk")
+    done
+  fi
+  i=0
+  for chunk in "${chunks[@]}"; do
+    gh workflow run gaffer-record.yml --repo "$stats" -f "pr=$(jq -r .pr "$file")" -f "record=$chunk" </dev/null >&2 \
+      || die "$stats refused the dispatch of $file after $i of ${#chunks[@]} dispatches; the rest were not shipped."
+    i=$((i + 1))
+  done
+  say "shipped $(jq '.records | length' "$file") record(s) of $(jq -r '"\(.repo)#\(.pr)"' "$file") to $stats in ${#chunks[@]} dispatch(es)$([ "$truncated" = 0 ] || echo ", $truncated of them without findings, marked truncated")."
 }
 
 bundle_records() {
@@ -366,7 +469,7 @@ bundle_records() {
 # Whether a file is one bundle of records, with nothing in it but what a record may hold. Strict
 # because a stats repository stores and renders what it is sent: every string value is held to a
 # pattern.
-BUNDLE_SHAPE="$TITLE_UNSAFE"'
+BUNDLE_SHAPE="$TITLE_UNSAFE$FINDING_DEFS"'
   def count: type == "number" and . >= 0 and . == floor;
   def only(allowed): type == "object" and ((keys - allowed) == []);
   def figures(allowed): only(allowed) and all(.[]; type == "number");
@@ -393,6 +496,18 @@ BUNDLE_SHAPE="$TITLE_UNSAFE"'
     and ((has("risk") | not) or (.risk | IN("Low", "Medium", "High")))
     and ((has("humanReview") | not) or (.humanReview | IN("Optional", "Light", "Detailed")));
   def is_review: .run == "PR Review" or (.run | startswith("Review "));
+  # A record with entries, or settlements, has the counts they give: each count is theirs, or null
+  # where nothing counted. A record without entries has the counts its run gave.
+  def detail_ok: . as $r
+    | if (has("items") or has("settled")) | not then true
+      else (.run | f_reviews_run) and has("findings")
+        and ((has("items") | not) or (.items | f_items))
+        and ((has("settled") | not) or ((.run | f_round) and (.settled | f_settled)))
+        and (f_derived($r.run; $r.items // []; $r.settled // []) as $d
+          | all($d | keys[]; . as $k | $r.findings[$k] == $d[$k] or ($r.findings[$k] == null and $d[$k] == 0)))
+      end;
+  def review_id_ok: (has("reviewId") | not) or (is_review and (.reviewId | f_pos));
+  def truncated_ok: (has("truncated") | not) or (.truncated == true and (has("items") | not) and (has("settled") | not));
   def reason: .outcome == "failed" and (.reason | type == "string" and length >= 1 and length <= 200
     and (explode | any(unsafe) | not));
   def figures_ok: . as $r | ["durationMs", "durationApiMs", "turns"]
@@ -404,7 +519,7 @@ BUNDLE_SHAPE="$TITLE_UNSAFE"'
     and (.id | matches("\\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\z"))
     and (.at | time) and (.commit | sha)
     and if .run == "Closed" then only(["id", "run", "at", "commit", "close"]) and (.close | close)
-      else only(["id", "run", "at", "commit", "model", "effort", "gaffer", "outcome", "reason", "durationMs", "durationApiMs", "turns", "options", "cost", "findings", "review"])
+      else only(["id", "run", "at", "commit", "model", "effort", "gaffer", "outcome", "reason", "durationMs", "durationApiMs", "turns", "options", "cost", "findings", "review", "items", "settled", "reviewId", "truncated"])
         and (.run | run_name) and has("model") and has("effort")
         and (.gaffer | type == "string" and sha) and (.outcome | IN("succeeded", "failed"))
         and ((has("reason") | not) or reason)
@@ -414,6 +529,7 @@ BUNDLE_SHAPE="$TITLE_UNSAFE"'
         and (.effort == null or (.effort | IN("low", "medium", "high", "xhigh", "max")))
         and (.cost == null or (.cost | cost)) and counted
         and ((has("review") | not) or (is_review and (.review | review)))
+        and detail_ok and review_id_ok and truncated_ok
       end;
   length == 1 and (.[0] | only(["schema", "repo", "pr", "records"]) and .schema == 2
     and (.pr | count and . > 0)

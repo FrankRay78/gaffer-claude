@@ -12,8 +12,10 @@
 # record delivered twice is stored once and a hand correction to it stands.
 #
 # BUILD. out/costs.csv and out/findings-counts.csv, a row per pull request with a Closed record
-# (docs/chain.md → The columns of the extracts describes every column); out/records.jsonl, every
-# record with its repository and pull request; and out/open.md, the pull requests with records but
+# (docs/chain.md → The columns of the extracts describes every column); out/findings.csv, a row per
+# finding any record lists, its outcome the latest word on it (docs/chain.md → The findings
+# extract); out/records.jsonl, every record with its repository and pull request; and out/open.md,
+# the pull requests with records but
 # no Closed record. Anything under records/ that is not one record in its own file at
 # records/<owner>/<repo>/<pr>/<name>.json, or a record kept twice, fails the build, naming it, and
 # leaves out/ as it was.
@@ -134,6 +136,39 @@ FINDINGS="$CSV_TEXT"'
   | (["Repo", "PR"] + [$stages[] as $s | $counts[] as $c | $s + $c] | join(",")),
   (.[] | [(.repo | q), .pr] + (.findings | add | map(. // "")) | map(tostring) | join(","))'
 
+# One row per finding of every record that lists them, pull request by pull request, in the order
+# the records were made. A finding a review posted is known by its review's id and its number in
+# that review, which is how a later round names it, and the latest settlement of it, by the time of
+# the record that made it, is its outcome. One no round settled stays as the run recorded it. Where
+# the outcome is open and the pull request has a Closed record, it is left, unresolved at close.
+# A settlement reaches the findings of its own repository and pull request only.
+FINDING_ROWS='
+  def outcome_of($settled; $closed):
+    . as {r: $r, i: $i}
+    | ([$settled[] | select(.review == $r.reviewId and .n == $i.n)] | last) as $s
+    | (if $i.verdict == "rejected" then {}
+       elif $s != null then {outcome: $s.outcome}
+       else {outcome: $i.outcome, reason: $i.reason} end)
+    | if .outcome == "open" and $closed then {outcome: "left", reason: "unresolved-at-close"} else . end;
+  group_by([.repo, .pr])
+  | map(. as $recs
+    | any($recs[]; .run == "Closed") as $closed
+    | ([$recs[] | select(.settled != null) | . as $r | $r.settled[] | . + {at: $r.at, id: $r.id}] | sort_by(.at, .id)) as $settled
+    | $recs[] | select(.items != null) | . as $r
+    | .items[] | . as $i
+    | ({r: $r, i: $i} | outcome_of(if $r.reviewId == null or $i.n == null then [] else $settled end; $closed)) as $o
+    | {repo: $r.repo, pr: $r.pr, at: $r.at, id: $r.id, stage: $r.run, commit: $r.commit, model: $r.model,
+       effort: $r.effort, review: $r.reviewId, n: $i.n, severity: $i.severity, kind: $i.kind,
+       file: $i.file, line: $i.line, summary: $i.summary, verdict: $i.verdict,
+       outcome: $o.outcome, reason: $o.reason})
+  | flatten | sort_by(.repo, .pr, .at, .id)'
+
+FINDING_CSV="$CSV_TEXT"'
+  "Repo,PR,Stage,Commit,Model,Effort,Review,N,Severity,Kind,File,Line,Summary,Verdict,Outcome,Reason",
+  (.[] | [(.repo | q), .pr, (.stage | q), (.commit | q), (.model | q), (.effort | q), (.review // ""), (.n // ""),
+      (.severity | q), (.kind | q), (.file | q), (.line // ""), (.summary | q), (.verdict | q), (.outcome | q), (.reason | q)]
+    | map(tostring) | join(","))'
+
 OPEN='
   group_by([.repo, .pr])
   | map(select(all(.[]; .run != "Closed")) | {repo: .[0].repo, pr: .[0].pr, count: length, last: (map(.at) | max)})
@@ -187,6 +222,7 @@ build() {
   jq -s -c "$ROWS" "$tmp/out/records.jsonl" > "$tmp/rows.json"
   jq -r "$CSV" "$tmp/rows.json" > "$tmp/out/costs.csv"
   jq -r "$FINDINGS" "$tmp/rows.json" > "$tmp/out/findings-counts.csv"
+  jq -s -c "$FINDING_ROWS" "$tmp/out/records.jsonl" | jq -r "$FINDING_CSV" > "$tmp/out/findings.csv"
   {
     printf '# Pull requests with records and no Closed record\n\n'
     jq -s -r "$OPEN" "$tmp/out/records.jsonl"

@@ -146,7 +146,7 @@ new_case
 fixture
 run build
 ok "it succeeds and writes the extracts, and no costs.md" \
-  '[ "$RC" = 0 ] && [ "$(cd "$ROOT/out" && ls | paste -sd,)" = "costs.csv,findings-counts.csv,open.md,records.jsonl" ]'
+  '[ "$RC" = 0 ] && [ "$(cd "$ROOT/out" && ls | paste -sd,)" = "costs.csv,findings-counts.csv,findings.csv,open.md,records.jsonl" ]'
 ok "nothing in out/ links to costs.md" '! grep -rqF "costs.md" "$ROOT/out"'
 ok "the header is today's columns, with total tokens and without model and effort" \
   '[ "$(head -1 "$ROOT/out/costs.csv")" = "Repo,PR,Url,Title,Merged,Closed,CodeLines,TestLines,DocsLines,Risk,HumanReview,BuildCost,VerifyCost,RaisePrCost,PreReviewCost,ChainSubtotalCost,ReviewCost,FollowUp1Cost,FollowUp2Cost,ReviewSubtotalCost,RefreshCost,TotalCost,TotalTokensMillions" ]'
@@ -329,7 +329,115 @@ echo "A stats repository with no records builds empty extracts:"
 new_case
 run build
 ok "each CSV has its header and no rows, and nothing is open" \
-  '[ "$RC" = 0 ] && [ "$(wc -l < "$ROOT/out/costs.csv")" = 1 ] && [ "$(wc -l < "$ROOT/out/findings-counts.csv")" = 1 ] && [ ! -s "$ROOT/out/records.jsonl" ] && grep -qF "No pull request has records without a Closed record." "$ROOT/out/open.md" && [ ! -e "$ROOT/out/costs.md" ]'
+  '[ "$RC" = 0 ] && [ "$(wc -l < "$ROOT/out/costs.csv")" = 1 ] && [ "$(wc -l < "$ROOT/out/findings-counts.csv")" = 1 ] && [ "$(head -1 "$ROOT/out/findings.csv" | cut -d, -f1-3)" = "Repo,PR,Stage" ] && [ "$(wc -l < "$ROOT/out/findings.csv")" = 1 ] && [ ! -s "$ROOT/out/records.jsonl" ] && grep -qF "No pull request has records without a Closed record." "$ROOT/out/open.md" && [ ! -e "$ROOT/out/costs.md" ]'
+
+# made <make args…> — a record from pr-record.sh make, on stdout; its cost is not read from a reply.
+made() { (cd "$ROOT" && bash "$HERE/pr-record.sh" make --result none.json "$@" </dev/null); }
+# it <n|-> <severity> <kind> <verdict> [outcome|-] [summary] — one finding entry; `-` leaves a field out.
+it() {
+  jq -n -c --arg n "$1" --arg s "$2" --arg k "$3" --arg v "$4" --arg o "${5--}" --arg m "${6-A claim about the line}" '
+    (if $n == "-" then {} else {n: ($n | tonumber)} end)
+    + {severity: $s, kind: $k, file: "commands/review-pr.md", line: 12, summary: $m, verdict: $v}
+    + (if $o == "-" then {} else {outcome: $o} end)'
+}
+# detailed <counts-json> <settled-json|-> <item-json>… — a findings object holding those counts, settlements and entries.
+detailed() {
+  local c=$1 s=$2; shift 2
+  printf '%s\n' "$@" | jq -s -c --argjson c "$c" --arg s "$s" '$c + {items: .} + (if $s == "-" then {} else {settled: ($s | fromjson)} end)'
+}
+# fcells <extract-column…> — the findings.csv cells of each row of o/r#5, one row to a line.
+fcells() { cells findings.csv "${REPO:-o/r}" "${PRN:-5}" "$@"; }
+SHA=0123456789abcdef0123456789abcdef01234567
+
+# SCENARIO: noise is visible
+echo "findings.csv has one row per finding:"
+new_case
+bundle o/r 5 "$(made --run 'PR Review' --at 2026-12-04T14:00:00Z --commit "$SHA" --model claude-opus-5-5 --effort high --with-notes --review-id 900 \
+  --findings "$(detailed '{"critical":0,"major":0,"minor":0,"mechanical":null,"fixed":null,"left":0}' - \
+    "$(it 1 critical correctness confirmed open 'Null path is not handled')" "$(it 2 major tests confirmed open 'Test checks mechanism')" \
+    "$(it 3 minor conventions confirmed open 'Comment restates the code')" \
+    "$(it - major security rejected - 'Input is not escaped')" "$(it - minor other rejected - 'Name is odd')")")"
+run store bundle.json
+run build
+ok "the build succeeds and findings.csv is among the extracts" '[ "$RC" = 0 ] && [ "$(cd "$ROOT/out" && ls | paste -sd,)" = "costs.csv,findings-counts.csv,findings.csv,open.md,records.jsonl" ]'
+ok "its header names the columns" \
+  '[ "$(head -1 "$ROOT/out/findings.csv")" = "Repo,PR,Stage,Commit,Model,Effort,Review,N,Severity,Kind,File,Line,Summary,Verdict,Outcome,Reason" ]'
+ok "five rows come from the run, whatever their verdict" '[ "$(fcells Stage | sort | uniq -c | tr -s " ")" = " 5 \"PR Review\"" ]'
+ok "two of them are rejected" '[ "$(fcells Verdict | grep -c rejected)" = 2 ]'
+ok "every row has its kind and summary" '[ "$(fcells Kind Summary | grep -c "\"\"")" = 0 ] && [ "$(fcells Kind | sort | paste -sd,)" = "\"conventions\",\"correctness\",\"other\",\"security\",\"tests\"" ]'
+ok "a row carries its pull request, the commit reviewed, model, effort, severity, place and review" \
+  '[ "$(fcells Commit Model Effort Review N Severity File Line | head -1)" = "\"$SHA\"/\"claude-opus-5-5\"/\"high\"/900/1/\"critical\"/\"commands/review-pr.md\"/12" ]'
+ok "a rejected finding has no outcome" '[ "$(fcells Verdict Outcome | grep rejected | sort -u)" = "\"rejected\"/\"\"" ]'
+ok "a confirmed finding no round has settled is open while the pull request is" '[ "$(fcells Verdict Outcome | grep confirmed | sort -u)" = "\"confirmed\"/\"open\"" ]'
+
+# SCENARIO: a later round settles an outcome
+echo "A later round's record settles an earlier finding's outcome, and the earlier record stays as it was:"
+new_case
+bundle o/r 5 "$(made --run 'PR Review' --at 2026-12-04T14:00:00Z --commit "$SHA" --with-notes --review-id 900 --findings "$(detailed "$(findings 0 1 0 n n 1)" - \
+  "$(it 1 major tests confirmed open 'Test checks mechanism')")")"
+run store bundle.json
+before=$(cat "$ROOT"/records/o/r/5/*pr-review*.json)
+bundle o/r 5 "$(made --follow-up 1 --at 2026-12-05T10:00:00Z --commit "$SHA" --with-notes --review-id 901 --findings "$(detailed "$(findings 0 1 0 n 0 1)" \
+  '[{"review":900,"n":1,"outcome":"fixed"}]' "$(it 2 major tests confirmed open 'A new claim')")")"
+run store bundle.json
+run build
+ok "the finding shows as fixed" '[ "$RC" = 0 ] && [ "$(fcells Review N Stage Outcome | grep "^900/1/")" = "900/1/\"PR Review\"/\"fixed\"" ]'
+ok "the new finding the round raised is open" '[ "$(fcells Review N Stage Outcome | grep "^901/2/")" = "901/2/\"Review 1\"/\"open\"" ]'
+ok "the earlier review's own record is the file it was" '[ "$(cat "$ROOT"/records/o/r/5/*pr-review*.json)" = "$before" ]'
+bundle o/r 5 "$(made --follow-up 2 --at 2026-12-06T10:00:00Z --commit "$SHA" --with-notes --review-id 902 --findings "$(detailed "$(findings 0 0 0 n 0 2)" \
+  '[{"review":900,"n":1,"outcome":"open"},{"review":901,"n":2,"outcome":"open"}]')")"
+run store bundle.json
+run build
+ok "where several rounds speak to one finding, the latest wins" '[ "$(fcells Review N Outcome | grep "^900/1/")" = "900/1/\"open\"" ]'
+bundle o/r 5 "$(made --follow-up 3 --at 2026-12-04T09:00:00Z --commit "$SHA" --with-notes --review-id 903 --findings "$(detailed "$(findings 0 0 0 n 1 0)" '[{"review":900,"n":1,"outcome":"no-change-needed"}]')")"
+run store bundle.json
+run build
+ok "the latest by time, not by the order the records arrived in" '[ "$(fcells Review N Outcome | grep "^900/1/")" = "900/1/\"open\"" ]'
+bundle o/r 5 "$(closed 2026-12-07T09:00:00Z true 'Done' 1 0 0 0 0 0)"
+run store bundle.json
+run build
+ok "once the pull request has its Closed record, a finding still open is left, unresolved at close" \
+  '[ "$(fcells Review N Outcome Reason | grep "^900/1/")" = "900/1/\"left\"/\"unresolved-at-close\"" ]'
+ok "and a finding a round fixed stays fixed" '
+  new_case; bundle o/r 5 "$(made --run "PR Review" --at 2026-12-04T14:00:00Z --with-notes --review-id 900 --findings "$(detailed "$(findings 0 1 0 n n 1)" - "$(it 1 major tests confirmed open)")")" \
+    "$(made --follow-up 1 --at 2026-12-05T10:00:00Z --with-notes --review-id 901 --findings "$(detailed "$(findings 0 0 0 n 1 0)" "[{\"review\":900,\"n\":1,\"outcome\":\"fixed\"}]")")" \
+    "$(closed 2026-12-07T09:00:00Z true Done 1 0 0 0 0 0)"
+  run store bundle.json; run build; [ "$(fcells Outcome Reason)" = "\"fixed\"/\"\"" ]'
+
+echo "A settlement reaches the finding of its own pull request and repository only:"
+new_case
+bundle o/r 5 "$(made --run 'PR Review' --at 2026-12-04T14:00:00Z --with-notes --review-id 900 --findings "$(detailed "$(findings 0 1 0 n n 1)" - "$(it 1 major tests confirmed open)")")" \
+  "$(made --follow-up 1 --at 2026-12-05T10:00:00Z --with-notes --review-id 901 --findings "$(detailed "$(findings 0 0 0 n 1 0)" '[{"review":900,"n":1,"outcome":"fixed"}]')")"
+run store bundle.json
+bundle p/s 5 "$(made --run 'PR Review' --at 2026-12-04T14:00:00Z --with-notes --review-id 900 --findings "$(detailed "$(findings 0 1 0 n n 1)" - "$(it 1 major tests confirmed open)")")"
+run store bundle.json
+bundle o/r 6 "$(made --run 'PR Review' --at 2026-12-04T14:00:00Z --with-notes --review-id 900 --findings "$(detailed "$(findings 0 1 0 n n 1)" - "$(it 1 major tests confirmed open)")")"
+run store bundle.json
+run build
+ok "the same review id and number in another repository, or another pull request, stays open" \
+  '[ "$(REPO=p/s fcells Outcome)" = "\"open\"" ] && [ "$(PRN=6 fcells Outcome)" = "\"open\"" ] && [ "$(fcells Outcome | head -1)" = "\"fixed\"" ]'
+
+echo "findings.csv shows each stage's own outcomes and guards its text:"
+new_case
+bundle o/r 5 "$(made --run Pre-review --at 2026-12-04T14:00:00Z --commit "$SHA" --findings "$(detailed "$(findings 0 0 0 0 0 0)" - \
+    "$(it - major tests confirmed fixed)" "$(jq -c '.outcome = "left" | .reason = "deferred" | .verdict = "unverified"' <<<"$(it - minor tests confirmed)")" \
+    "$(jq -c '.summary = "=HYPERLINK(\"x\") | \"quoted\""' <<<"$(it - minor tests confirmed no-change-needed)")")")" \
+  "$(made --run 'PR Review' --at 2026-12-04T15:00:00Z --with-notes --review-id 5 --no-findings 2>/dev/null)" 2>/dev/null
+run store bundle.json
+run build
+ok "a stage that settles its own findings shows them as recorded" \
+  '[ "$RC" = 0 ] && [ "$(fcells Stage Verdict Outcome Reason | sort | paste -sd" ")" = "\"Pre-review\"/\"confirmed\"/\"fixed\"/\"\" \"Pre-review\"/\"confirmed\"/\"no-change-needed\"/\"\" \"Pre-review\"/\"unverified\"/\"left\"/\"deferred\"" ]'
+ok "a summary a spreadsheet would read as a formula is opened with a quote mark, and quotes are doubled" \
+  '[ "$(fcells Summary | grep HYPERLINK)" = "\"'"'"'=HYPERLINK(\"\"x\"\") | \"\"quoted\"\"\"" ]'
+ok "a review record with no entries adds no rows to the pre-review's" '[ "$(fcells Stage | wc -l | tr -d " ")" = 3 ]'
+
+echo "A record shipped truncated is still a run, and has no rows:"
+new_case
+bundle o/r 5 "$(made --run Verify --at 2026-12-04T14:00:00Z --findings "$(findings 0 1 0 n 1 0)" | jq -c '.truncated = true')"
+run store bundle.json
+run build
+ok "its counts stay in findings-counts.csv and it has no finding rows" \
+  '[ "$RC" = 0 ] && [ "$(wc -l < "$ROOT/out/findings.csv" | tr -d " ")" = 1 ] && [ "$(jq -r .truncated "$ROOT/out/records.jsonl")" = true ]'
 
 echo "Wrong invocation is refused:"
 new_case
