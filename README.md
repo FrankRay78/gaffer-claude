@@ -38,6 +38,7 @@ Commands are typed as `/gaffer:<name>`. Each command's prompt under [`commands/`
 | `review-followup` | A later round on a reviewed PR: evaluates replies, verifies fixes, re-reviews only the new diff. Caps at three rounds. | Yes |
 | `refresh-pr` | Brings one open pull request that conflicts with `main` level with it: resolves inside the conflict markers only, runs the suite and commits the merge. Pushes nothing; `chain/refresh-pr.sh` starts it, only on a conflict, then pushes and comments from a step that holds the credential. | Yes, given a PR number |
 | `review-slop` | Reviews a branch diff for AI-generated slop and emits a cleaned diff. | No prompts, no side effects |
+| `stats-pr-summary` | Reads the stats repository `stats.repo` names and prints everything it has recorded for one pull request — each run's cost, time, outcome, findings counts and findings, then the totals. Only of use once `stats.repo` is set. | No prompts; reads only, writes nothing |
 | `audit-codebase` | Whole-tree audit across five lenses, every finding challenged before it is reported, raised as one issue. | Once given a `<since-ref>` |
 | `audit-deadcode` | Dead-code audit from the real entry points, producing `DEADCODE.md`. | No prompts, no side effects |
 | `capture-learnings` | Mines a session and a branch for durable learnings and applies the approved ones. | No — you pick candidates |
