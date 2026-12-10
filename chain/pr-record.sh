@@ -3,8 +3,8 @@
 # pr-record.sh — make the record of a run or of a pull request's close, and ship records to the
 # stats repository a source repository names.
 #
-# A RECORD is one run's name, time, reviewed commit, the gaffer commit that ran it, configured model
-# and effort, duration and turns, how it ended, cost and findings counts, or a closed pull
+# A RECORD is one run's name, time, reviewed commit, the gaffer commit that ran it, the model it ran
+# on and its effort, duration and turns, how it ended, cost and findings counts, or a closed pull
 # request's Closed record. chain.sh makes one per stage, and a
 # repository's workflows one per posted review round, per refresh agent session and per close. A
 # record never holds report text. The chain's Raise PR record also carries the pull request's title.
@@ -14,10 +14,12 @@
 # that could not be read.
 #
 # SCHEMA 2, the one schema. Every record has an id (a version 4 UUID, made here and never
-# changed); a run's record has the stage's configured model and effort, null where not given, the
-# commit of the gaffer checkout this script is in, whether the run succeeded or failed and, on a
-# failure, a reason where the stage gave one, the duration, API duration and turns the result
-# message gave, and, for a review round, whether it ran with notes; with --review-from-report a
+# changed); a run's record has the model the run's own session ran on, as the opening init message
+# of its reply names it, or `--model` where the reply holds none, and the effort as `--effort` gives
+# it, neither ever null, the commit of the gaffer checkout this script is in, whether the run
+# succeeded or failed and, on a failure, a reason where the stage gave one, the duration, API
+# duration and turns the result message gave, and, for a review round, whether it ran with notes;
+# with --review-from-report a
 # review's record carries the risk tier and human-review level its findings line gives. A findings
 # object may also list the run's findings one by one (`items`) and, for a follow-up round, the
 # outcome it settled on earlier ones (`settled`): the record keeps both when both pass the shape
@@ -34,7 +36,7 @@
 #
 #   Usage:  pr-record.sh make (--run <name> | --follow-up <n>) --result <file> [--at <time>]
 #                  [--commit <sha>] (--findings <json> | --findings-from-report | --no-findings)
-#                  [--model <model>] [--effort <effort>] [--review-from-report]
+#                  --model <model> --effort <effort> [--review-from-report]
 #                  [--outcome succeeded|failed] [--reason <text>] [--with-notes | --without-notes]
 #                  [--review-id <id>] [--title <title>]
 #           pr-record.sh close <pull-request-url>
@@ -48,7 +50,7 @@ set -euo pipefail
 PR_URL='^https://github\.com/([^/[:space:]]+/[^/[:space:]]+)/pull/([0-9]+)$'
 
 usage() {
-  echo "usage: pr-record.sh make (--run <name> | --follow-up <n>) --result <file> [--at <time>] [--commit <sha>] (--findings <json> | --findings-from-report | --no-findings) [--model <model>] [--effort <effort>] [--review-from-report] [--outcome succeeded|failed] [--reason <text>] [--with-notes | --without-notes] [--review-id <id>] [--title <title>]" >&2
+  echo "usage: pr-record.sh make (--run <name> | --follow-up <n>) --result <file> [--at <time>] [--commit <sha>] (--findings <json> | --findings-from-report | --no-findings) --model <model> --effort <effort> [--review-from-report] [--outcome succeeded|failed] [--reason <text>] [--with-notes | --without-notes] [--review-id <id>] [--title <title>]" >&2
   echo "       pr-record.sh close <pull-request-url>" >&2
   echo "       pr-record.sh bundle --repo <owner>/<name> <pr-number> <record-file>..." >&2
   echo "       pr-record.sh check <bundle-file>" >&2
@@ -77,14 +79,26 @@ new_id() {
   printf '%s-%s-4%s-%x%s-%s\n' "${h:0:8}" "${h:8:4}" "${h:13:3}" $(( (16#${h:16:1} & 3) | 8 )) "${h:17:3}" "${h:20:12}"
 }
 
-# The last result message in a claude result file, or null: one result object
-# (`claude -p --output-format json`), or a run's whole message list ending in one (the
-# claude-code-action execution file), bare, under `messages`, or one document per line.
-RESULT_MESSAGE='
+# The messages of a claude result file: one result object (`claude -p --output-format json`), or a
+# run's whole message list (`--verbose`, or the claude-code-action execution file), bare, under
+# `messages`, or one document per line.
+MESSAGES='
   [ .[] | if type == "array" then .[]
     elif (type == "object") and ((.messages | type) == "array") then .messages[]
-    else . end ]
+    else . end ]'
+# The last result message among them, or null.
+RESULT_MESSAGE="$MESSAGES"'
   | map(select((type == "object") and (.type == "result"))) | last'
+
+# model_of <result-file> — the model the run's own session ran on, as the init message that opens it
+# names it, or nothing where the file holds none a record can carry. Never read from the cost's
+# modelUsage, which holds the subagents' models too.
+model_of() {
+  [ -f "$1" ] && [ -r "$1" ] || return 0
+  jq -s -r --arg p "$MODEL_REGEX" "$MESSAGES"'
+    | map(select((type == "object") and (.type == "system") and (.subtype == "init"))) | first
+    | .model | strings | select(test($p))' "$1" 2>/dev/null || true
+}
 
 # cost_of <result-file> — the fields a cost is read from, as a result object, and nothing else of
 # the reply. A file that cannot be read gives an object with no figures, which reads as unknown.
@@ -232,6 +246,13 @@ make_record() {
       + (if .humanReview | IN("Optional", "Light", "Detailed") then {humanReview} else {} end)
       | select(length > 0)' <<<"$report")
   fi
+  # Asked for last, so that a call wrong in another way is told of that.
+  [ -n "$model" ] || refuse "make needs --model"
+  [ -n "$effort" ] || refuse "make needs --effort"
+  local ran
+  ran=$(model_of "$result")
+  [ -z "$ran" ] || model=$ran
+
   local id gaffer
   id=$(new_id)
   [[ $id =~ $ID_PATTERN ]] || die "could not make a record id; no record was made."
@@ -245,8 +266,8 @@ make_record() {
     def or_null: if . == "" then null else . end;
     def tidy: explode | map(if unsafe then 32 else . end) | implode | gsub("\\A\\s+|\\s+\\z"; "") | .[0:200];
     $detail_file[0] as $detail
-    | {id: $id, run: $run, at: $at, commit: ($commit | or_null), model: ($model | or_null),
-     effort: ($effort | or_null), gaffer: $gaffer, outcome: $outcome, cost: $cost}
+    | {id: $id, run: $run, at: $at, commit: ($commit | or_null), model: $model,
+     effort: $effort, gaffer: $gaffer, outcome: $outcome, cost: $cost}
     + $figures
     + ($reason | tidy | if . == "" then {} else {reason: .} end)
     + (if $notes == "" then {} else {options: {withNotes: ($notes == "with-notes")}} end)
@@ -526,13 +547,13 @@ BUNDLE_SHAPE="$TITLE_UNSAFE$FINDING_DEFS"'
     and (.at | time) and (.commit | sha)
     and if .run == "Closed" then only(["id", "run", "at", "commit", "close"]) and (.close | close)
       else only(["id", "run", "at", "commit", "model", "effort", "gaffer", "outcome", "reason", "durationMs", "durationApiMs", "turns", "options", "cost", "findings", "review", "items", "settled", "reviewId", "truncated", "title"])
-        and (.run | run_name) and has("model") and has("effort")
+        and (.run | run_name)
         and (.gaffer | type == "string" and sha) and (.outcome | IN("succeeded", "failed"))
         and ((has("reason") | not) or reason)
         and figures_ok
         and options
-        and (.model == null or (.model | matches("\\A[A-Za-z0-9][A-Za-z0-9._:@/\\[\\]-]{0,99}\\z")))
-        and (.effort == null or (.effort | IN("low", "medium", "high", "xhigh", "max")))
+        and (.model | matches("\\A[A-Za-z0-9][A-Za-z0-9._:@/\\[\\]-]{0,99}\\z"))
+        and (.effort | IN("low", "medium", "high", "xhigh", "max"))
         and (.cost == null or (.cost | cost)) and counted
         and ((has("review") | not) or (is_review and (.review | review)))
         and detail_ok and review_id_ok and truncated_ok

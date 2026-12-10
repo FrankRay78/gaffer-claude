@@ -72,8 +72,15 @@ new_case() {
   RC=0; OUTPUT=
 }
 
-# run <args…> — one run of the script. Sets OUTPUT (stdout and stderr) and RC.
-run() { OUTPUT="$(cd "$STUB_DIR" && PATH="$SB/bin:$PATH" bash "$SCRIPT" "$@" </dev/null 2>&1)"; RC=$?; }
+# Every record names a model and an effort, so run and made give each make these; a case's own,
+# coming later, wins. bare_run gives make nothing it was not handed.
+NAMED=(--model m-given --effort low)
+# bare_run <args…> — one run of the script. Sets OUTPUT (stdout and stderr) and RC.
+bare_run() { OUTPUT="$(cd "$STUB_DIR" && PATH="$SB/bin:$PATH" bash "$SCRIPT" "$@" </dev/null 2>&1)"; RC=$?; }
+run() {
+  if [ "$1" = make ]; then shift; set -- make "${NAMED[@]}" "$@"; fi
+  bare_run "$@"
+}
 
 # result <file> <tokens> <usd> [report] — a `claude -p --output-format json` reply.
 result() {
@@ -100,7 +107,7 @@ line() { printf '{"findings": %s}' "$(f "$@")"; }
 # made <name> <make args…> — one record, written to <name> in the case directory.
 made() {
   local name=$1; shift
-  (cd "$STUB_DIR" && bash "$SCRIPT" make "$@" </dev/null > "$name")
+  (cd "$STUB_DIR" && bash "$SCRIPT" make "${NAMED[@]}" "$@" </dev/null > "$name")
 }
 # bundled <name> <bundle args…> — one bundle, written to <name> in the case directory.
 bundled() {
@@ -248,21 +255,21 @@ run check b.json
 ok "it passes the shape check" '[ "$RC" = 0 ]'
 ok "and every count is not looked for, since it reviews nothing" '[ "$(jq -c "[.findings[]] | unique" "$STUB_DIR/rf")" = "[null]" ]'
 
-echo "A record made with none of the run options is still schema 2:"
+echo "A record made with only the options every run needs is schema 2:"
 new_case
 result a.json 1000 1.00
 made rec --run Verify --result a.json --at 2026-12-04T11:00:00Z --commit "$SHA" --findings "$(f 0 1 2 n 1 1)"
 OUTPUT=$(cat "$STUB_DIR/rec")
 ok "it holds an id, the run, time, commit, cost and findings, a model and effort, the gaffer commit, and how it ended" \
   '[ "$(jq -c "keys" <<<"$OUTPUT")" = "[\"at\",\"commit\",\"cost\",\"effort\",\"findings\",\"gaffer\",\"id\",\"model\",\"outcome\",\"run\"]" ]'
-ok "its model and effort are null, and it succeeded" '[ "$(jq -c "[.model, .effort, .outcome]" <<<"$OUTPUT")" = "[null,null,\"succeeded\"]" ]'
+ok "its model and effort are those given, and it succeeded" '[ "$(jq -c "[.model, .effort, .outcome]" <<<"$OUTPUT")" = "[\"m-given\",\"low\",\"succeeded\"]" ]'
 ok "its id is a version 4 UUID" '[[ $(jq -r .id <<<"$OUTPUT") =~ $UUID4 ]]'
 bundled b.json --repo o/r 5 rec
 ok "it bundles as schema 2, naming the repository" '[ "$(jq -c "[.schema, .repo, .pr]" "$STUB_DIR/b.json")" = "[2,\"o/r\",5]" ]'
 run check b.json
 ok "which passes the shape check" '[ "$RC" = 0 ]'
 
-echo "A record carries an id, and the configured model and effort:"
+echo "A record carries an id, a model and an effort:"
 new_case
 result a.json 1000 1.00
 made rec --run Verify --result a.json --at 2026-12-04T11:00:00Z --commit "$SHA" --findings "$(f 0 1 2 n 1 1)" --model claude-opus-5-5 --effort high
@@ -272,14 +279,70 @@ ok "its id is a version 4 UUID" '[[ $(jq -r .id <<<"$OUTPUT") =~ $UUID4 ]]'
 ok "and it still holds the run, time, commit, cost and findings" '[ "$(jq -c "[.run, .at, .commit, .findings.minor, (.cost.total_cost_usd == 1)]" <<<"$OUTPUT")" = "[\"Verify\",\"2026-12-04T11:00:00Z\",\"$SHA\",2,true]" ]'
 made rec2 --run Verify --result a.json --at 2026-12-04T11:00:00Z --commit "$SHA" --findings "$(f 0 1 2 n 1 1)" --model claude-opus-5-5 --effort high
 ok "two records made alike have different ids" '[ "$(jq -r .id "$STUB_DIR/rec")" != "$(jq -r .id "$STUB_DIR/rec2")" ]'
-made only_model --run Build --result a.json --no-findings --model claude-sonnet-5-5
-ok "an effort not given is recorded as null" '[ "$(jq -c "[.model, .effort]" "$STUB_DIR/only_model")" = "[\"claude-sonnet-5-5\",null]" ]'
-made only_effort --run Build --result a.json --no-findings --effort low
-ok "and a model not given is recorded as null" '[ "$(jq -c "[.model, .effort]" "$STUB_DIR/only_effort")" = "[null,\"low\"]" ] && [[ $(jq -r .id "$STUB_DIR/only_effort") =~ $UUID4 ]]'
-bundled b.json --repo FrankRay78/NetPace 5 rec only_model only_effort
-ok "bundled, it is a schema 2 bundle naming the repository and the pull request" '[ "$(jq -c "[.schema, .repo, .pr, (.records | length)]" "$STUB_DIR/b.json")" = "[2,\"FrankRay78/NetPace\",5,3]" ]'
+bundled b.json --repo FrankRay78/NetPace 5 rec rec2
+ok "bundled, it is a schema 2 bundle naming the repository and the pull request" '[ "$(jq -c "[.schema, .repo, .pr, (.records | length)]" "$STUB_DIR/b.json")" = "[2,\"FrankRay78/NetPace\",5,2]" ]'
 run check b.json
 ok "which passes the shape check" '[ "$RC" = 0 ]'
+
+# session <file> <model> — a `claude -p --output-format json --verbose` reply: the whole session, its
+# own messages on <model>, a subagent's on claude-haiku-5-5, and the cost holding both.
+session() {
+  jq -n --arg m "$2" '[{type: "system", subtype: "hook_response"},
+    {type: "system", subtype: "init", model: $m, cwd: "/SECRET"},
+    {type: "assistant", message: {model: $m}},
+    {type: "assistant", parent_tool_use_id: "t", message: {model: "claude-haiku-5-5"}},
+    {type: "result", subtype: "success", result: "done", total_cost_usd: 1,
+     modelUsage: {"claude-haiku-5-5": {costUSD: 0.9}, ($m): {costUSD: 0.1}}}]' > "$STUB_DIR/$1"
+}
+model_in() { jq -r .model "$STUB_DIR/$1"; }
+
+# SCENARIO: The record names the pinned model that ran
+echo "The record names the pinned model that ran:"
+new_case
+session s.json claude-sonnet-5-5
+made rec --run Verify --result s.json --no-findings --model sonnet --effort high
+ok "the record names the model the run's own session ran on, and the effort as passed" \
+  '[ "$(jq -c "[.model, .effort]" "$STUB_DIR/rec")" = "[\"claude-sonnet-5-5\",\"high\"]" ]'
+ok "the subagent's model appears only in the cost's modelUsage" \
+  '[ "$(jq -c "del(.cost.modelUsage) | [.. | strings | select(contains(\"haiku\"))]" "$STUB_DIR/rec")" = "[]" ] && [ "$(jq -c ".cost.modelUsage | has(\"claude-haiku-5-5\")" "$STUB_DIR/rec")" = true ]'
+ok "and nothing else of the session is in it" '! grep -qE "SECRET|hook_response" "$STUB_DIR/rec"'
+jq '{messages: .}' "$STUB_DIR/s.json" > "$STUB_DIR/wrapped.json"
+jq -c '.[]' "$STUB_DIR/s.json" > "$STUB_DIR/lines.json"
+made wrapped --run Verify --result wrapped.json --no-findings --model sonnet
+made lines --run Verify --result lines.json --no-findings --model sonnet
+ok "the same from a session under messages, or one message per line" '[ "$(model_in wrapped) $(model_in lines)" = "claude-sonnet-5-5 claude-sonnet-5-5" ]'
+jq '. + [{type: "system", subtype: "init", model: "claude-later"}]' "$STUB_DIR/s.json" > "$STUB_DIR/twice.json"
+made twice --run Verify --result twice.json --no-findings --model sonnet
+ok "a session that opens more than once names the model it first opened on" '[ "$(model_in twice)" = claude-sonnet-5-5 ]'
+bundled b.json --repo o/r 5 rec wrapped lines twice
+run check b.json
+ok "they pass the shape check" '[ "$RC" = 0 ]'
+
+# SCENARIO: A call without a model or an effort is refused
+echo "A call without a model or an effort is refused:"
+new_case
+session s.json claude-sonnet-5-5
+bare_run make --run Verify --result s.json --no-findings --effort high
+ok "no --model: no record, non-zero, naming the flag" '[ "$RC" != 0 ] && grep -q "^pr-record: .*needs --model" <<<"$OUTPUT" && ! grep -q "^{" <<<"$OUTPUT"'
+bare_run make --run Verify --result s.json --no-findings --model sonnet
+ok "no --effort: no record, non-zero, naming the flag" '[ "$RC" != 0 ] && grep -q "^pr-record: .*needs --effort" <<<"$OUTPUT" && ! grep -q "^{" <<<"$OUTPUT"'
+
+# SCENARIO: A run with nothing readable keeps the model as passed
+echo "A run with nothing readable keeps the model as passed:"
+new_case
+printf 'killed mid-reply [{"type": "sys\n' > "$STUB_DIR/cut.json"
+result alone.json 10 0.10
+session odd.json 'not | a model'
+for file in missing cut alone odd; do
+  made "$file" --run Verify --result "$file.json" --no-findings --model sonnet --effort high
+done
+ok "a missing result file: the model and effort as passed" '[ "$(jq -c "[.model, .effort]" "$STUB_DIR/missing")" = "[\"sonnet\",\"high\"]" ]'
+ok "and so for one that cannot be read" '[ "$(model_in cut)" = sonnet ]'
+ok "a reply that shows no model of its session keeps it too, whatever modelUsage names" '[ "$(model_in alone)" = sonnet ]'
+ok "and one naming a model no record can hold" '[ "$(model_in odd)" = sonnet ]'
+bundled b.json --repo o/r 5 missing cut alone odd
+run check b.json
+ok "they pass the shape check" '[ "$RC" = 0 ]'
 
 echo "A review record carries the review's risk tier and human-review level from its report:"
 new_case
@@ -331,7 +394,7 @@ echo "A script outside any git checkout makes no record:"
 new_case
 result a.json 1000 1.00
 mkdir "$STUB_DIR/copy" && cp "$SCRIPT" "$STUB_DIR/copy/pr-record.sh"
-OUTPUT="$(cd "$STUB_DIR" && bash copy/pr-record.sh make --run Verify --result a.json --no-findings </dev/null 2>"$STUB_DIR/err")"; RC=$?
+OUTPUT="$(cd "$STUB_DIR" && bash copy/pr-record.sh make "${NAMED[@]}" --run Verify --result a.json --no-findings </dev/null 2>"$STUB_DIR/err")"; RC=$?
 ok "make refuses, naming the gaffer checkout, and prints no record" '[ "$RC" != 0 ] && [ -z "$OUTPUT" ] && grep -q "gaffer checkout" "$STUB_DIR/err"'
 
 echo "A record says whether the run succeeded or failed, and why:"
@@ -418,6 +481,8 @@ refuses "an id that is not a UUID" '.records[0].id = "1234"'
 refuses "a record with no id" '.records[0] |= del(.id)'
 refuses "a record with no model key" '.records[0] |= del(.model)'
 refuses "a record with no effort key" '.records[0] |= del(.effort)'
+refuses "a record whose model is null" '.records[0].model = null'
+refuses "a record whose effort is null" '.records[0].effort = null'
 refuses "a model carrying Markdown" '.records[0].model = "a | b"'
 refuses "an effort that is not one" '.records[0].effort = "extreme"'
 refuses "a variant of any value" '.records[0].variant = "control"'

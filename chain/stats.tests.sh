@@ -37,9 +37,9 @@ next_id() {
 # stdout. Its findings are those given, or none at all where `-` is.
 rec() {
   jq -n -c --arg id "$(next_id)" --arg run "$1" --arg at "$2" --arg usd "$3" \
-    --arg model "${4-}" --arg effort "${5-}" --arg review "${6-}" --arg findings "${7-}" '
+    --arg model "${4-m}" --arg effort "${5-high}" --arg review "${6-}" --arg findings "${7-}" '
     {id: $id, run: $run, at: $at, commit: null,
-     model: (if $model == "" then null else $model end), effort: (if $effort == "" then null else $effort end),
+     model: $model, effort: $effort,
      gaffer: "89abcdef0123456789abcdef0123456789abcdef", outcome: "succeeded",
      cost: (if $usd == "-" then {type: "result"} else {type: "result", total_cost_usd: ($usd | tonumber)} end)}
     + (if $findings == "" then {findings: {critical: 0, major: 0, minor: null, mechanical: null, fixed: null, left: 0}}
@@ -213,6 +213,10 @@ ok "and so does one that is not JSON" '[ "$RC" != 0 ] && grep -qF "broken.json" 
 rm "$ROOT/records/o/r/7/broken.json"
 one=$(cd "$ROOT" && ls records/o/r/7/*.json | head -1)
 refused_build() { names=$2; run build; ok "$1 fails the build, naming it, and out/ is left as it was" '[ "$RC" != 0 ] && grep -qF "$names" <<<"$OUTPUT" && diff -r "$ROOT/before" "$ROOT/out" >/dev/null && ! ls -a "$ROOT" | grep -q "^.stats-build"'; }
+for key in model effort; do
+  jq -c ".$key = null | .id = \"ffffffff-0000-4000-8000-000000000000\"" "$ROOT/$one" > "$ROOT/records/o/r/7/nameless.json"
+  refused_build "a stored record whose $key is null" nameless.json; rm "$ROOT/records/o/r/7/nameless.json"
+done
 : > "$ROOT/records/o/r/7/empty.json"; refused_build "an empty record file" empty.json; rm "$ROOT/records/o/r/7/empty.json"
 cat "$ROOT/$one" "$ROOT/$one" > "$ROOT/records/o/r/7/two.json"; refused_build "a file holding two records" two.json; rm "$ROOT/records/o/r/7/two.json"
 cp "$ROOT/$one" "$ROOT/records/o/r/7/copy.json"; refused_build "a record kept twice" "records/o/r/7"; rm "$ROOT/records/o/r/7/copy.json"
@@ -335,7 +339,7 @@ ok "each CSV has its header and no rows" \
   '[ "$RC" = 0 ] && [ "$(wc -l < "$ROOT/out/costs.csv")" = 1 ] && [ "$(wc -l < "$ROOT/out/findings-counts.csv")" = 1 ] && [ "$(head -1 "$ROOT/out/findings.csv" | cut -d, -f1-3)" = "Repo,PR,Stage" ] && [ "$(wc -l < "$ROOT/out/findings.csv")" = 1 ] && [ ! -s "$ROOT/out/records.jsonl" ] && [ ! -e "$ROOT/out/costs.md" ]'
 
 # made <make args…> — a record from pr-record.sh make, on stdout; its cost is not read from a reply.
-made() { (cd "$ROOT" && bash "$HERE/pr-record.sh" make --result none.json "$@" </dev/null); }
+made() { (cd "$ROOT" && bash "$HERE/pr-record.sh" make --result none.json --model m --effort high "$@" </dev/null); }
 # it <n|-> <severity> <kind> <verdict> [outcome|-] [summary] — one finding entry; `-` leaves a field out.
 it() {
   jq -n -c --arg n "$1" --arg s "$2" --arg k "$3" --arg v "$4" --arg o "${5--}" --arg m "${6-A claim about the line}" '
@@ -450,6 +454,14 @@ run deploy
 ok "an unknown command" '[ "$RC" != 0 ] && grep -q "^stats: " <<<"$OUTPUT"'
 run store
 ok "store with no bundle" '[ "$RC" != 0 ] && grep -q "^stats: " <<<"$OUTPUT"'
+
+echo "An incoming record naming no model or effort is not stored:"
+for key in model effort; do
+  new_case
+  bundle o/r 5 "$(rec Verify 2026-12-07T10:00:00Z 1 m high | jq -c ".$key = null")"
+  run store bundle.json
+  ok "a bundle whose record's $key is null is refused, storing nothing" '[ "$RC" != 0 ] && [ ! -e "$ROOT/records" ]'
+done
 
 echo ""
 echo "RESULT: $pass passed, $fail failed"

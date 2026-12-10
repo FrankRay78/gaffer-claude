@@ -61,7 +61,14 @@ if [ -f "$STUB_DIR/sleep-$n" ]; then
   exec sleep "$(cat "$STUB_DIR/sleep-$n")"
 fi
 if [ -f "$STUB_DIR/kill-$n" ]; then kill -KILL $$; fi
-cat "$STUB_DIR/reply-$n.json"
+# As claude does: with --verbose the reply is the whole session, opening on an init message that names
+# the model the run's own session ran on; without it, or with no model-<n> file to name one, the
+# result alone.
+if [ -f "$STUB_DIR/model-$n" ] && [[ " $* " == *" --verbose "* ]]; then
+  jq -c --arg m "$(cat "$STUB_DIR/model-$n")" '[{type: "system", subtype: "init", model: $m}, {type: "assistant"}, .]' "$STUB_DIR/reply-$n.json"
+else
+  cat "$STUB_DIR/reply-$n.json"
+fi
 if [ -f "$STUB_DIR/rc-$n" ]; then exit "$(cat "$STUB_DIR/rc-$n")"; fi
 STUB
 # The stub gh: origin's repository as it is now named, in `repo`; the checked-out branch's pull
@@ -1243,6 +1250,31 @@ ok "a stage whose reply carried no figures still gets its record, its cost holdi
 ok "and it carries no duration or turns, which the reply did not give" \
   '[ "$(sent ".records[1] | [has(\"durationMs\"), has(\"durationApiMs\"), has(\"turns\")]")" = "[false,false,false]" ]'
 
+# on_models <model>… — the model each stage's own session ran on, in stage order.
+on_models() { local n=0 m; for m in "$@"; do n=$((n+1)); printf '%s' "$m" > "$STUB_DIR/model-$n"; done; }
+
+# SCENARIO: The record names the pinned model that ran
+echo "Each stage's record names the pinned model its own session ran on:"
+new_case
+all_counted
+on_models claude-build-1 claude-verify-2 claude-raise-3 claude-pre-4
+chain 270
+ok "the verdicts are read from the whole session, and the run is done" '[ "$RC" = 0 ] && [ "$(last_line)" = "chain: done — https://github.com/o/r/pull/9" ]'
+ok "each record names the model that ran, not the one configured, and the effort configured" \
+  '[ "$(sent "[.records[] | \"\\(.model) \\(.effort)\"]")" = "[\"claude-build-1 high\",\"claude-verify-2 high\",\"claude-raise-3 medium\",\"claude-pre-4 high\"]" ]'
+ok "with the cost and counts as before, and none of the session" \
+  '[ "$(sent "[.records[].cost.total_cost_usd * 100]")" = "[100,250,25,400]" ] && [ "$(sent ".records[1].findings")" = "$VERIFY_FOUND" ] && ! grep -qE "\"result\":|sess-|assistant" "$STUB_DIR/dispatched"'
+new_case
+all_ok; limit_reply 1 "$LIMIT_TEXT"; on_models claude-build-1
+chain 270
+ok "a usage limit is still told from a whole session, naming its session" \
+  '[ "$RC" = "$LIMIT_EXIT" ] && grep -qF "$LIMIT_TEXT" <<<"$OUTPUT" && grep -qF -- "--resume sess-1" <<<"$OUTPUT"'
+new_case
+jq -n '{type:"result",subtype:"error_during_execution",is_error:true,result:"API Error: 529 overloaded",session_id:"sess-1"}' > "$STUB_DIR/reply-1.json"
+on_models claude-build-1
+chain 270
+ok "and so is an error the reply reports" '[ "$RC" = 1 ] && grep -q "claude reported an error (error_during_execution) — API Error: 529" <<<"$OUTPUT"'
+
 echo "Counts a verdict does not give are unknown, and change nothing else:"
 new_case
 all_ok; all_costs
@@ -1286,7 +1318,7 @@ ok "one dispatch, to the stats repository's gaffer-record.yml, and none to origi
   '[ "$(dispatches)" = 1 ] && grep -q "^workflow|run|gaffer-record.yml|--repo|FrankRay78/NetPace-stats|-f|pr=9|-f|record=" "$STUB_DIR/gh-log"'
 ok "a schema 2 bundle naming origin's repository and the pull request, which passes the shape check" \
   '[ "$(sent "[.schema, .repo, .pr]")" = "[2,\"o/r\",9]" ] && bash "$HERE/pr-record.sh" check "$STUB_DIR/dispatched" >/dev/null'
-ok "each stage's record names the model and effort it was configured with" \
+ok "where no reply shows a model, each stage's record names the model and effort it was configured with" \
   '[ "$(sent "[.records[] | \"\\(.run) \\(.model) \\(.effort)\"]")" = "[\"Build $DEFAULT_BUILD\",\"Verify $DEFAULT_VERIFY\",\"Raise PR $DEFAULT_RAISE_PR\",\"Pre-review $DEFAULT_PRE_REVIEW\"]" ]'
 ok "no record carries a variant" '[ "$(sent "[.records[] | has(\"variant\")] | unique")" = "[false]" ]'
 ok "and carries the cost and counts as before" \

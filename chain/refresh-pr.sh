@@ -11,8 +11,9 @@
 # conflicts, with the plugin this script sits in and the model and effort of the refresh-pr stage
 # (stage-flags.sh), passing on the claude flags given after `--`. It pushes nothing and calls no
 # GitHub, and fetches nothing. It leaves in <dir> refresh.json (the outcome so far), refresh.bundle
-# (the merge commit, where there is one) and result.json (claude's reply, where the agent ran:
-# what pr-record.sh makes the Refresh record from). `--before-agent` names a bash script run in the
+# (the merge commit, where there is one) and result.json (where the agent ran, the model its session
+# ran on and claude's result, and nothing else of the session: what pr-record.sh makes the Refresh
+# record from). `--before-agent` names a bash script run in the
 # checkout after a conflicting merge and before the agent, which is where a workflow puts main's
 # agent settings and rules files in place. It must leave the conflicted files alone and stage
 # nothing; what else it changes stays uncommitted.
@@ -263,14 +264,24 @@ merge_mode() {
   # As in chain.sh: the prompt straight after -p, stdin redirected, and the wait for background
   # subagents lifted so the session finishes its own work.
   reply=$(CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 claude -p "/gaffer:refresh-pr $NUMBER" \
-    --plugin-dir "$PLUGIN_ROOT" "${model[@]}" --output-format json ${extra[@]+"${extra[@]}"} </dev/null)
+    --plugin-dir "$PLUGIN_ROOT" "${model[@]}" --output-format json --verbose \
+    ${extra[@]+"${extra[@]}"} </dev/null)
   rc=$?
-  # Written first: a run that fails still spent what its record counts.
-  printf '%s\n' "$reply" > "$OUT/result.json"
+  # Written first: a run that fails still spent what its record counts. Of the session, only what the
+  # record reads is kept: the workflow uploads <dir>, and a session holds all the agent read.
+  jq -c 'if type == "array" then
+      [(map(objects | select(.type == "system" and .subtype == "init")) | first // empty | {type, subtype, model}),
+       (map(objects | select(.type == "result")) | last // empty)]
+    else objects | select(.type == "result") end' <<<"$reply" > "$OUT/result.json" 2>/dev/null || : > "$OUT/result.json"
+  reply=$(result_message "$reply")
 
   # None of these says anything about the conflict, so none is reported on the pull request.
   local cause
-  cause=$(jq -r '[.subtype, .result] | map(strings) | join(" — ")' 2>/dev/null <<<"$reply") || cause=$reply
+  # A session holds all the agent read, so only a reply with no JSON object in it is quoted whole.
+  cause=$(jq -r '[.subtype, .result] | map(strings) | join(" — ")' 2>/dev/null <<<"$reply") || case $reply in
+    *'{'*) cause="claude's reply held no readable result message" ;;
+    *) cause=$reply ;;
+  esac
   cause=${cause:-no detail}
   [ "$(jq -r '.api_error // empty' 2>/dev/null <<<"$reply")" != usage_limit_reached ] \
     || die "the Claude usage limit was reached: $cause" "$USAGE_LIMIT_EXIT"
