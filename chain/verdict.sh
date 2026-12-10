@@ -9,8 +9,14 @@
 # printed, which is the whole session as one array. Anything else — a single object, text that is not
 # JSON, an array with no result in it — is printed as it came, for the caller to judge.
 result_message() {
-  jq -c -e 'if type == "array" then map(objects | select(.type == "result")) | last // error("no result")
-    else error("not a session") end' 2>/dev/null <<<"$1" || printf '%s\n' "$1"
+  # Held back until jq succeeds: it prints the result before it fails on text after the array.
+  local result
+  if result=$(jq -c -e 'if type == "array" then map(objects | select(.type == "result")) | last // error("no result")
+    else error("not a session") end' 2>/dev/null <<<"$1"); then
+    printf '%s\n' "$result"
+  else
+    printf '%s\n' "$1"
+  fi
 }
 
 # One leading markdown marker, with its whitespace. `-`, `*` and `+` count as a bullet only when

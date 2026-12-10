@@ -62,7 +62,8 @@ if [ -f "$STUB_DIR/sleep-$n" ]; then
 fi
 if [ -f "$STUB_DIR/kill-$n" ]; then kill -KILL $$; fi
 # As claude does: with --verbose the reply is the whole session, opening on an init message that names
-# the model the run's own session ran on; without it, the result alone. A model-<n> file names it.
+# the model the run's own session ran on; without it, or with no model-<n> file to name one, the
+# result alone.
 if [ -f "$STUB_DIR/model-$n" ] && [[ " $* " == *" --verbose "* ]]; then
   jq -c --arg m "$(cat "$STUB_DIR/model-$n")" '[{type: "system", subtype: "init", model: $m}, {type: "assistant"}, .]' "$STUB_DIR/reply-$n.json"
 else
@@ -1252,12 +1253,15 @@ all_counted
 on_models claude-build-1 claude-verify-2 claude-raise-3 claude-pre-4
 chain 270
 ok "the verdicts are read from the whole session, and the run is done" '[ "$RC" = 0 ] && [ "$(last_line)" = "chain: done — https://github.com/o/r/pull/9" ]'
-ok "each record names the model that ran, not the one configured, and the effort configured"   '[ "$(sent "[.records[] | \"\\(.model) \\(.effort)\"]")" = "[\"claude-build-1 high\",\"claude-verify-2 high\",\"claude-raise-3 medium\",\"claude-pre-4 high\"]" ]'
-ok "with the cost and counts as before, and none of the session"   '[ "$(sent "[.records[].cost.total_cost_usd * 100]")" = "[100,250,25,400]" ] && [ "$(sent ".records[1].findings")" = "$VERIFY_FOUND" ] && ! grep -qE "\"result\":|sess-|assistant" "$STUB_DIR/dispatched"'
+ok "each record names the model that ran, not the one configured, and the effort configured" \
+  '[ "$(sent "[.records[] | \"\\(.model) \\(.effort)\"]")" = "[\"claude-build-1 high\",\"claude-verify-2 high\",\"claude-raise-3 medium\",\"claude-pre-4 high\"]" ]'
+ok "with the cost and counts as before, and none of the session" \
+  '[ "$(sent "[.records[].cost.total_cost_usd * 100]")" = "[100,250,25,400]" ] && [ "$(sent ".records[1].findings")" = "$VERIFY_FOUND" ] && ! grep -qE "\"result\":|sess-|assistant" "$STUB_DIR/dispatched"'
 new_case
 all_ok; limit_reply 1 "$LIMIT_TEXT"; on_models claude-build-1
 chain 270
-ok "a usage limit is still told from a whole session, naming its session"   '[ "$RC" = "$LIMIT_EXIT" ] && grep -qF "$LIMIT_TEXT" <<<"$OUTPUT" && grep -qF -- "--resume sess-1" <<<"$OUTPUT"'
+ok "a usage limit is still told from a whole session, naming its session" \
+  '[ "$RC" = "$LIMIT_EXIT" ] && grep -qF "$LIMIT_TEXT" <<<"$OUTPUT" && grep -qF -- "--resume sess-1" <<<"$OUTPUT"'
 new_case
 jq -n '{type:"result",subtype:"error_during_execution",is_error:true,result:"API Error: 529 overloaded",session_id:"sess-1"}' > "$STUB_DIR/reply-1.json"
 on_models claude-build-1

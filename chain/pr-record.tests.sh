@@ -77,7 +77,10 @@ new_case() {
 NAMED=(--model m-given --effort low)
 # bare_run <args…> — one run of the script. Sets OUTPUT (stdout and stderr) and RC.
 bare_run() { OUTPUT="$(cd "$STUB_DIR" && PATH="$SB/bin:$PATH" bash "$SCRIPT" "$@" </dev/null 2>&1)"; RC=$?; }
-run() { [ "$1" != make ] || { shift; set -- make "${NAMED[@]}" "$@"; }; bare_run "$@"; }
+run() {
+  if [ "$1" = make ]; then shift; set -- make "${NAMED[@]}" "$@"; fi
+  bare_run "$@"
+}
 
 # result <file> <tokens> <usd> [report] — a `claude -p --output-format json` reply.
 result() {
@@ -291,7 +294,6 @@ session() {
     {type: "result", subtype: "success", result: "done", total_cost_usd: 1,
      modelUsage: {"claude-haiku-5-5": {costUSD: 0.9}, ($m): {costUSD: 0.1}}}]' > "$STUB_DIR/$1"
 }
-# model_in <name> — the model of the record in that file.
 model_in() { jq -r .model "$STUB_DIR/$1"; }
 
 # SCENARIO: The record names the pinned model that ran

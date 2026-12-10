@@ -272,12 +272,16 @@ merge_mode() {
   jq -c 'if type == "array" then
       [(map(objects | select(.type == "system" and .subtype == "init")) | first // empty | {type, subtype, model}),
        (map(objects | select(.type == "result")) | last // empty)]
-    else . end' <<<"$reply" > "$OUT/result.json" 2>/dev/null || printf '%s\n' "$reply" > "$OUT/result.json"
+    else objects | select(.type == "result") end' <<<"$reply" > "$OUT/result.json" 2>/dev/null || : > "$OUT/result.json"
   reply=$(result_message "$reply")
 
   # None of these says anything about the conflict, so none is reported on the pull request.
   local cause
-  cause=$(jq -r '[.subtype, .result] | map(strings) | join(" — ")' 2>/dev/null <<<"$reply") || cause=$reply
+  # A session holds all the agent read, so only a reply with no JSON object in it is quoted whole.
+  cause=$(jq -r '[.subtype, .result] | map(strings) | join(" — ")' 2>/dev/null <<<"$reply") || case $reply in
+    *'{'*) cause="claude's reply held no readable result message" ;;
+    *) cause=$reply ;;
+  esac
   cause=${cause:-no detail}
   [ "$(jq -r '.api_error // empty' 2>/dev/null <<<"$reply")" != usage_limit_reached ] \
     || die "the Claude usage limit was reached: $cause" "$USAGE_LIMIT_EXIT"

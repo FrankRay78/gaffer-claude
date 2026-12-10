@@ -44,7 +44,7 @@ else
   reply=$(jq -n --arg r "$report" '{type: "result", is_error: false, result: $r, total_cost_usd: 0.5}')
 fi
 # As claude does: with --verbose the reply is the whole session, opening on an init message that names
-# the model the session ran on; without it, the result alone. A model file names it.
+# the model the session ran on; without it, or with no model file to name one, the reply as it is.
 if [ -f "$STUB_DIR/model" ] && [[ " $* " == *" --verbose "* ]]; then
   jq -c --arg m "$(cat "$STUB_DIR/model")" '[{type: "system", subtype: "init", model: $m, cwd: "/home/runner"},
     {type: "user", message: {content: "SECRET file contents"}}, .]' <<<"$reply"
@@ -321,13 +321,29 @@ conflicting
 agent "$RESOLVE"; echo claude-sonnet-5-5 > "$STUB_DIR/model"
 run_merge
 ok "the verdict is read from the whole session" '[ "$RC" = 0 ] && outcome resolved'
-ok "a Refresh record made from it names that model, and the cost"   '[ "$(bash "$ROOT/chain/pr-record.sh" make --run Refresh --result "$OUT/result.json" --no-findings --model sonnet --effort high | jq -c "[.model, .cost.total_cost_usd]")" = "[\"claude-sonnet-5-5\",0.5]" ]'
+ok "a Refresh record made from it names that model, and the cost" \
+  '[ "$(bash "$ROOT/chain/pr-record.sh" make --run Refresh --result "$OUT/result.json" --no-findings --model sonnet --effort high | jq -c "[.model, .cost.total_cost_usd]")" = "[\"claude-sonnet-5-5\",0.5]" ]'
 ok "and the directory the workflow uploads holds none of what the session read" '! grep -rqa SECRET "$OUT"'
 conflicting
 agent 'true'; echo claude-sonnet-5-5 > "$STUB_DIR/model"
 echo '{"type": "result", "is_error": true, "api_error": "usage_limit_reached"}' > "$STUB_DIR/reply.json"; echo 1 > "$STUB_DIR/claude-exit"
 run_merge
 ok "a usage limit is still told from a whole session" '[ "$RC" = 75 ]'
+conflicting
+agent 'true'
+echo '[{"type": "result", "result": "still working", "total_cost_usd": 0.1}, {"type": "result", "is_error": true, "api_error": "usage_limit_reached", "total_cost_usd": 0.5}]' > "$STUB_DIR/reply.json"
+echo 1 > "$STUB_DIR/claude-exit"
+run_merge
+ok "of two result messages, the last is the one read and kept" \
+  '[ "$RC" = 75 ] && [ "$(jq -c "map(.total_cost_usd)" "$OUT/result.json")" = "[0.5]" ]'
+conflicting
+agent 'true'
+printf 'a line before the session\n[{"type": "user", "message": {"content": "SECRET file contents"}}]\n' > "$STUB_DIR/reply.json"
+echo 1 > "$STUB_DIR/claude-exit"
+run_merge
+ok "a reply jq cannot parse fails the run, and result.json is still there" '[ "$RC" = 1 ] && [ -f "$OUT/result.json" ]'
+ok "and nothing of it reaches the log or the uploaded directory" \
+  '! grep -q SECRET <<<"$OUTPUT" && ! grep -rqa SECRET "$OUT"'
 
 echo "A head that moves while a refresh runs:"
 for kind in updated resolved unresolved; do

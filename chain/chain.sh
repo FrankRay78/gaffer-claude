@@ -476,7 +476,7 @@ run_stage() {
   # ceiling is lifted so a stage finishes its own work; the stage time limit stays the stall
   # detector. --plugin-dir loads this checkout, so the /gaffer: command the prompt names resolves
   # to this checkout's copy whatever else is installed on the machine. --verbose makes the reply the
-  # whole session, whose opening message is where the stage's record reads the model it ran on.
+  # whole session, whose init message is where the stage's record reads the model it ran on.
   local -a cmd=(claude -p "$prompt" --plugin-dir "$PLUGIN_ROOT" --model "$model" --effort "$effort" --output-format json --verbose)
   [ "$skip_permissions" = 0 ] || cmd+=(--dangerously-skip-permissions)
   started=$SECONDS
@@ -484,7 +484,7 @@ run_stage() {
   rc=$?
   elapsed=$((SECONDS - started))
   record_stage "$pos" "$name" "$reply" "$at" "$commit" "$model" "$effort"
-  # The record has the whole session; everything below reads its result message alone.
+  # record_stage keeps the whole session; everything below reads its result message alone.
   reply=$(result_message "$reply")
   # 124 is timeout's own report that the limit was reached. 137 is the stage killed by SIGKILL,
   # which `timeout --kill-after` also produces once its TERM has gone unheeded — so the elapsed
