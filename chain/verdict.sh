@@ -1,8 +1,17 @@
 #!/usr/bin/env bash
 #
-# verdict.sh — find the text of a stage's verdict at the end of its report. Sourced by chain.sh and
-# refresh-pr.sh; chain.sh's *HOW A STAGE'S VERDICT IS READ* says why it is read by position, and
-# docs/verdict-schema.md what is tolerated around it. chain.tests.sh is its matrix.
+# verdict.sh — read a stage's reply: the result message of it, and the text of the verdict at the end
+# of its report. Sourced by chain.sh and refresh-pr.sh; chain.sh's *HOW A STAGE'S VERDICT IS READ*
+# says why it is read by position, and docs/verdict-schema.md what is tolerated around it.
+# chain.tests.sh is its matrix.
+
+# result_message <reply> — the result message of what `claude -p --output-format json --verbose`
+# printed, which is the whole session as one array. Anything else — a single object, text that is not
+# JSON, an array with no result in it — is printed as it came, for the caller to judge.
+result_message() {
+  jq -c -e 'if type == "array" then map(objects | select(.type == "result")) | last // error("no result")
+    else error("not a session") end' 2>/dev/null <<<"$1" || printf '%s\n' "$1"
+}
 
 # One leading markdown marker, with its whitespace. `-`, `*` and `+` count as a bullet only when
 # whitespace follows, so the `**` opening a bold verdict is not read as one and left half-stripped.

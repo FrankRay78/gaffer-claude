@@ -37,11 +37,19 @@ printf '%s\n' "$@" > "$STUB_DIR/claude-args"
 echo call >> "$STUB_DIR/claude-calls"
 [ ! -f "$STUB_DIR/agent.sh" ] || bash "$STUB_DIR/agent.sh" >/dev/null 2>&1
 if [ -f "$STUB_DIR/reply.json" ]; then
-  cat "$STUB_DIR/reply.json"
+  reply=$(cat "$STUB_DIR/reply.json")
 else
   report=$(cat "$STUB_DIR/report" 2>/dev/null)
   report=${report//__HEAD__/$(git rev-parse HEAD)}
-  jq -n --arg r "$report" '{type: "result", is_error: false, result: $r, total_cost_usd: 0.5}'
+  reply=$(jq -n --arg r "$report" '{type: "result", is_error: false, result: $r, total_cost_usd: 0.5}')
+fi
+# As claude does: with --verbose the reply is the whole session, opening on an init message that names
+# the model the session ran on; without it, the result alone. A model file names it.
+if [ -f "$STUB_DIR/model" ] && [[ " $* " == *" --verbose "* ]]; then
+  jq -c --arg m "$(cat "$STUB_DIR/model")" '[{type: "system", subtype: "init", model: $m, cwd: "/home/runner"},
+    {type: "user", message: {content: "SECRET file contents"}}, .]' <<<"$reply"
+else
+  printf '%s\n' "$reply"
 fi
 exit "$(cat "$STUB_DIR/claude-exit" 2>/dev/null || echo 0)"
 STUB
@@ -306,6 +314,20 @@ for exit_code in 0 1; do
   run_merge
   ok "claude's own account of an error is reported, exit $exit_code" '[ "$RC" = 1 ] && grep -q "API Error: 401" <<<"$(closing)"'
 done
+
+# SCENARIO: The record names the pinned model that ran
+echo "The reply kept for the cost record names the model the session ran on:"
+conflicting
+agent "$RESOLVE"; echo claude-sonnet-5-5 > "$STUB_DIR/model"
+run_merge
+ok "the verdict is read from the whole session" '[ "$RC" = 0 ] && outcome resolved'
+ok "a Refresh record made from it names that model, and the cost"   '[ "$(bash "$ROOT/chain/pr-record.sh" make --run Refresh --result "$OUT/result.json" --no-findings --model sonnet --effort high | jq -c "[.model, .cost.total_cost_usd]")" = "[\"claude-sonnet-5-5\",0.5]" ]'
+ok "and the directory the workflow uploads holds none of what the session read" '! grep -rqa SECRET "$OUT"'
+conflicting
+agent 'true'; echo claude-sonnet-5-5 > "$STUB_DIR/model"
+echo '{"type": "result", "is_error": true, "api_error": "usage_limit_reached"}' > "$STUB_DIR/reply.json"; echo 1 > "$STUB_DIR/claude-exit"
+run_merge
+ok "a usage limit is still told from a whole session" '[ "$RC" = 75 ]'
 
 echo "A head that moves while a refresh runs:"
 for kind in updated resolved unresolved; do
