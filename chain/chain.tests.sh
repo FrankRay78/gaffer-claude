@@ -65,8 +65,9 @@ cat "$STUB_DIR/reply-$n.json"
 if [ -f "$STUB_DIR/rc-$n" ]; then exit "$(cat "$STUB_DIR/rc-$n")"; fi
 STUB
 # The stub gh: origin's repository as it is now named, in `repo`; the checked-out branch's pull
-# request, in `branch-pr`; and the one pull request a case's chain raises, its description in
-# pr-body.md, read by `gh pr view` and replaced by `gh pr edit --body-file`. `gh workflow run` keeps
+# request, in `branch-pr`, and its title in `pr-title`; and the one pull request a case's chain
+# raises, its description in pr-body.md, read by `gh pr view` and replaced by
+# `gh pr edit --body-file`. `gh workflow run` keeps
 # the record it was sent in `dispatched`. A lookup the case gave no file for fails. One log line per
 # call to gh-log, so a case can show that nothing reached GitHub. A gh-fail-dispatch file refuses the
 # dispatch, as GitHub does for a repository with no such workflow. Main's settings, read through the
@@ -80,8 +81,13 @@ opt() { local i; for ((i = 0; i < ${#args[@]}; i++)); do [ "${args[i]}" = "$1" ]
 case "$1 $2" in
   "repo view") cat "$STUB_DIR/repo" 2>/dev/null ;;
   "pr view")
-    if [ "$(opt --json)" = url ]; then cat "$STUB_DIR/branch-pr" 2>/dev/null
-    else jq -n --rawfile b "$STUB_DIR/pr-body.md" '{body: $b}'; fi ;;
+    case "$(opt --json)" in
+      url*)
+        [ -f "$STUB_DIR/branch-pr" ] || exit 1
+        jq -n --arg f "$(opt --json)" --arg u "$(cat "$STUB_DIR/branch-pr")" --rawfile t "$STUB_DIR/pr-title" \
+          '{url: $u, title: $t} | with_entries(select(.key | IN($f | split(",")[])))' ;;
+      *) jq -n --rawfile b "$STUB_DIR/pr-body.md" '{body: $b}' ;;
+    esac ;;
   "pr edit") cp "$(opt --body-file)" "$STUB_DIR/pr-body.md" ;;
   "api repos/o/r") echo '{}' ;;
   "api repos/o/r/contents/.gaffer/chain.json?ref=main")
@@ -117,6 +123,7 @@ new_case() {
   printf '{"stats": {"repo": "o/stats"}}\n' > "$STUB_DIR/main-settings"
   printf 'https://github.com/o/r/pull/9\n' > "$STUB_DIR/branch-pr"
   printf 'Closes #270.\n' > "$STUB_DIR/pr-body.md"
+  printf 'Count the lines' > "$STUB_DIR/pr-title"
   settings_raw "$BASE_SETTINGS"
 }
 
@@ -1254,6 +1261,21 @@ ok "one line says the records were not kept, with GitHub's reason" \
   '[ "$(grep -c "not kept" <<<"$OUTPUT")" = 1 ] && grep -q "^chain: .*not kept.*gaffer-record.yml not found on the default branch" <<<"$OUTPUT"'
 ok "and nothing is written to the description" 'untouched'
 
+echo "The Raise PR record carries the pull request's title, as GitHub holds it:"
+new_case
+all_ok; all_costs
+reply 3 '{"schema": 1, "outcome": "raised", "pr": "https://github.com/o/r/pull/9", "title": "From the verdict"}'; costs 3 300 0.25
+chain 270
+ok "on that record alone, from the one lookup of the pull request, never from the verdict" \
+  '[ "$RC" = 0 ] && [ "$(sent "[.records[].title]")" = "[null,null,\"Count the lines\",null]" ] && [ "$(grep -c "^pr|view|" "$STUB_DIR/gh-log")" = 1 ]'
+ok "and the shipment has no title of its own" '[ "$(sent keys)" = "[\"pr\",\"records\",\"repo\",\"schema\"]" ]'
+new_case
+all_ok; all_costs
+jq -rjn '"a\u2028b\u202ec\td" + ("x" * 300)' > "$STUB_DIR/pr-title"
+chain 270
+ok "cleaned and cut to 256 characters, in a bundle that passes the shape check" \
+  '[ "$RC" = 0 ] && [ "$(sent ".records[2].title | [.[0:7], length]")" = "[\"a b c d\",256]" ] && bash "$HERE/pr-record.sh" check "$STUB_DIR/dispatched" >/dev/null'
+
 echo "Where main names a stats repository, the records go there, as schema 2:"
 new_case
 all_counted
@@ -1401,7 +1423,7 @@ new_case
 all_ok; all_costs; printf 'https://github.com/o/r/pull/8\n' > "$STUB_DIR/branch-pr"
 chain 270
 ok "a pull request that is not the checked-out branch's gets no dispatch" \
-  '[ "$RC" = 0 ] && [ "$(dispatches)" = 0 ] && grep -q "^pr|view|main|--repo|o/r|--json|url|" "$STUB_DIR/gh-log" && grep -q "^chain: .*not kept.*https://github.com/o/r/pull/8" <<<"$OUTPUT"'
+  '[ "$RC" = 0 ] && [ "$(dispatches)" = 0 ] && grep -q "^pr|view|main|--repo|o/r|--json|url" "$STUB_DIR/gh-log" && grep -q "^chain: .*not kept.*https://github.com/o/r/pull/8" <<<"$OUTPUT"'
 new_case
 all_ok; all_costs; rm "$STUB_DIR/branch-pr"
 chain 270

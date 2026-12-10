@@ -792,6 +792,40 @@ ok "the small one is shipped whole" '[ "$(sed -n "1s/.*record=//p" "$STUB_DIR/di
 ok "what is shipped passes the shape check" '
   printf "%s" "$sent" > "$STUB_DIR/sent.json"; (cd "$STUB_DIR" && bash "$SCRIPT" check sent.json >/dev/null 2>&1)'
 
+echo "The chain's Raise PR record carries the pull request's title:"
+new_case
+result a.json 1000 1.00
+made rp --run 'Raise PR' --result a.json --no-findings --title '--run "Name the open one" | $HOME'
+ok "the title is kept as given" '[ "$(jq -r .title "$STUB_DIR/rp")" = "--run \"Name the open one\" | \$HOME" ]'
+made dirty --run 'Raise PR' --result a.json --no-findings --title "$(jq -rn '"a\nb c‮d\u0085e\u007ff⁦g\th"')"
+ok "control characters, line separators and bidirectional overrides become spaces" '[ "$(jq -r .title "$STUB_DIR/dirty")" = "a b c d e f g h" ]'
+made long --run 'Raise PR' --result a.json --no-findings --title "$(printf '%0300d' 0)"
+ok "a title past 256 characters is cut to 256" '[ "$(jq -r ".title | length" "$STUB_DIR/long")" = 256 ]'
+made none --run 'Raise PR' --result a.json --no-findings
+made empty --run 'Raise PR' --result a.json --no-findings --title ''
+ok "with no title, or an empty one, the record carries none" '[ "$(jq -s -c "map(has(\"title\"))" "$STUB_DIR/none" "$STUB_DIR/empty")" = "[false,false]" ]'
+bundled b.json --repo o/r 5 rp dirty long none
+run check b.json
+ok "a Raise PR record passes the shape check with a title and without one" '[ "$RC" = 0 ] && [ "$(jq -c "keys" "$STUB_DIR/b.json")" = "[\"pr\",\"records\",\"repo\",\"schema\"]" ]'
+good="$(cat "$STUB_DIR/b.json")"
+refuses "a Raise PR title too long to be one" '.records[0].title = ("x" * 257)'
+refuses "a Raise PR title that is not text" '.records[0].title = 5'
+for code in 0 10 31 127 133 159 8232 8233 8234 8238 8294 8297; do
+  refuses "a Raise PR title holding code point $code" ".records[0].title = ([97, $code, 98] | implode)"
+done
+for other in Build Verify Pre-review Refresh; do
+  refuses "a title on a $other record" ".records[0].run = \"$other\""
+done
+refuses "a title on a review record" '.records[0] |= (.run = "PR Review" | .options = {withNotes: true})'
+refuses "a title on a follow-up round's record" '.records[0] |= (.run = "Review 1" | .options = {withNotes: true})'
+refuses "a title on the shipment itself" '.title = "t"'
+for other in Build Verify Pre-review Refresh; do
+  refused "a title given for a $other record" make --run "$other" --result a.json --no-findings --title t
+done
+refused "a title given for a review record" make --run 'PR Review' --result a.json --no-findings --with-notes --title t
+refused "a title given for a follow-up round" make --follow-up 1 --result a.json --no-findings --with-notes --title t
+refused "--title with no value" make --run 'Raise PR' --result a.json --no-findings --title
+
 echo ""
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" = 0 ]

@@ -7,7 +7,7 @@
 # and effort, duration and turns, how it ended, cost and findings counts, or a closed pull
 # request's Closed record. chain.sh makes one per stage, and a
 # repository's workflows one per posted review round, per refresh agent session and per close. A
-# record never holds report text.
+# record never holds report text. The chain's Raise PR record also carries the pull request's title.
 #
 # FINDINGS. An object keyed critical, major, minor, mechanical, fixed and left. In a record a whole
 # number is a count, null is "not looked for", and a missing key, or no object at all, is a count
@@ -36,7 +36,7 @@
 #                  [--commit <sha>] (--findings <json> | --findings-from-report | --no-findings)
 #                  [--model <model>] [--effort <effort>] [--review-from-report]
 #                  [--outcome succeeded|failed] [--reason <text>] [--with-notes | --without-notes]
-#                  [--review-id <id>]
+#                  [--review-id <id>] [--title <title>]
 #           pr-record.sh close <pull-request-url>
 #           pr-record.sh bundle --repo <owner>/<name> <pr-number> <record-file>...
 #           pr-record.sh check <bundle-file>
@@ -48,7 +48,7 @@ set -euo pipefail
 PR_URL='^https://github\.com/([^/[:space:]]+/[^/[:space:]]+)/pull/([0-9]+)$'
 
 usage() {
-  echo "usage: pr-record.sh make (--run <name> | --follow-up <n>) --result <file> [--at <time>] [--commit <sha>] (--findings <json> | --findings-from-report | --no-findings) [--model <model>] [--effort <effort>] [--review-from-report] [--outcome succeeded|failed] [--reason <text>] [--with-notes | --without-notes] [--review-id <id>]" >&2
+  echo "usage: pr-record.sh make (--run <name> | --follow-up <n>) --result <file> [--at <time>] [--commit <sha>] (--findings <json> | --findings-from-report | --no-findings) [--model <model>] [--effort <effort>] [--review-from-report] [--outcome succeeded|failed] [--reason <text>] [--with-notes | --without-notes] [--review-id <id>] [--title <title>]" >&2
   echo "       pr-record.sh close <pull-request-url>" >&2
   echo "       pr-record.sh bundle --repo <owner>/<name> <pr-number> <record-file>..." >&2
   echo "       pr-record.sh check <bundle-file>" >&2
@@ -152,7 +152,7 @@ readable_findings() {
 make_record() {
   local run='' follow_up='' result='' at='' commit='' source='' findings='' report='' round=''
   local model='' effort='' review_from_report=0 review='' outcome=succeeded reason='' notes=''
-  local review_id='' raw='' detail='{}'
+  local review_id='' raw='' detail='{}' title=''
   while [ $# -gt 0 ]; do
     case "$1" in
       --run) [ $# -ge 2 ] || refuse "$1 needs a value"; run=$2; shift 2 ;;
@@ -173,6 +173,7 @@ make_record() {
       --reason) [ $# -ge 2 ] || refuse "$1 needs a value"; reason=$2; shift 2 ;;
       --review-id) [ $# -ge 2 ] || refuse "$1 needs a value"; review_id=$2; shift 2
         [[ $review_id =~ ^[1-9][0-9]{0,17}$ ]] || refuse "--review-id needs a whole number above nought" ;;
+      --title) [ $# -ge 2 ] || refuse "$1 needs a value"; title=$2; shift 2 ;;
       --with-notes|--without-notes)
         [ -z "$notes" ] || refuse "make is told once whether the run had notes"
         notes=${1#--}; shift ;;
@@ -204,6 +205,7 @@ make_record() {
   [ -n "$run" ] || refuse "make needs --run or --follow-up"
 
   [ "$run" != Closed ] || refuse "a Closed record is made by close, not make"
+  [ -z "$title" ] || [ "$run" = 'Raise PR' ] || refuse "--title is for a Raise PR record"
   [ -z "$reason" ] || [ "$outcome" = failed ] || refuse "--reason is for a run that failed"
   if [ "$run" = 'PR Review' ] || [ -n "$follow_up" ]; then
     [ -n "$notes" ] || refuse "a review's record says whether it ran with notes: --with-notes or --without-notes"
@@ -237,7 +239,7 @@ make_record() {
   [[ $gaffer =~ ^[0-9a-f]{7,64}$ ]] || die "could not read the commit of the gaffer checkout; no record was made."
   jq -n -c --arg id "$id" --arg run "$run" --arg at "$at" --arg commit "$commit" \
     --arg model "$model" --arg effort "$effort" --arg gaffer "$gaffer" --arg outcome "$outcome" \
-    --arg reason "$reason" --arg notes "$notes" --arg reviewid "$review_id" \
+    --arg reason "$reason" --arg notes "$notes" --arg reviewid "$review_id" --arg title "$title" \
     --slurpfile detail_file <(printf '%s' "$detail") --argjson figures "$(run_figures_of "$result")" \
     --argjson cost "$(cost_of "$result")" --arg findings "$findings" --arg review "$review" "$TITLE_UNSAFE$FINDING_DEFS"'
     def or_null: if . == "" then null else . end;
@@ -258,7 +260,8 @@ make_record() {
            + $detail
        end)
     + (if $review == "" then {} else {review: ($review | fromjson)} end)
-    + (if $reviewid == "" then {} else {reviewId: ($reviewid | tonumber)} end)'
+    + (if $reviewid == "" then {} else {reviewId: ($reviewid | tonumber)} end)
+    + (if $title == "" then {} else {title: ($title | clean_title)} end)'
 }
 
 # A path pattern as a regular expression: `**/` is any number of directories, a trailing `/**`
@@ -294,10 +297,12 @@ main_settings() {
   printf '%s\n' "$out"
 }
 
-# The code points a Closed record's title may not hold, since it is shown on one line of a table:
-# C0 and C1 controls, DEL, the line and paragraph separators and the bidirectional overrides.
+# The code points a record's title may not hold: C0 and C1 controls, DEL, the line and paragraph
+# separators and the bidirectional overrides. clean_title makes a pull request's title one the shape
+# check keeps.
 TITLE_UNSAFE='def unsafe: . < 32 or (. >= 127 and . <= 159) or . == 8232 or . == 8233
-  or (. >= 8234 and . <= 8238) or (. >= 8294 and . <= 8297);'
+  or (. >= 8234 and . <= 8238) or (. >= 8294 and . <= 8297);
+  def clean_title: explode | map(if unsafe then 32 else . end) | implode | .[0:256];'
 
 # The finding entries of a review round, and what the counts derived from them are. Shared by make,
 # which keeps the entries it can read and derives the counts from them, and by the shape check, which
@@ -390,7 +395,7 @@ close_record() {
     | {id: $id, run: "Closed", at: $pull.closed_at,
        commit: (if $pull.merged == true then $pull.merge_commit_sha else $pull.head.sha end),
        close: {
-         title: ($pull.title | explode | map(if unsafe then 32 else . end) | implode | .[0:256]),
+         title: ($pull.title | clean_title),
          merged: ($pull.merged == true),
          closedAt: $pull.closed_at,
          lines: {code: ($all | total("code")), tests: ($all | total("tests")), docs: ($all | total("docs"))}}}' \
@@ -484,11 +489,12 @@ BUNDLE_SHAPE="$TITLE_UNSAFE$FINDING_DEFS"'
   def run_name: matches("\\A(Build|Verify|Raise PR|Pre-review|PR Review|Refresh|Review [1-9][0-9]{0,3})\\z");
   def counted: (has("findings") | not) or (.findings
     | only(["critical", "major", "minor", "mechanical", "fixed", "left"]) and all(.[]; . == null or count));
-  # The title is the one string no pattern can hold, so it is bounded and holds no code point
-  # TITLE_UNSAFE names. A renderer escapes any `|` in it.
+  # No pattern can hold a title, so it is bounded and holds no code point TITLE_UNSAFE names. A
+  # renderer escapes any `|` in it.
+  def title: type == "string" and length <= 256 and (explode | any(unsafe) | not);
   def added_deleted: only(["added", "deleted"]) and has("added") and has("deleted") and all(.[]; count);
   def close: only(["title", "merged", "closedAt", "lines"])
-    and (.title | type == "string" and length <= 256 and (explode | any(unsafe) | not))
+    and (.title | title)
     and (.merged | type == "boolean") and (.closedAt | time)
     and (.lines | only(["code", "tests", "docs"]) and has("code") and has("tests") and has("docs")
       and all(.[]; added_deleted));
@@ -519,7 +525,7 @@ BUNDLE_SHAPE="$TITLE_UNSAFE$FINDING_DEFS"'
     and (.id | matches("\\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\z"))
     and (.at | time) and (.commit | sha)
     and if .run == "Closed" then only(["id", "run", "at", "commit", "close"]) and (.close | close)
-      else only(["id", "run", "at", "commit", "model", "effort", "gaffer", "outcome", "reason", "durationMs", "durationApiMs", "turns", "options", "cost", "findings", "review", "items", "settled", "reviewId", "truncated"])
+      else only(["id", "run", "at", "commit", "model", "effort", "gaffer", "outcome", "reason", "durationMs", "durationApiMs", "turns", "options", "cost", "findings", "review", "items", "settled", "reviewId", "truncated", "title"])
         and (.run | run_name) and has("model") and has("effort")
         and (.gaffer | type == "string" and sha) and (.outcome | IN("succeeded", "failed"))
         and ((has("reason") | not) or reason)
@@ -530,6 +536,7 @@ BUNDLE_SHAPE="$TITLE_UNSAFE$FINDING_DEFS"'
         and (.cost == null or (.cost | cost)) and counted
         and ((has("review") | not) or (is_review and (.review | review)))
         and detail_ok and review_id_ok and truncated_ok
+        and ((has("title") | not) or (.run == "Raise PR" and (.title | title)))
       end;
   length == 1 and (.[0] | only(["schema", "repo", "pr", "records"]) and .schema == 2
     and (.pr | count and . > 0)

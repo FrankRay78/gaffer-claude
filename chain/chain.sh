@@ -36,10 +36,10 @@
 # where its reply carried no figures — and the chain sends them, through pr-record.sh beside this
 # file, once, after the last stage that ran, success or failure, to the gaffer-record.yml of the
 # stats repository main's .gaffer/chain.json names as stats.repo. Where it names none, nothing is
-# recorded. The verdict's URL is a model's, so records are sent only for a pull request confirmed
-# as the checked-out branch's on origin's repository, and not at all when the pre-review names
-# another one. Records not sent, or a dispatch refused, are reported in one line and change no
-# outcome.
+# recorded. The Raise PR record carries the pull request's title. The verdict's URL is a model's,
+# so records are sent only for a pull request confirmed as the checked-out branch's on origin's
+# repository, and not at all when the pre-review names another one. Records not sent, or a dispatch
+# refused, are reported in one line and change no outcome.
 #
 # PERMISSIONS. By default each stage runs under the repository's own permission rules, and a
 # headless session denies anything those rules do not allow — without prompting, so a stage can
@@ -564,6 +564,7 @@ STAGE_OUTCOME=()
 STAGE_REASON=()
 COST_DIR=
 raised_pr=
+pr_title=
 
 # record_stage <position> <name> <reply> <time> <commit> <model> <effort> — keep a started stage's
 # reply. A reply that could not be kept gives a record whose cost has no figures.
@@ -591,9 +592,10 @@ record_refusal=
 # repository, under its current name, that gh finds there for the checked-out branch. Origin is
 # looked up rather than read from its URL, which still works after a rename or transfer but names
 # the old repository; every pull request call names it, because `gh`, left to choose, looks on the
-# upstream of a fork clone.
+# upstream of a fork clone. The branch's pull request lookup also leaves its title, as GitHub holds
+# it, in $pr_title.
 unconfirmed_pr() {
-  local url=$1 pr_repo origin named repo head_branch branch_pr
+  local url=$1 pr_repo origin named repo head_branch found branch_pr
   [[ $url =~ ^https://github\.com/([^[:space:]/]+/[^[:space:]/]+)/pull/[0-9]+$ ]] \
     || { echo "$url is not a pull request on a GitHub repository"; return 1; }
   pr_repo=${BASH_REMATCH[1]}
@@ -611,18 +613,20 @@ unconfirmed_pr() {
   head_branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
   [ -n "$head_branch" ] \
     || { echo "git could not name the checked-out branch, so $url could not be confirmed as this branch's"; return 1; }
-  branch_pr=$(gh pr view "$head_branch" --repo "$repo" --json url --jq .url </dev/null 2>/dev/null)
+  found=$(gh pr view "$head_branch" --repo "$repo" --json url,title </dev/null 2>/dev/null)
+  branch_pr=$(jq -r '.url // empty' <<<"$found" 2>/dev/null)
   [ -n "$branch_pr" ] \
     || { echo "gh found no pull request on $repo for the checked-out branch, $head_branch, so $url could not be confirmed as this branch's"; return 1; }
   [ "$(tr '[:upper:]' '[:lower:]' <<<"$branch_pr")" = "$(tr '[:upper:]' '[:lower:]' <<<"$url")" ] \
     || { echo "the checked-out branch's pull request is $branch_pr, not $url"; return 1; }
+  pr_title=$(jq -r '.title // empty' <<<"$found")
 }
 
 # make_records — a record file per started stage, each naming its stage's model and effort, their
 # paths left in $RECORD_FILES. Fails where one could not be made.
 make_records() {
   local pos file
-  local -a findings reason
+  local -a findings reason title
   RECORD_FILES=()
   for pos in "${!STAGE_ROW[@]}"; do
     case ${STAGE_ROW[pos]} in
@@ -633,11 +637,14 @@ make_records() {
     # A stage that did not fail succeeded: a run that stops later leaves the earlier stages' verdicts accepted.
     reason=()
     [ -z "${STAGE_REASON[pos]:-}" ] || reason=(--reason "${STAGE_REASON[pos]}")
+    title=()
+    [ "${STAGE_ROW[pos]}" != 'Raise PR' ] || title=(--title "$pr_title")
     file="$COST_DIR/record-$pos.json"
     bash "$CHAIN_DIR/pr-record.sh" make --run "${STAGE_ROW[pos]}" --result "$COST_DIR/$pos.json" \
       --at "${STAGE_AT[pos]}" --commit "${STAGE_COMMIT[pos]}" "${findings[@]}" \
       --model "${STAGE_MODEL[pos]}" --effort "${STAGE_EFFORT[pos]}" \
-      --outcome "${STAGE_OUTCOME[pos]:-succeeded}" ${reason[@]+"${reason[@]}"} </dev/null > "$file" || return 1
+      --outcome "${STAGE_OUTCOME[pos]:-succeeded}" ${reason[@]+"${reason[@]}"} ${title[@]+"${title[@]}"} \
+      </dev/null > "$file" || return 1
     RECORD_FILES+=("$file")
   done
 }
