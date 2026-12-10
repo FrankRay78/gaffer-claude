@@ -14,11 +14,9 @@
 # BUILD. out/costs.csv and out/findings-counts.csv, a row per pull request with a Closed record
 # (docs/chain.md → The columns of the extracts describes every column); out/findings.csv, a row per
 # finding any record lists, its outcome the latest word on it (docs/chain.md → The findings
-# extract); out/records.jsonl, every record with its repository and pull request; and out/open.md,
-# the pull requests with records but
-# no Closed record. Anything under records/ that is not one record in its own file at
-# records/<owner>/<repo>/<pr>/<name>.json, or a record kept twice, fails the build, naming it, and
-# leaves out/ as it was.
+# extract); and out/records.jsonl, every record with its repository and pull request. Anything
+# under records/ that is not one record in its own file at records/<owner>/<repo>/<pr>/<name>.json,
+# or a record kept twice, fails the build, naming it, and leaves out/ as it was.
 #
 # Prerequisites: jq on PATH. Tests: stats.tests.sh beside this file.
 #
@@ -97,7 +95,7 @@ ROWS='
   | map((map(select(.run == "Closed")) | sort_by(.close.closedAt) | last) as $closed
     | select($closed != null)
     | (map(select(.run == "PR Review")) | sort_by(.at) | first) as $first
-    | {repo: .[0].repo, pr: .[0].pr, title: $closed.close.title, merged: $closed.close.merged,
+    | {repo: .[0].repo, pr: .[0].pr, merged: $closed.close.merged,
        closed: $closed.close.closedAt,
        code: ($closed.close.lines.code | size), tests: ($closed.close.lines.tests | size),
        docs: ($closed.close.lines.docs | size),
@@ -122,8 +120,8 @@ CSV="$CSV_TEXT"'
   def money: if . == null then "" elif . < 0 then "-" + (-. | money)
     else "\((. / 100) | floor).\(. % 100 | tostring | if length == 1 then "0" + . else . end)" end;
   def millions: if . == null then "" elif . < 0 then "-" + (-. | millions) else "\(. / 10 | floor).\(. % 10)" end;
-  "Repo,PR,Url,Title,Merged,Closed,CodeLines,TestLines,DocsLines,Risk,HumanReview,BuildCost,VerifyCost,RaisePrCost,PreReviewCost,ChainSubtotalCost,ReviewCost,FollowUp1Cost,FollowUp2Cost,ReviewSubtotalCost,RefreshCost,TotalCost,TotalTokensMillions",
-  (.[] | [(.repo | q), .pr, "https://github.com/\(.repo)/pull/\(.pr)", (.title | q), .merged, (.closed[0:10] | q),
+  "Repo,PR,Url,Merged,Closed,CodeLines,TestLines,DocsLines,Risk,HumanReview,BuildCost,VerifyCost,RaisePrCost,PreReviewCost,ChainSubtotalCost,ReviewCost,FollowUp1Cost,FollowUp2Cost,ReviewSubtotalCost,RefreshCost,TotalCost,TotalTokensMillions",
+  (.[] | [(.repo | q), .pr, "https://github.com/\(.repo)/pull/\(.pr)", .merged, (.closed[0:10] | q),
       .code, .tests, .docs, (.risk | q), (.human | q),
       ([.build, .verify, .raise, .prereview, .chain, .review, .followup1, .followup2, .reviews, .refresh, .total] | map(money) | join(",")),
       (.tokens | millions)]
@@ -168,14 +166,6 @@ FINDING_CSV="$CSV_TEXT"'
   (.[] | [(.repo | q), .pr, (.stage | q), (.commit | q), (.model | q), (.effort | q), (.review // ""), (.n // ""),
       (.severity | q), (.kind | q), (.file | q), (.line // ""), (.summary | q), (.verdict | q), (.outcome | q), (.reason | q)]
     | map(tostring) | join(","))'
-
-OPEN='
-  group_by([.repo, .pr])
-  | map(select(all(.[]; .run != "Closed")) | {repo: .[0].repo, pr: .[0].pr, count: length, last: (map(.at) | max)})
-  | sort_by(.last) | reverse
-  | if length == 0 then "No pull request has records without a Closed record." else
-      (.[] | "- [\(.repo | split("/")[1])#\(.pr)](https://github.com/\(.repo)/pull/\(.pr)) — \(.count) record(s), the last at \(.last)")
-    end'
 
 build() {
   [ $# -le 1 ] || refuse "build takes at most the stats repository's root"
@@ -223,10 +213,6 @@ build() {
   jq -r "$CSV" "$tmp/rows.json" > "$tmp/out/costs.csv"
   jq -r "$FINDINGS" "$tmp/rows.json" > "$tmp/out/findings-counts.csv"
   jq -s -c "$FINDING_ROWS" "$tmp/out/records.jsonl" | jq -r "$FINDING_CSV" > "$tmp/out/findings.csv"
-  {
-    printf '# Pull requests with records and no Closed record\n\n'
-    jq -s -r "$OPEN" "$tmp/out/records.jsonl"
-  } > "$tmp/out/open.md"
 
   rm -rf "$root/out"
   mv "$tmp/out" "$root/out"
