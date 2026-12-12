@@ -29,13 +29,27 @@ The steps in this file are generic. The conventions they run on — the formatte
 
 How Review B runs is named by `REVIEW.md` → *Where it runs* — the plugin's `${CLAUDE_PLUGIN_ROOT}/defaults/REVIEW.md` and the repository's `REVIEW.md`, read the same way. A section under any other heading is read too, and applied where its text says. Where neither file has a heading, the step concerned runs on its generic rule alone, and the final report names each heading found in neither. A step whose convention is the thing itself — the command to run, the file to write — has no generic rule and no default, so where the repository supplies none the command STOPS rather than invent one, with the reason `conventions missing: <heading>`; the one exception is the formatter, whose default is none (step 1a). The repository's `CONVENTIONS.md` is read from the root of the repository this command runs in, and trusted as this command file is. The harness itself is not a repository convention: the verdict protocol, whatever drives the chain by reading it, and the sibling commands stay named in the steps, so whoever edits the protocol sees what consumes it.
 
+## The branch's base
+
+The base is the branch this one was built on: `main`, unless the branch is stacked on another. Read it from local git config with `git config --get "branch.<branch>.gafferBase"`, `<branch>` being the checked-out branch. Below, `<base>` is the branch's name and `<base-ref>` the revision to compare against.
+
+- **It prints nothing (exit 1), or `main`:** both are `main`, the local branch, unfetched.
+- **It names any other branch:** fetch origin's copy with `git fetch origin "+refs/heads/<base>:refs/remotes/origin/<base>"`. `<base-ref>` is `origin/<base>`.
+
+Where the base cannot be had, STOP: never fall back to `main`.
+
+- The fetch says it couldn't find the remote ref. Reason: `base branch <base> not found on origin`.
+- The fetch fails any other way: quote git above the verdict. Reason: `base branch <base> could not be fetched`.
+- `git config` exits with anything but 0 or 1: quote git above the verdict. Reason: `the branch's base could not be read`.
+
 ## Steps
 
 **Every STOP below ends its report with the failure verdict, and nothing after it.** Where a step names the reason (`formatting failed`), report that reason verbatim; where it does not, write a short reason of your own. Whatever else the stop has to say — which finding was raised and by whom, what state the tree is in, what the recovery is — goes *above* the verdict, however naturally it reads to close on it. A stop message whose last line is not the verdict reaches whatever drives the chain as `no readable verdict` instead of the reason, and a runner that parks a failed issue then parks it with that non-reason.
 
-0. **Preconditions (before any suite run or review).** Each of the three is a **failure**, so each STOPS with the *Final report*'s failure verdict as the report's last line and nothing after it. Report the reason below verbatim; the explanatory sentence for a human goes *above* the verdict.
+0. **Preconditions (before any suite run or review).** Each of these is a **failure**, so each STOPS with the *Final report*'s failure verdict as the report's last line and nothing after it. Report the reason below verbatim; the explanatory sentence for a human goes *above* the verdict.
    - Run `git rev-parse --abbrev-ref HEAD`. If it is `main`, STOP immediately. Reason: `/gaffer:verify was run on main, not a feature branch`. Do not run the format pass or the suite, do not spawn reviewers.
-   - Run `git log main..HEAD --oneline`. If empty, STOP immediately. Reason: `no commits on this branch over main`. Do not run the suite or spawn reviewers.
+   - Find the branch's base (*The branch's base*). Where that says to STOP, do not run the format pass or the suite, do not spawn reviewers.
+   - Run `git log <base-ref>..HEAD --oneline`. If empty, STOP immediately. Reason: `no commits on this branch over <base>`. Do not run the suite or spawn reviewers.
    - Require a **clean working tree**. Run `git status --porcelain`; if it is non-empty, STOP, adding that committing or stashing them is the recovery. Reason: `the working tree has uncommitted changes`. A clean tree is what makes step 3 correct: after the review, *anything* that shows up in the tree is a review edit and nothing else.
 
 1. **Format (1a), then the full test run (1b).**
@@ -53,7 +67,7 @@ How Review B runs is named by `REVIEW.md` → *Where it runs* — the plugin's `
    - **Not green ⇒ follow *When a suite run is not green* below**, which decides whether the run stops or carries on. Where it stops, report the failures to the invoker and do nothing else — no review subagents. Where it carries on, go to step 2.
    - **Green ⇒ continue.**
 
-2. **Review (synchronous — this is Review A).** One round, over the whole branch diff, `git diff main...HEAD`. Note `git rev-parse HEAD` before spawning anyone; step 3 opens by checking it.
+2. **Review (synchronous — this is Review A).** One round, over the whole branch diff, `git diff <base-ref>...HEAD`. Note `git rev-parse HEAD` before spawning anyone; step 3 opens by checking it. On a base other than `main`, give every reviewer you spawn that command as the diff, say that what `<base>` introduced is not this branch's, and tell `pr-review-toolkit:code-simplifier` to edit only what the diff changes.
 
    **There is no second round.** Earlier rounds reviewed only text `/gaffer:verify` had just written, and fed themselves; Review B reads the fix commit on the pull request. So do not go back over your own fixes with another set of reviewers, however short the fix.
 
@@ -80,11 +94,13 @@ How Review B runs is named by `REVIEW.md` → *Where it runs* — the plugin's `
 
    - **Severity** — the highest rating any reviewer who reported the finding gave it, on the scale they were briefed to use. A reviewer who reported it with no rating on that scale — unrated, or rated on a scale of its own — counts as having rated it Important when the finding is a defect and Suggestion when it is not, and the report marks the finding **unrated**. A hunk of the cleaned diff is a Suggestion. One more thing raises a severity, and nothing lowers it: a confirmed defect in scope takes at least the Important row whatever its reviewer called it. A *defect* is something wrong — code that misbehaves or breaks something, text that states something false, a comment the branch added or changed that breaks the comment rule — as against an improvement to something already correct. So a cleaned-diff hunk that cuts such a comment, once validated, takes the Important row and is fixed, not left to discretion.
    - **Blocker** — a correctness bug, breakage, or anything that would ship broken.
-   - **In scope** — the finding concerns the branch's own new or edited code, or breakage that code causes elsewhere. **Out of scope** — it concerns code the branch did not touch, *and* you have checked that the problem is there on `main`, unchanged by this branch. A finding you have not shown that for is in scope, wherever the file is.
+   - **In scope** — the finding concerns the branch's own new or edited code, or breakage that code causes elsewhere. **Out of scope** — it concerns code the branch did not touch, *and* you have checked that the problem is there on `<base-ref>`, unchanged by this branch. A finding you have not shown that for is in scope, wherever the file is.
    - **Fix it** — fix it in the working tree, with the smallest change that removes the defect (see below). If a confirmed one genuinely cannot be fixed, **STOP and report**, naming the finding, the edits already applied for other findings, and that those edits are uncommitted and unverified. Discarding them is the recovery: committing them to satisfy step 0 on a later run would put untested code on the branch. Declining to fix one and leaving the tree empty is not a clean review.
    - **Not fixed** — do not fix it here. Name it in the final report with its severity. It does not block the verdict.
    - **Discretionary** — apply it if cheap and clearly correct, otherwise skip it.
    - **Not acted on** — nothing is changed for it, and it does not block the verdict.
+
+   **On a base other than `main`, change no code that only `<base>` introduced**, save where the branch's own change is what broke it. Such code belongs to another pull request: a Suggestion about it is left unapplied, and any edit `pr-review-toolkit:code-simplifier` made to it is undone.
 
    **Make the smallest change that removes the defect.** No reviewer inside `/gaffer:verify` reads a fix, so keep it small enough to be read at a glance on the pull request. Where a sentence states something false, delete it or correct the one fact — do not write a fuller account in its place. A fixed comment, other than required public API documentation, says what is true, at no greater length than that needs, or is deleted where a competent reader would not miss it. Where what you cut argues a decision, carry that reasoning into the body of the step 3 commit message rather than dropping it. Where code misbehaves, change the lines that misbehave — do not restructure around them. Add a test, a guard, a comment or a document only where the finding itself is that it is missing. Anything larger that the review made you want belongs in its own issue, not in this commit.
 
@@ -121,7 +137,7 @@ A run of the build-and-test command that is not green comes here, from this comm
    Where the conventions give no single-test command, re-run the whole build-and-test command three times instead, and record each test as **not determined, failed k of 3** — never as reproduced or intermittent, because three runs cannot tell the two apart (0 of 3: **did not reproduce, failed 0 of 3**). A test that fails in any re-run counts as a failing test.
 
    The counts are of the re-runs only; the run that sent you here is not among them.
-3. **Say whether the branch touched each failing test.** Touched means the branch added or changed the failing test's file: the file appears in `git diff --name-only main...HEAD` or, on a run against uncommitted edits, among those edits. In every other case — the file is untouched, or the output does not show which file the test is in — the report says the link was **not determined**. Never call such a failure unrelated, noise or a known flake: an untouched test file does not show the branch left alone the code the test exercises.
+3. **Say whether the branch touched each failing test.** Touched means the branch added or changed the failing test's file: the file appears in `git diff --name-only <base-ref>...HEAD`, with `<base-ref>` found as *The branch's base* in this file says, its STOPs included, whether or not the run that sent you here has found it, or, on a run against uncommitted edits, among those edits. In every other case — the file is untouched, or the output does not show which file the test is in — the report says the link was **not determined**. Never call such a failure unrelated, noise or a known flake: an untouched test file does not show the branch left alone the code the test exercises.
 4. **Stop or carry on.**
    - Any failing test failed at least once in its re-runs ⇒ **STOP**.
    - The run that sent you here, or any re-run, was not green for a reason its failing tests do not account for — part of the build did not complete, the runner did not start or crashed, or a step such as a coverage or lint gate failed ⇒ **STOP**, with the reason `suite failed: not accounted for by a failing test`.
@@ -163,7 +179,7 @@ Report, in this order:
 
 The entries carry no `n`.
 
-The schema — its fields, what each outcome carries, how it is read — is [`docs/verdict-schema.md`](../docs/verdict-schema.md) in the plugin (`${CLAUDE_PLUGIN_ROOT}/docs/verdict-schema.md`). The fixed reasons this command emits are `formatting failed` (step 1a or step 3), step 0's three precondition reasons, `conventions missing: <heading>` (*Repository conventions*), and the `suite failed: …` forms *When a suite run is not green* gives. Anything else is a short reason of your own.
+The schema — its fields, what each outcome carries, how it is read — is [`docs/verdict-schema.md`](../docs/verdict-schema.md) in the plugin (`${CLAUDE_PLUGIN_ROOT}/docs/verdict-schema.md`). The fixed reasons this command emits are `formatting failed` (step 1a or step 3), step 0's precondition reasons, those of *The branch's base*, `conventions missing: <heading>` (*Repository conventions*), and the `suite failed: …` forms *When a suite run is not green* gives. Anything else is a short reason of your own.
 
 What ends the report is the whole of what the chain reads:
 
