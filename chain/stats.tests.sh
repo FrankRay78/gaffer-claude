@@ -150,8 +150,8 @@ ok "it succeeds and writes the extracts, and no costs.md" \
 ok "nothing in out/ links to costs.md" '! grep -rqF "costs.md" "$ROOT/out"'
 ok "the header is today's columns, with total tokens and without model and effort" \
   '[ "$(head -1 "$ROOT/out/costs.csv")" = "Repo,PR,Url,Merged,Closed,CodeLines,TestLines,DocsLines,Risk,HumanReview,BuildCost,VerifyCost,RaisePrCost,PreReviewCost,ChainSubtotalCost,ReviewCost,FollowUp1Cost,FollowUp2Cost,ReviewSubtotalCost,RefreshCost,TotalCost,TotalTokensMillions" ]'
-ok "newest close first, and a pull request with no Closed record has no row" \
-  '[ "$(awk -F, "NR > 1 { print \$2 }" "$ROOT/out/costs.csv" | paste -sd,)" = "7,5" ]'
+ok "rows run by pull request number, and a pull request with no Closed record has no row" \
+  '[ "$(awk -F, "NR > 1 { print \$2 }" "$ROOT/out/costs.csv" | paste -sd,)" = "5,7" ]'
 ok "a row links its pull request, and gives its close date" \
   '[ "$(cells costs.csv o/r 5 Url Closed)" = "https://github.com/o/r/pull/5/\"2026-12-02\"" ]'
 ok "lines are added plus deleted, by kind" '[ "$(cells costs.csv o/r 5 CodeLines TestLines DocsLines)" = "1234/310/42" ]'
@@ -166,7 +166,7 @@ ok "a pull request closed unmerged says so" '[ "$(cells costs.csv o/r 7 Merged)"
 ok "a review that gave no tier leaves it empty, and a chain that never ran leaves its cells empty" \
   '[ "$(cells costs.csv o/r 7 Risk HumanReview BuildCost VerifyCost RaisePrCost PreReviewCost ChainSubtotalCost)" = "\"\"/\"Optional\"/////" ]'
 ok "numbers plain and text quoted" \
-  '[ "$(sed -n 2p "$ROOT/out/costs.csv")" = "\"o/r\",7,https://github.com/o/r/pull/7,false,\"2026-12-04\",5,0,0,\"\",\"Optional\",,,,,,2.00,,,2.00,,2.00," ]'
+  '[ "$(sed -n 3p "$ROOT/out/costs.csv")" = "\"o/r\",7,https://github.com/o/r/pull/7,false,\"2026-12-04\",5,0,0,\"\",\"Optional\",,,,,,2.00,,,2.00,,2.00," ]'
 
 echo "findings-counts.csv holds each stage's counts beside the costs:"
 STAGES="Verify PreReview PrReview FollowUp1 FollowUp2"
@@ -445,6 +445,53 @@ run store bundle.json
 run build
 ok "its counts stay in findings-counts.csv and it has no finding rows" \
   '[ "$RC" = 0 ] && [ "$(wc -l < "$ROOT/out/findings.csv" | tr -d " ")" = 1 ] && [ "$(jq -r .truncated "$ROOT/out/records.jsonl")" = true ]'
+
+# listed <repo> <pr> <record-at> <closed-at> — a closed pull request with one finding, stored.
+listed() {
+  bundle "$1" "$2" \
+    "$(made --run 'PR Review' --at "$3" --with-notes --review-id 900 --findings "$(detailed "$(findings 0 1 0 n n 1)" - "$(it 1 major tests confirmed open)")")" \
+    "$(closed "$4" true 'Listed' 1 0 0 0 0 0)"
+  bash "$SCRIPT" store "$ROOT/bundle.json" "$ROOT" >/dev/null
+}
+# order <extract> — the pull requests of an extract's rows as repo#pr, in file order, a run of one
+# pull request's rows given once.
+order() {
+  case $1 in
+    *.jsonl) jq -r '"\(.repo)#\(.pr)"' "$ROOT/out/$1" ;;
+    *) awk -F, 'NR > 1 { gsub(/"/, "", $1); print $1 "#" $2 }' "$ROOT/out/$1" ;;
+  esac | uniq | paste -sd,
+}
+# every_order <expected> <extract…> — whether each of those extracts lists that order.
+every_order() { local want=$1 e; shift; for e in "$@"; do [ "$(order "$e")" = "$want" ] || return 1; done; }
+EXTRACTS="costs.csv findings-counts.csv findings.csv records.jsonl"
+
+echo "Every extract lists its rows by repository, then pull request number:"
+# SCENARIO: The summaries follow pull request number, not close time
+new_case
+listed o/r 10 2026-12-01T10:00:00Z 2026-12-03T09:00:00Z
+listed o/r 11 2026-12-01T09:00:00Z 2026-12-02T09:00:00Z
+listed o/r 12 2026-12-01T08:00:00Z 2026-12-04T09:00:00Z
+run build
+ok "the summaries list a lower number first, whenever it closed" \
+  '[ "$RC" = 0 ] && every_order "o/r#10,o/r#11,o/r#12" costs.csv findings-counts.csv'
+# SCENARIO: Pull request numbers compare as numbers
+new_case
+listed o/r 10 2026-12-01T09:00:00Z 2026-12-03T09:00:00Z
+listed o/r 9 2026-12-01T10:00:00Z 2026-12-02T09:00:00Z
+run build
+ok "every extract lists 9 before 10" '[ "$RC" = 0 ] && every_order "o/r#9,o/r#10" $EXTRACTS'
+# SCENARIO: Repositories group before pull requests
+new_case
+listed p/s 3 2026-12-01T08:00:00Z 2026-12-05T09:00:00Z
+listed o/r 20 2026-12-01T09:00:00Z 2026-12-04T09:00:00Z
+listed p/s 15 2026-12-01T10:00:00Z 2026-12-02T09:00:00Z
+listed o/r 4 2026-12-01T11:00:00Z 2026-12-03T09:00:00Z
+run build
+ok "every extract lists one repository's rows before the other's, each by number" \
+  '[ "$RC" = 0 ] && every_order "o/r#4,o/r#20,p/s#3,p/s#15" $EXTRACTS'
+cp -r "$ROOT/out" "$ROOT/before"
+run build
+ok "building the same records again gives the same bytes" '[ "$RC" = 0 ] && diff -r "$ROOT/before" "$ROOT/out" >/dev/null'
 
 echo "Wrong invocation is refused:"
 new_case
