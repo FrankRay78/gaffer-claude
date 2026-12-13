@@ -19,9 +19,10 @@
 #
 # Stored records are not held to pr-record.sh's shape check again. A file the build cannot read is
 # left where it is and named, in the output and in out/build-errors.txt, and the build still succeeds.
-# So is an empty pull request folder, and a copy of a record its pull request holds under a name that
-# sorts later. A build that fails leaves out/ as it was: in a stats repository's workflow the record
-# for the pull request is then not kept, and the job is run again once the cause in its log is fixed.
+# So is an empty pull request folder and, where a pull request holds a record more than once, every
+# copy but the one whose name sorts last. A build that fails leaves out/ as it was: in
+# gaffer-record.yml the record for the pull request is then not kept, and the job is run again once
+# the cause in its log is fixed.
 #
 # Prerequisites: jq on PATH. Tests: stats.tests.sh beside this file.
 #
@@ -78,9 +79,10 @@ store() {
 }
 
 # What the build asks of a stored file, apart from its place under records/: one JSON object, in which
-# whatever the rows look into is an object, or a list of them. Kept apart from pr-record.sh's shape
-# check, so that tightening that one never leaves out a record already stored. It prints the record's
-# id, then the record under the repository and pull request of its folder.
+# whatever would stop the rows is, where present, an object or a list of objects. Kept apart from
+# pr-record.sh's shape check, so that tightening that one never leaves out a record already stored. It
+# prints the record's id, JSON-encoded to stay on one line and blank if not a string, then the record
+# under the repository and pull request of its folder.
 READ='
   def object_or_absent: . == null or type == "object";
   def objects_or_absent: . == null or (type == "array" and all(.[]; type == "object"));
@@ -95,7 +97,7 @@ READ='
     and (.settled | objects_or_absent);
   if length == 1 and (.[0] | readable)
   then .[0] | (.id | if type == "string" then @json else "" end),
-    ({repo: $repo, pr: $pr} + . + {repo: $repo, pr: $pr} | tojson)
+    ({repo: $repo, pr: $pr} + del(.repo, .pr) | tojson)
   else error("unreadable") end'
 
 # A value of a type the extracts cannot show reads as blank, as a missing one does.
@@ -124,7 +126,7 @@ ROWS="$VALUES"'
       then [$c.modelUsage[] | [.inputTokens, .outputTokens, .cacheReadInputTokens, .cacheCreationInputTokens] | complete] | complete
       else [$c.usage // {} | .input_tokens, .output_tokens, .cache_creation_input_tokens, .cache_read_input_tokens] | complete end;
   def sum_of(f): [.[] | select(.run | f) | cents] | if length == 0 or any(. == null) then null else add end;
-  def size: if (.added | type) == "number" and (.deleted | type) == "number" then .added + .deleted else null end;
+  def size: [.added, .deleted] | complete;
   def counts(f): [.[] | select(.run | f)] | sort_by(.at, .id) as $runs
     | ["critical", "major", "minor", "mechanical", "fixed", "left"]
     | map(. as $k | [$runs[] | .findings | if type == "object" then .[$k] else null end]
@@ -221,7 +223,7 @@ build() {
 
   # The bracket ranges below are ASCII's in the C locale alone.
   local LC_ALL=C
-  local file out id record key
+  local file out id record key rc
   local -a left=()
   local -A seen=()
   if [ -d "$root/records" ]; then
@@ -231,8 +233,10 @@ build() {
     # Last name first, so that of two copies of a record the one whose name sorts last is kept.
     LC_ALL=C sort -z -r -o "$tmp/files" "$tmp/files"
     while IFS= read -r -d '' file; do
+      # 2, 4 and 5 are jq failing to open or parse a file; any other failure says nothing about it.
       if [[ $file =~ ^records/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/([1-9][0-9]*)/[^/.][^/]*\.json$ ]] \
-          && out=$(jq -s -r --arg repo "${BASH_REMATCH[1]}" --argjson pr "${BASH_REMATCH[2]}" "$READ" "$root/$file" 2>/dev/null); then
+          && { out=$(jq -s -r --arg repo "${BASH_REMATCH[1]}" --argjson pr "${BASH_REMATCH[2]}" "$READ" "$root/$file" 2>/dev/null) \
+            || { rc=$?; [[ $rc == [245] ]] || die "jq failed with status $rc on $file; out/ is unchanged."; false; }; }; then
         { IFS= read -r id; IFS= read -r record; } <<<"$out"
         key=${file%/*}/$id
         if [ -z "$id" ] || [ -z "${seen[$key]:-}" ]; then
