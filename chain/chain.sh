@@ -12,6 +12,9 @@
 # non-zero exit, or a stall past its time limit — stops the run, and the closing line names the
 # stage, its position and the reason.
 #
+# With --base <branch> the issue is built on that branch instead, and the pull request is stacked
+# on it; the run still starts from main.
+#
 # WHY. Typed by hand, the chain spends most of its wall-clock waiting for someone to read one
 # stage's report and start the next. The ordering is enforced here, outside the model, so no
 # stage can start over unverified work.
@@ -102,8 +105,9 @@ USAGE_LIMIT_EXIT=75
 CONFIG_EXIT=78
 
 usage() {
-  echo "usage: chain.sh [--dry-run] [--skip-permissions] [--settings <file>] <issue>" >&2
+  echo "usage: chain.sh [--dry-run] [--skip-permissions] [--settings <file>] [--base <branch>] <issue>" >&2
   echo "  <issue>: one issue, as the repository's tracker names it; it is handed to the stages as typed" >&2
+  echo "  --base <branch>: build the issue on this branch, as origin holds it, instead of main" >&2
   echo "  --dry-run: list the stages that would run, and run nothing" >&2
   echo "  --skip-permissions: run every stage with --dangerously-skip-permissions (see docs/chain.md)" >&2
   echo "  --settings <file>: the settings file read over the plugin's for stage models, and for skip_permissions (default .gaffer/chain.json, if present)" >&2
@@ -113,11 +117,15 @@ dry_run=0
 skip_permissions=0
 settings_file=
 settings_named=0
+base=
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) dry_run=1; shift ;;
     --skip-permissions) skip_permissions=1; shift ;;
     --settings) [ $# -ge 2 ] || { usage; exit 1; }; settings_file=$2; settings_named=1; shift 2 ;;
+    # The value becomes words of the build stage's prompt, so it must be one, and not an option.
+    # Whether origin has the branch is the build stage's to check.
+    --base) case ${2-} in ''|-*|*[[:space:]]*) usage; exit 1 ;; esac; base=$2; shift 2 ;;
     --*) usage; exit 1 ;;
     *) break ;;
   esac
@@ -204,13 +212,17 @@ RAISE_PR_MODEL_EFFORT=$(stage_model_effort raise-pr) || exit "$CONFIG_EXIT"
 PRE_REVIEW_MODEL_EFFORT=$(stage_model_effort pre-review) || exit "$CONFIG_EXIT"
 
 STAGE_COUNT=4
+# Only the build stage is told the base: it records it on the branch it creates, and the later
+# stages read it from there.
+BUILD_PROMPT="/gaffer:build $issue"
+if [ -n "$base" ] && [ "$base" != main ]; then BUILD_PROMPT="$BUILD_PROMPT --base $base"; fi
 RAISE_PR_PROMPT="/gaffer:raise-pr --draft $issue"
 
 # Report mode reaches no git or claude command, so it cannot change anything.
 if [ "$dry_run" = 1 ]; then
   echo "chain: dry run for issue $issue — nothing will be run"
   shown() { local m e; read -r m e <<<"$1"; echo "($m, $e)"; }
-  echo "  1. build: /gaffer:build $issue $(shown "$BUILD_MODEL_EFFORT")"
+  echo "  1. build: $BUILD_PROMPT $(shown "$BUILD_MODEL_EFFORT")"
   echo "  2. verify: /gaffer:verify $(shown "$VERIFY_MODEL_EFFORT")"
   echo "  3. raise-pr: $RAISE_PR_PROMPT $(shown "$RAISE_PR_MODEL_EFFORT")"
   echo "  4. pre-review: /gaffer:pre-review $(shown "$PRE_REVIEW_MODEL_EFFORT")"
@@ -403,20 +415,27 @@ usage_limit_reason() {
 }
 
 # branch_state — what a stopping run leaves behind: the commits the current branch holds over
-# main, and whether the working tree is dirty. Read-only, like everything else the chain does to
+# its recorded base (branch.<branch>.gafferBase, else main), and whether the working tree is dirty.
+# A base other than main is read as origin's copy was last fetched: the local one may lag it. Read-only, like everything else the chain does to
 # the repository. Printed *before* fail()'s closing lines, not after, so the two closing lines stay
 # the last thing in the output: chain.tests.sh reads them from the tail, and so does a person.
 branch_state() {
-  local branch commits status
+  local branch over ref commits status
   if ! branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null) || [ -z "$branch" ]; then
     echo "chain: the branch state could not be read; git did not name a branch."
-  elif ! commits=$(git log main..HEAD --oneline 2>/dev/null); then
-    echo "chain: the commits $branch holds over main could not be read."
-  elif [ -z "$commits" ]; then
-    echo "chain: $branch holds no commits over main."
   else
-    echo "chain: $branch holds $(grep -c '' <<<"$commits") commit(s) over main:"
-    sed 's/^/  /' <<<"$commits"
+    over=$(git config --get "branch.$branch.gafferBase" 2>/dev/null)
+    over=${over:-main}
+    ref=$over
+    [ "$over" = main ] || ref="origin/$over"
+    if ! commits=$(git log "$ref..HEAD" --oneline 2>/dev/null); then
+      echo "chain: the commits $branch holds over $over could not be read."
+    elif [ -z "$commits" ]; then
+      echo "chain: $branch holds no commits over $over."
+    else
+      echo "chain: $branch holds $(grep -c '' <<<"$commits") commit(s) over $over:"
+      sed 's/^/  /' <<<"$commits"
+    fi
   fi
   if ! status=$(git status --porcelain 2>/dev/null); then
     echo "chain: the working tree state could not be read."
@@ -730,7 +749,7 @@ fi
 COST_DIR=$(mktemp -d) || { echo "chain: refused — mktemp failed; no stage was started."; exit 1; }
 trap 'rm -rf "$COST_DIR"' EXIT
 
-run_stage 1 build "/gaffer:build $issue" ready "$BUILD_LIMIT" "$BUILD_MODEL_EFFORT"
+run_stage 1 build "$BUILD_PROMPT" ready "$BUILD_LIMIT" "$BUILD_MODEL_EFFORT"
 run_stage 2 verify /gaffer:verify verified "$VERIFY_LIMIT" "$VERIFY_MODEL_EFFORT"
 run_stage 3 raise-pr "$RAISE_PR_PROMPT" raised "$RAISE_PR_LIMIT" "$RAISE_PR_MODEL_EFFORT"
 # The pull request raise-pr opened is a draft, and this stage reviews it with the repository's own
