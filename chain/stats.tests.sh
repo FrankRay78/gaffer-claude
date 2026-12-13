@@ -492,6 +492,18 @@ ok "every extract lists one repository's rows before the other's, each by number
 cp -r "$ROOT/out" "$ROOT/before"
 run build
 ok "building the same records again gives the same bytes" '[ "$RC" = 0 ] && diff -r "$ROOT/before" "$ROOT/out" >/dev/null'
+# The ids run against the times, so only the time can put the older record first.
+new_case
+for spec in '11 00000001 later' '10 ffffffff earlier'; do
+  read -r hour id summary <<<"$spec"
+  bundle o/r 5 "$(made --run 'PR Review' --at "2026-12-01T$hour:00:00Z" --with-notes --review-id 900 \
+    --findings "$(detailed "$(findings 0 1 0 n n 1)" - "$(it 1 major tests confirmed open "$summary")")" |
+    jq -c --arg id "$id-0000-4000-8000-000000000000" '.id = $id')"
+  bash "$SCRIPT" store "$ROOT/bundle.json" "$ROOT" >/dev/null
+done
+run build
+ok "within a pull request, the older record is listed first" \
+  '[ "$RC" = 0 ] && [ "$(fcells Summary | paste -sd,)" = "\"earlier\",\"later\"" ] && [ "$(jq -r .at "$ROOT/out/records.jsonl" | paste -sd,)" = "2026-12-01T10:00:00Z,2026-12-01T11:00:00Z" ]'
 
 echo "Wrong invocation is refused:"
 new_case
