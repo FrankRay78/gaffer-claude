@@ -520,13 +520,15 @@ one=$(cd "$ROOT" && ls records/o/r/7/*.json | head -1)
 left_out() {
   local path=$2
   run build
-  ok "$1" '[ "$RC" = 0 ] && [ "$(left)" = "$path" ] && grep -qF "$path" <<<"$OUTPUT" && cmp -s "$ROOT/out/records.jsonl" "$ROOT/before/records.jsonl" && [ -e "$ROOT/$path" ] && ! ls -a "$ROOT" | grep -q "^.stats-build"'
+  ok "$1" '[ "$RC" = 0 ] && [ "$(left)" = "$path" ] && grep -qF "$path" <<<"$OUTPUT" && cmp -s "$ROOT/out/records.jsonl" "$ROOT/before/records.jsonl" && { [ -e "$ROOT/$path" ] || [ -L "$ROOT/$path" ]; } && ! ls -a "$ROOT" | grep -q "^.stats-build"'
   rm -r "$ROOT/$path"
 }
 bad=records/o/r/7/bad.json
 : > "$ROOT/$bad"; left_out "an empty file" "$bad"
 cat "$ROOT/$one" "$ROOT/$one" > "$ROOT/$bad"; left_out "a file holding two records" "$bad"
 jq -s -c . "$ROOT/$one" > "$ROOT/$bad"; left_out "a file that is not an object" "$bad"
+echo null > "$ROOT/$bad"; left_out "a file holding null" "$bad"
+ln -s missing "$ROOT/$bad"; left_out "a file that cannot be opened" "$bad"
 for change in '.cost = "free"' '.cost.modelUsage = 3' '.cost.modelUsage = {a: 3}' '.cost.usage = "none"' \
   '.close = "yes"' '.close = {lines: 3}' '.close = {lines: {code: 3}}' '.review = "Low"' \
   '.close = {lines: {tests: 3}}' '.close = {lines: {docs: 3}}' \
@@ -535,7 +537,8 @@ for change in '.cost = "free"' '.cost.modelUsage = 3' '.cost.modelUsage = {a: 3}
   left_out "a field of a type the build cannot use: $change" "$bad"
 done
 cp "$ROOT/$one" "$ROOT/records/o/r/stray.json"; left_out "a file outside a pull request's folder" records/o/r/stray.json
-cp "$ROOT/$one" "$ROOT/records/o/r/7/.hidden.json"; left_out "a hidden file" records/o/r/7/.hidden.json
+jq -c '.id = "ffffffff-0000-4000-8000-000000000000"' "$ROOT/$one" > "$ROOT/records/o/r/7/.hidden.json"; left_out "a hidden file" records/o/r/7/.hidden.json
+cp "$ROOT/$one" "$ROOT/$bad.bak"; left_out "a file that is not .json" "$bad.bak"
 mkdir "$ROOT/records/o/r/7/sub"; cp "$ROOT/$one" "$ROOT/records/o/r/7/sub/deep.json"; left_out "a file below a pull request's folder" records/o/r/7/sub/deep.json
 for pr in x7 0 07; do
   mkdir "$ROOT/records/o/r/$pr"; cp "$ROOT/$one" "$ROOT/records/o/r/$pr/a.json"
@@ -571,15 +574,15 @@ bundle o/r 5 \
   "$(closed 2026-12-02T09:00:00Z true 'Odd' 1 2 3 4 5 6)"
 run store bundle.json
 odd() { local f; f=$(cd "$ROOT" && ls records/o/r/5/*-"$1"-*.json); jq -c "$2" "$ROOT/$f" > "$ROOT/x" && mv "$ROOT/x" "$ROOT/$f"; }
-odd build '.run = 7'
-odd pr-review '.model = 5 | .commit = [] | .effort = {} | .reviewId = "900" | .review = {risk: 3, humanReview: false} | .items[0] |= (.severity = 1 | .kind = [] | .file = {} | .line = "x" | .summary = 4 | .n = "1" | .verdict = 1 | .outcome = [] | .reason = {}) | .repo = "someone/else" | .pr = 99'
+odd build '.run = 7 | .items = [{}]'
+odd pr-review '.model = 5 | .commit = [] | .effort = {} | .reviewId = "900" | .review = {risk: 3, humanReview: false} | .items[0] |= (.severity = 1 | .kind = [] | .file = {} | .line = "x" | .summary = 4 | .n = "1" | .verdict = 1 | .outcome = [] | .reason = {}) | .findings = "x" | .repo = "someone/else" | .pr = 99'
 odd closed '.close.merged = "yes" | .close.closedAt = 5 | .close.lines.code.added = "x" | del(.close.lines.tests)'
 run build
 ok "the build succeeds and leaves nothing out" '[ "$RC" = 0 ] && [ ! -e "$ROOT/out/build-errors.txt" ]'
 ok "the pull request's row is blank where the values are, and no cell says null" \
   '[ "$(cells costs.csv o/r 5 Merged Closed CodeLines TestLines DocsLines Risk HumanReview BuildCost)" = "/\"\"///11/\"\"/\"\"/" ] && ! grep -qw null "$ROOT"/out/*.csv'
 ok "a finding's row is blank where the values are" \
-  '[ "$(fcells Commit Model Effort Review N Severity Kind File Line Summary Verdict Outcome Reason)" = "\"\"/\"\"/\"\"///\"\"/\"\"/\"\"//\"\"/\"\"/\"\"/\"\"" ]'
+  '[ "$(fcells Commit Model Effort Review N Severity Kind File Line Summary Verdict Outcome Reason | tail -1)" = "\"\"/\"\"/\"\"///\"\"/\"\"/\"\"//\"\"/\"\"/\"\"/\"\"" ]'
 ok "a record's repository and pull request are those of its folder" \
   '[ "$(jq -r "\"\(.repo)#\(.pr)\"" "$ROOT/out/records.jsonl" | sort -u)" = "o/r#5" ]'
 odd closed 'del(.close)'

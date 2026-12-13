@@ -233,7 +233,7 @@ build() {
     # Last name first, so that of two copies of a record the one whose name sorts last is kept.
     LC_ALL=C sort -z -r -o "$tmp/files" "$tmp/files"
     while IFS= read -r -d '' file; do
-      # 2, 4 and 5 are jq failing to open or parse a file; any other failure says nothing about it.
+      # 2, 4 and 5 are jq failing to open, parse or accept a file; any other failure says nothing about it.
       if [[ $file =~ ^records/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/([1-9][0-9]*)/[^/.][^/]*\.json$ ]] \
           && { out=$(jq -s -r --arg repo "${BASH_REMATCH[1]}" --argjson pr "${BASH_REMATCH[2]}" "$READ" "$root/$file" 2>/dev/null) \
             || { rc=$?; [[ $rc == [245] ]] || die "jq failed with status $rc on $file; out/ is unchanged."; false; }; }; then
