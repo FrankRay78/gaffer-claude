@@ -117,14 +117,24 @@ A stats repository keeps the records one or more source repositories ship, and t
 
 What it holds:
 
-- `records/<owner>/<repo>/<pr>/<at>-<run>-<id8>.json` — one schema 2 record per file, `<at>` the record's time with its colons made dashes, `<run>` its run in lower case with spaces made dashes (`raise-pr`, `review-2`), `<id8>` the first 8 characters of its `id`. `gaffer-record.yml` checks a bundle, refuses one whose `pr` is not its input's, and writes each record whose file does not exist yet: a record delivered twice is stored once.
+- `records/<owner>/<repo>/<pr>/<at>-<run>-<id8>.json` — one schema 2 record per file, `<at>` the record's time with its colons made dashes, `<run>` its run in lower case with spaces made dashes (`raise-pr`, `review-2`), `<id8>` the first 8 characters of its `id`. `gaffer-record.yml` checks a bundle, refuses one whose `pr` is not its input's, and writes each record whose file does not exist yet and whose `id` the pull request's folder does not already hold: a record delivered twice is stored once.
 - `out/`, regenerated whole by every run of either workflow, in the same job that stored the records. Every extract lists its rows in one order: by repository, then by pull request number from lowest to highest, then, within a pull request, by the time its records were made, oldest first.
   - `costs.csv` — one row per pull request with a `Closed` record.
   - `findings-counts.csv` — the same rows, with each reviewing stage's findings counts. Both files start with the `Repo` and `PR` columns, so they join on them; *The columns of the extracts*, below, describes every column.
   - `findings.csv` — one row per finding any record lists, see *The findings extract*, below.
   - `records.jsonl` — every record on a line of its own, with its `repo` and `pr`.
+  - `build-errors.txt` — only where the build left files out: how many, and each one's path (*What a build leaves out*, below).
 
-**Correcting a record** is a hand edit to its file, committed to `main`; then run `gaffer-rebuild.yml`. Git keeps the original. A record file the schema refuses fails the build, naming the file, and leaves `out/` as it was.
+**What a build leaves out.** A bundle is checked against the schema once, as it is stored. A build does not check stored records again, so a record an earlier schema allowed is still built from, a value that is missing or of a type the extracts cannot show reading as blank. A build leaves out only what it cannot read:
+
+- a file that is not one JSON object, or in which, where present and not `null`, `cost`, `cost.usage`, `cost.modelUsage` or one of its models, `close`, `close.lines` or one of its three classes, or `review` is something other than an object, or `items` or `settled` something other than a list of objects;
+- a file that is not at `records/<owner>/<repo>/<pr>/<name>.json`, `<pr>` a pull request number: a hidden or other stray file, or one in a misnamed folder;
+- an empty pull request folder;
+- where a pull request's folder holds more than one file with one `id`, every one but the file whose name sorts last.
+
+What is left out stays where it is, unchanged. The build names each path in its output and in `out/build-errors.txt`, and the run is still green, so look for that file before reading the extracts. A pull request's row is computed from the records that are left, so a left-out record reads as a stage that did not run.
+
+**Correcting a record** is a hand edit to its file, committed to `main`; then run `gaffer-rebuild.yml`. Git keeps the original.
 
 ### The columns of the extracts
 
