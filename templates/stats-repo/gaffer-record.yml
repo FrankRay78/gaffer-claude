@@ -70,7 +70,7 @@ jobs:
           PR_NUMBER: ${{ inputs.pr }}
         run: |
           bash "$RUNNER_TEMP/gaffer/chain/stats.sh" build . \
-            || { echo "::error::records/ holds what the build refuses, named above, so the record for pull request $PR_NUMBER was not kept. Correct that file and run this job again."; exit 1; }
+            || { echo "::error::The build failed, so the record for pull request $PR_NUMBER was not kept. Fix the cause in the log above and run this job again."; exit 1; }
 
       - name: Commit
         env:

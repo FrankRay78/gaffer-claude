@@ -1,6 +1,6 @@
 ---
-description: Build one issue to a green, committed feature branch — reads the issue's acceptance criteria, drives RED-GREEN-REFACTOR, and stops. Setup files /gaffer:init left uncommitted on main are committed first on the issue's branch. Runs unattended; hand the result to /gaffer:verify.
-argument-hint: "<issue reference>"
+description: Build one issue to a green, committed feature branch — reads the issue's acceptance criteria, drives RED-GREEN-REFACTOR, and stops. Setup files /gaffer:init left uncommitted on main are committed first on the issue's branch. --base <branch> builds on that branch instead of main. Runs unattended; hand the result to /gaffer:verify.
+argument-hint: "<issue reference> [--base <branch>]"
 ---
 
 Read `CLAUDE.md` for project context, and the conventions as *Repository conventions* below says, before proceeding.
@@ -19,7 +19,9 @@ Read `CLAUDE.md` for project context, and the conventions as *Repository convent
 $ARGUMENTS
 ```
 
-An issue reference the repository's tracker recognises, such as `239` or `#239`. **If it is empty, ask for one and wait.** That question is the only interaction `/gaffer:build` may have with the invoker; everything after it runs unattended.
+An issue reference the repository's tracker recognises, such as `239` or `#239`, optionally followed by `--base <branch>`. **If there is no reference, ask for one and wait.** That question is the only interaction `/gaffer:build` may have with the invoker; everything after it runs unattended.
+
+`<base>` below is the branch the issue's branch is built on: the one `--base` names, to stack this issue on another's, or `main`. `--base main` is the same as no `--base`, so what a step does *with a base other than `main`* it does not do then. Where `--base` names no branch, or something `git check-ref-format "refs/heads/<base>"` rejects, STOP as in step 1. Reason: `--base names no branch`.
 
 **Load the `gaffer:tracker` skill with the Skill tool before the first tracker operation.** A line written `tracker: <operation> <arguments>` names an operation that skill says how to carry out on this repository's tracker; it is notation, not a command to run.
 
@@ -65,7 +67,8 @@ Two named exceptions, because the project reserves them for discussion. `CONVENT
 1. **Preconditions.** All must hold, checked in this order. Every STOP in this step and the next is a **failure**, so each ends its report with the *Final report*'s failure verdict, carrying the reason given here, as the last line and nothing after it — the explanatory sentence for a human goes *above* it. A stop message whose last line is not the verdict reaches whatever drives the chain as the far less useful `no readable verdict` instead of the reason, and a runner that parks a failed issue then parks it with that non-reason. These stops are the ones that matter most for that: a chain deliberately does not check the fetch, unpushed commits or the issue itself, because `/gaffer:build` does.
    - `git rev-parse --abbrev-ref HEAD` is `main`. If not, STOP: "Run /gaffer:build from main — it creates the issue's branch itself." Reason: `/gaffer:build was not run from main`.
    - `git fetch origin main` succeeds. If not, STOP. Reason: `git fetch origin main failed`.
-   - `git log origin/main..main --oneline` is empty. If not, STOP: "Local main has unpushed commits — push or discard them before building." Step 4 branches from `origin/main`, so those commits would be silently absent from the issue's branch. Reason: `local main has unpushed commits`.
+   - `git log origin/main..main --oneline` is empty. If not, STOP: "Local main has unpushed commits — push or discard them before building." A branch built from `origin/main` would silently lack those commits. Reason: `local main has unpushed commits`.
+   - **With a base other than `main`**, the tree is clean, setup files included: `git status --porcelain --untracked-files=all` prints nothing. If it prints anything, STOP, naming those paths: "Commit or stash your changes before building on another branch." Reason: `the working tree has uncommitted changes`. Nothing is carried, so skip the next bullet.
    - The tree is clean, or holds nothing but setup files this run may carry. Where `git status --porcelain --untracked-files=all` prints nothing, there is nothing to carry. Otherwise run the check below, which decides that; never decide it yourself, from the paths or from what the files hold. A change it does not allow would be swept into the issue's branch at step 4.
 
      ```bash
@@ -76,7 +79,10 @@ Two named exceptions, because the project reserves them for discussion. `CONVENT
      - **It prints any `upstream:` line**: STOP. Name every path it printed and why it is in the way. Give no recovery steps: what to do next is the user's call. Reason: `origin/main changed an uncommitted setup file`.
      - **It prints `other:` lines only**: STOP, naming those paths: "Commit or stash your changes before building." Reason: `the working tree has uncommitted changes`.
      - **It fails any other way**, or the call is denied: STOP, quoting what it reported. Reason: `the uncommitted changes could not be checked`.
-   - `git merge --ff-only origin/main` succeeds, bringing local `main` level with what step 4 branches from. The later stages measure the branch against local `main`, so a `main` left behind would count every upstream commit since as the branch's own. If it fails, STOP. Reason: `local main could not be fast-forwarded to origin/main`.
+   - **With a base other than `main`**, origin has it: `git fetch origin "+refs/heads/<base>:refs/remotes/origin/<base>"` succeeds. If git says it couldn't find the remote ref, STOP. Reason: `base branch <base> not found on origin`. If it fails any other way, STOP, quoting git. Reason: `base branch <base> could not be fetched`.
+   - **With a base other than `main`**, a local `<base>`, where there is one (`git show-ref --verify --quiet "refs/heads/<base>"`), holds nothing origin lacks: `git log "origin/<base>..refs/heads/<base>" --oneline` is empty. If not, STOP: "Local <base> has commits origin lacks — push or discard them before building." Reason: `local <base> has unpushed commits`.
+   - `git merge --ff-only origin/main` succeeds, bringing local `main` level with `origin/main`. The later stages measure a branch with no recorded base against local `main`, so a `main` left behind would count every upstream commit since as the branch's own. If it fails, STOP. Reason: `local main could not be fast-forwarded to origin/main`.
+   - **With a base other than `main`**, where the local `<base>` is missing or `git rev-parse "refs/heads/<base>"` differs from `git rev-parse "refs/remotes/origin/<base>"`, `git fetch . "refs/remotes/origin/<base>:refs/heads/<base>"` succeeds, creating the local `<base>` or fast-forwarding it to origin's. If it fails, STOP, quoting git. Reason: `local <base> could not be brought level with origin`.
    - Where the check above gave `carry:` lines, run it again: the fast-forward can change what git ignores, and so what step 4's `git add -A` takes. Unless it exits 0 with the same `carry:` lines, STOP, quoting what it reported. Reason: `the fast-forward changed what would be carried`.
 
 2. **Read the issue.**
@@ -102,13 +108,21 @@ Two named exceptions, because the project reserves them for discussion. `CONVENT
    - If the body carries one or more `**Scenario: X**` labels, give each at least one test carrying a `SCENARIO: X` marker matching the label **exactly** — written in that test file's own comment syntax, so `// SCENARIO: X` where that file's comments open with `//` and `# SCENARIO: X` where they open with `#`. What must match character for character is the name after `SCENARIO:`, not the comment characters before it. This is the project's traceability chain — issue label → test marker — and `CONVENTIONS.md` → *Acceptance criteria* names where the project states it and how to check it. The labels are optional; an issue may carry none, and that is normal, not a defect in the issue. Markers are read from **committed** files, so a marker is only credited once it is committed; run that check to verify.
    - If there are none, add no markers. An invented label is worse than none: it looks like a traceability key and traces to nothing.
 
-4. **Branch, and commit any setup.** Off the latest main, named for the issue:
+4. **Branch, and commit any setup.** Off the latest `<base>`, named for the issue:
 
    ```bash
-   git checkout -b feature/<N>-<short-slug> origin/main
+   git checkout -b feature/<N>-<short-slug> "origin/<base>"
    ```
 
-   `<N>` is the branch form from step 2. (`/gaffer:raise-pr` strips the `feature/` prefix and the leading reference when it infers the PR title, so `feature/239-input-validation` titles cleanly.) If that branch already exists locally, a prior attempt left it: delete it and recreate, unless it carries commits you have not inspected — in which case STOP and report. Where it holds a prior attempt's setup commit (subject `Add gaffer setup files` or `Update gaffer setup files`), delete and recreate it only when step 1 gave this run `carry:` lines of its own; otherwise STOP and name the branch, which may hold the only copy of that setup. Reason: `the issue's branch holds a setup commit this run would lose`. Never commit on `main`.
+   **With a base other than `main`**, record it on the new branch straight away, so every later stage measures against it:
+
+   ```bash
+   git config "branch.feature/<N>-<short-slug>.gafferBase" "<base>"
+   ```
+
+   If that fails, STOP. Reason: `the branch's base could not be recorded`.
+
+   `<N>` is the branch form from step 2. (`/gaffer:raise-pr` strips the `feature/` prefix and the leading reference when it infers the PR title, so `feature/239-input-validation` titles cleanly.) Where the name you would give the branch is `<base>` itself, create nothing and STOP. Reason: `the base is the issue's own branch`. If that branch already exists locally, a prior attempt left it: delete it and recreate, unless it carries commits you have not inspected — in which case STOP and report. Where it holds a prior attempt's setup commit (subject `Add gaffer setup files` or `Update gaffer setup files`), delete and recreate it only when step 1 gave this run `carry:` lines of its own; otherwise STOP and name the branch, which may hold the only copy of that setup. Reason: `the issue's branch holds a setup commit this run would lose`. Never commit on `main`.
 
    **Where step 1 gave `carry:` lines**, the uncommitted files have come with you onto the new branch. Commit them now, as its first commit and before any other work, as they are, whatever they hold:
 
@@ -146,6 +160,7 @@ Two named exceptions, because the project reserves them for discussion. `CONVENT
 ## Final report
 
 - **How you read the issue**: where the acceptance criteria came from (an `## Acceptance criteria` checklist, or derived from the body — and if derived, the criteria themselves), and whether `**Scenario:**` labels were present to mark tests against.
+- **The base**: with a base other than `main`, that the branch was built on it and records it. Leave this out otherwise.
 - **Setup files carried**: where step 4 committed any, the commit's subject and each file with how much it changed (lines added and removed), and each `ignored:` file as one the commit does not hold. Leave this out where nothing was carried.
 - **RED evidence**: the failing-test output you saw before writing production code.
 - **What you changed**, at a behaviour level, and how each acceptance criterion is met.
