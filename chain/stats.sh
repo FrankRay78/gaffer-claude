@@ -8,15 +8,20 @@
 #
 # STORE. Each record of a bundle pr-record.sh checks goes to
 # records/<owner>/<repo>/<pr>/<at>-<run-slug>-<id8>.json, <at> with its colons made dashes and
-# <id8> the first 8 characters of the record's id. A path that already exists is left alone, so a
-# record delivered twice is stored once and a hand correction to it stands.
+# <id8> the first 8 characters of the record's id. A record whose path already exists, or whose id the
+# pull request already holds, is not written, so a record delivered twice is stored once and a hand
+# correction to it stands.
 #
 # BUILD. out/costs.csv and out/findings-counts.csv, a row per pull request with a Closed record
 # (docs/chain.md → The columns of the extracts describes every column); out/findings.csv, a row per
 # finding any record lists, its outcome the latest word on it (docs/chain.md → The findings
-# extract); and out/records.jsonl, every record with its repository and pull request. Anything
-# under records/ that is not one record in its own file at records/<owner>/<repo>/<pr>/<name>.json,
-# or a record kept twice, fails the build, naming it, and leaves out/ as it was.
+# extract); and out/records.jsonl, every record with its repository and pull request.
+#
+# Stored records are not held to pr-record.sh's shape check again. A file the build cannot read is
+# left where it is and named, in the output and in out/build-errors.txt, and the build still succeeds.
+# So is an empty pull request folder, and a copy of a record its pull request holds under a name that
+# sorts later. A build that fails leaves out/ as it was: in a stats repository's workflow the record
+# for the pull request is then not kept, and the job is run again once the cause in its log is fixed.
 #
 # Prerequisites: jq on PATH. Tests: stats.tests.sh beside this file.
 #
@@ -50,21 +55,54 @@ store() {
   # The repository becomes two directories: neither may climb out of records/, nor be git's own.
   case "/$repo/" in */./* | */../* | */.git/*) die "$file names the repository '$repo'; nothing was stored." ;; esac
   local dir="$root/records/$repo/$pr" kept=0 skipped=0 i path
-  local -a names records
+  local -a names ids records
+  mapfile -t ids < <(jq -r '.records[].id' "$file")
   mapfile -t names < <(jq -r '.records[] | "\(.at | gsub(":"; "-"))-\(.run | ascii_downcase | gsub(" "; "-"))-\(.id[0:8])"' "$file")
   mapfile -t records < <(jq -c '.records[]' "$file")
   mkdir -p "$dir"
+  local have
+  have=$(for path in "$dir"/*.json; do
+    jq -s -r 'if length == 1 then .[0] | objects | .id | strings else empty end' "$path" 2>/dev/null || true
+  done)
   for i in "${!names[@]}"; do
     path="$dir/${names[i]}.json"
-    if [ -e "$path" ]; then
+    if [ -e "$path" ] || grep -qxF -- "${ids[i]}" <<<"$have"; then
       skipped=$((skipped + 1))
     else
       printf '%s\n' "${records[i]}" > "$path"
+      have+=$'\n'${ids[i]}
       kept=$((kept + 1))
     fi
   done
   say "$repo#$pr: stored $kept record(s), $skipped already kept."
 }
+
+# What the build asks of a stored file, apart from its place under records/: one JSON object, in which
+# whatever the rows look into is an object, or a list of them. Kept apart from pr-record.sh's shape
+# check, so that tightening that one never leaves out a record already stored. It prints the record's
+# id, then the record under the repository and pull request of its folder.
+READ='
+  def object_or_absent: . == null or type == "object";
+  def objects_or_absent: . == null or (type == "array" and all(.[]; type == "object"));
+  def readable: type == "object"
+    and (.cost | object_or_absent)
+    and (.cost.modelUsage | object_or_absent and all(.[]?; object_or_absent))
+    and (.cost.usage | object_or_absent)
+    and (.close | object_or_absent)
+    and (.close.lines | object_or_absent and all(.code, .tests, .docs; object_or_absent))
+    and (.review | object_or_absent)
+    and (.items | objects_or_absent)
+    and (.settled | objects_or_absent);
+  if length == 1 and (.[0] | readable)
+  then .[0] | (.id | if type == "string" then @json else "" end),
+    ({repo: $repo, pr: $pr} + . + {repo: $repo, pr: $pr} | tojson)
+  else error("unreadable") end'
+
+# A value of a type the extracts cannot show reads as blank, as a missing one does.
+VALUES='
+  def text: if type == "string" then . else null end;
+  def number: if type == "number" then . else null end;
+  def flag: if type == "boolean" then . else null end;'
 
 # One row per closed pull request, from every record (records.jsonl, slurped). A cost that could
 # not be read in full is null, and so is a stage any of whose runs has one: a partial sum would
@@ -72,7 +110,7 @@ store() {
 # and so is a row with such a run. They are kept in tenths of a million, as the CSV shows them.
 # A stage's findings counts follow the same rule: one run's, or the runs' sum, except Left, which
 # is the latest run's; a count any of its runs did not give is null.
-ROWS='
+ROWS="$VALUES"'
   def total: map(numbers) | if length == 0 then null else add end;
   def cents: .cost as $c
     | (if ($c.total_cost_usd | type) == "number" then $c.total_cost_usd
@@ -86,20 +124,21 @@ ROWS='
       then [$c.modelUsage[] | [.inputTokens, .outputTokens, .cacheReadInputTokens, .cacheCreationInputTokens] | complete] | complete
       else [$c.usage // {} | .input_tokens, .output_tokens, .cache_creation_input_tokens, .cache_read_input_tokens] | complete end;
   def sum_of(f): [.[] | select(.run | f) | cents] | if length == 0 or any(. == null) then null else add end;
-  def size: .added + .deleted;
+  def size: if (.added | type) == "number" and (.deleted | type) == "number" then .added + .deleted else null end;
   def counts(f): [.[] | select(.run | f)] | sort_by(.at, .id) as $runs
     | ["critical", "major", "minor", "mechanical", "fixed", "left"]
     | map(. as $k | [$runs[] | .findings | if type == "object" then .[$k] else null end]
         | if length == 0 or any(.[]; type != "number") then null elif $k == "left" then last else add end);
-  group_by([.repo, .pr])
+  map(.run |= (text // ""))
+  | group_by([.repo, .pr])
   | map((map(select(.run == "Closed")) | sort_by(.close.closedAt) | last) as $closed
     | select($closed != null)
     | (map(select(.run == "PR Review")) | sort_by(.at) | first) as $first
-    | {repo: .[0].repo, pr: .[0].pr, merged: $closed.close.merged,
-       closed: $closed.close.closedAt,
+    | {repo: .[0].repo, pr: .[0].pr, merged: ($closed.close.merged | flag),
+       closed: ($closed.close.closedAt | text),
        code: ($closed.close.lines.code | size), tests: ($closed.close.lines.tests | size),
        docs: ($closed.close.lines.docs | size),
-       risk: $first.review.risk, human: $first.review.humanReview,
+       risk: ($first.review.risk | text), human: ($first.review.humanReview | text),
        build: sum_of(. == "Build"), verify: sum_of(. == "Verify"), raise: sum_of(. == "Raise PR"),
        prereview: sum_of(. == "Pre-review"), review: sum_of(. == "PR Review"), followup1: sum_of(. == "Review 1"),
        followup2: sum_of(startswith("Review ") and . != "Review 1"), refresh: sum_of(. == "Refresh"),
@@ -125,7 +164,7 @@ CSV="$CSV_TEXT"'
       .code, .tests, .docs, (.risk | q), (.human | q),
       ([.build, .verify, .raise, .prereview, .chain, .review, .followup1, .followup2, .reviews, .refresh, .total] | map(money) | join(",")),
       (.tokens | millions)]
-    | map(tostring) | join(","))'
+    | map(if . == null then "" else tostring end) | join(","))'
 
 # Each stage's six counts, in the order of ROWS' .findings and the header's stages.
 FINDINGS="$CSV_TEXT"'
@@ -140,7 +179,7 @@ FINDINGS="$CSV_TEXT"'
 # the record that made it, is its outcome. One no round settled stays as the run recorded it. Where
 # the outcome is open and the pull request has a Closed record, it is left, unresolved at close.
 # A settlement reaches the findings of its own repository and pull request only.
-FINDING_ROWS='
+FINDING_ROWS="$VALUES"'
   def outcome_of($settled; $closed):
     . as {r: $r, i: $i}
     | ([$settled[] | select(.review == $r.reviewId and .n == $i.n)] | last) as $s
@@ -148,17 +187,19 @@ FINDING_ROWS='
        elif $s != null then {outcome: $s.outcome}
        else {outcome: $i.outcome, reason: $i.reason} end)
     | if .outcome == "open" and $closed then {outcome: "left", reason: "unresolved-at-close"} else . end;
-  group_by([.repo, .pr])
+  map(.run |= (text // ""))
+  | group_by([.repo, .pr])
   | map(. as $recs
     | any($recs[]; .run == "Closed") as $closed
     | ([$recs[] | select(.settled != null) | . as $r | $r.settled[] | . + {at: $r.at, id: $r.id}] | sort_by(.at, .id)) as $settled
     | $recs[] | select(.items != null) | . as $r
     | .items[] | . as $i
     | ({r: $r, i: $i} | outcome_of(if $r.reviewId == null or $i.n == null then [] else $settled end; $closed)) as $o
-    | {repo: $r.repo, pr: $r.pr, at: $r.at, id: $r.id, stage: $r.run, commit: $r.commit, model: $r.model,
-       effort: $r.effort, review: $r.reviewId, n: $i.n, severity: $i.severity, kind: $i.kind,
-       file: $i.file, line: $i.line, summary: $i.summary, verdict: $i.verdict,
-       outcome: $o.outcome, reason: $o.reason})
+    | {repo: $r.repo, pr: $r.pr, at: $r.at, id: $r.id, stage: $r.run, commit: ($r.commit | text),
+       model: ($r.model | text), effort: ($r.effort | text), review: ($r.reviewId | number),
+       n: ($i.n | number), severity: ($i.severity | text), kind: ($i.kind | text), file: ($i.file | text),
+       line: ($i.line | number), summary: ($i.summary | text), verdict: ($i.verdict | text),
+       outcome: ($o.outcome | text), reason: ($o.reason | text)})
   | flatten | sort_by(.repo, .pr, .at, .id)'
 
 FINDING_CSV="$CSV_TEXT"'
@@ -170,7 +211,7 @@ FINDING_CSV="$CSV_TEXT"'
 build() {
   [ $# -le 1 ] || refuse "build takes at most the stats repository's root"
   local root=${1:-.}
-  local tmp stray
+  local tmp
   # Beside out/, so the move into place is a rename.
   tmp=$(mktemp -d "$root/.stats-build.XXXXXX")
   # shellcheck disable=SC2064
@@ -178,34 +219,35 @@ build() {
   mkdir -p "$tmp/out"
   : > "$tmp/out/records.jsonl"
 
-  # Each pull request's records are checked as one bundle, and a refused one file by file, to name
-  # the file at fault.
+  # The bracket ranges below are ASCII's in the C locale alone.
+  local LC_ALL=C
+  local file out id record key
+  local -a left=()
+  local -A seen=()
   if [ -d "$root/records" ]; then
-    stray=$(cd "$root" && find records -mindepth 1 ! -type d \( -empty -o -name '.*' -o ! -name '*.json' -o ! -path 'records/*/*/*/*' -o -path 'records/*/*/*/*/*' \) | sort | head -1)
-    [ -z "$stray" ] || die "$stray is not a record file at records/<owner>/<repo>/<pr>/<name>.json; out/ is unchanged."
+    # Every file, and every empty pull request folder. To a file, so that a failed listing fails the
+    # build rather than dropping records.
+    (cd "$root" && find records -mindepth 1 \( ! -type d -o -empty -path 'records/*/*/*' ! -path 'records/*/*/*/*' \) -print0) > "$tmp/files"
+    # Last name first, so that of two copies of a record the one whose name sorts last is kept.
+    LC_ALL=C sort -z -r -o "$tmp/files" "$tmp/files"
+    while IFS= read -r -d '' file; do
+      if [[ $file =~ ^records/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/([1-9][0-9]*)/[^/.][^/]*\.json$ ]] \
+          && out=$(jq -s -r --arg repo "${BASH_REMATCH[1]}" --argjson pr "${BASH_REMATCH[2]}" "$READ" "$root/$file" 2>/dev/null); then
+        { IFS= read -r id; IFS= read -r record; } <<<"$out"
+        key=${file%/*}/$id
+        if [ -z "$id" ] || [ -z "${seen[$key]:-}" ]; then
+          seen[$key]=1
+          printf '%s\n' "$record" >> "$tmp/out/records.jsonl"
+          continue
+        fi
+      fi
+      left+=("$file")
+    done < "$tmp/files"
   fi
-  local dir repo pr file dupe
-  local -a files
-  while IFS= read -r dir; do
-    repo=${dir#"$root/records/"}; repo=${repo%/*}
-    pr=${dir##*/}
-    [[ $pr =~ ^[1-9][0-9]*$ ]] || die "$dir is not a pull request's directory; out/ is unchanged."
-    files=("$dir"/*.json)
-    [ -e "${files[0]}" ] || die "${dir#"$root"/} holds no record file; out/ is unchanged."
-    if ! jq -s -c --arg repo "$repo" --argjson pr "$pr" '{schema: 2, repo: $repo, pr: $pr, records: .}' "${files[@]}" > "$tmp/bundle.json" 2>/dev/null \
-        || ! is_record_bundle "$tmp/bundle.json" || [ "$(jq '.records | length' "$tmp/bundle.json")" != "${#files[@]}" ]; then
-      for file in "${files[@]}"; do
-        jq -s -e 'length == 1' "$file" >/dev/null 2>&1 \
-          && jq -c --arg repo "$repo" --argjson pr "$pr" '{schema: 2, repo: $repo, pr: $pr, records: [.]}' "$file" > "$tmp/one.json" 2>/dev/null \
-          && is_record_bundle "$tmp/one.json" \
-          || die "${file#"$root"/} is not a record this schema keeps; out/ is unchanged."
-      done
-      die "the records in ${dir#"$root"/} cannot be read together; out/ is unchanged."
-    fi
-    dupe=$(jq -r '[.records[].id] | group_by(.) | map(select(length > 1)[0]) | first // empty' "$tmp/bundle.json")
-    [ -z "$dupe" ] || die "${dir#"$root"/} keeps the record $dupe more than once; out/ is unchanged."
-    jq -c '.repo as $repo | .pr as $pr | .records[] | {repo: $repo, pr: $pr} + .' "$tmp/bundle.json" >> "$tmp/out/records.jsonl"
-  done < <([ -d "$root/records" ] && find "$root/records" -mindepth 3 -maxdepth 3 -type d | sort)
+  if [ "${#left[@]}" -gt 0 ]; then
+    mapfile -t left < <(printf '%s\n' "${left[@]}" | LC_ALL=C sort)
+    { echo "Files left out of this build: ${#left[@]}"; printf '%s\n' "${left[@]}"; } > "$tmp/out/build-errors.txt"
+  fi
 
   jq -s -c 'sort_by(.repo, .pr, .at, .id) | .[]' "$tmp/out/records.jsonl" > "$tmp/records.jsonl"
   mv "$tmp/records.jsonl" "$tmp/out/records.jsonl"
@@ -216,7 +258,8 @@ build() {
 
   rm -rf "$root/out"
   mv "$tmp/out" "$root/out"
-  say "built out/ from $(wc -l < "$root/out/records.jsonl" | tr -d ' ') record(s), $(jq length "$tmp/rows.json") closed pull request(s)."
+  for file in "${left[@]}"; do say "left out $file"; done
+  say "built out/ from $(wc -l < "$root/out/records.jsonl" | tr -d ' ') record(s), $(jq length "$tmp/rows.json") closed pull request(s), leaving out ${#left[@]} file(s)."
 }
 
 main() {

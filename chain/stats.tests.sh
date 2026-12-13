@@ -201,33 +201,6 @@ touch "$ROOT/out/stale.md"
 run build
 ok "a hand-corrected record is what the extract shows" '[ "$RC" = 0 ] && [ "$(cells costs.csv o/r 5 BuildCost)" = "2.00" ]'
 ok "and out/ is regenerated whole, so nothing stale is left" '[ ! -e "$ROOT/out/stale.md" ]'
-cp -r "$ROOT/out" "$ROOT/before"
-printf '{"run": "Build"}\n' > "$ROOT/records/o/r/5/2026-12-09T00-00-00Z-build-ffffffff.json"
-run build
-ok "a record file that is not a record fails the build, naming it, and out/ is left as it was" \
-  '[ "$RC" != 0 ] && grep -qF "2026-12-09T00-00-00Z-build-ffffffff.json" <<<"$OUTPUT" && diff -r "$ROOT/before" "$ROOT/out" >/dev/null'
-rm "$ROOT/records/o/r/5/2026-12-09T00-00-00Z-build-ffffffff.json"
-printf 'not json\n' > "$ROOT/records/o/r/7/broken.json"
-run build
-ok "and so does one that is not JSON" '[ "$RC" != 0 ] && grep -qF "broken.json" <<<"$OUTPUT" && diff -r "$ROOT/before" "$ROOT/out" >/dev/null'
-rm "$ROOT/records/o/r/7/broken.json"
-one=$(cd "$ROOT" && ls records/o/r/7/*.json | head -1)
-refused_build() { names=$2; run build; ok "$1 fails the build, naming it, and out/ is left as it was" '[ "$RC" != 0 ] && grep -qF "$names" <<<"$OUTPUT" && diff -r "$ROOT/before" "$ROOT/out" >/dev/null && ! ls -a "$ROOT" | grep -q "^.stats-build"'; }
-for key in model effort; do
-  jq -c ".$key = null | .id = \"ffffffff-0000-4000-8000-000000000000\"" "$ROOT/$one" > "$ROOT/records/o/r/7/nameless.json"
-  refused_build "a stored record whose $key is null" nameless.json; rm "$ROOT/records/o/r/7/nameless.json"
-done
-: > "$ROOT/records/o/r/7/empty.json"; refused_build "an empty record file" empty.json; rm "$ROOT/records/o/r/7/empty.json"
-cat "$ROOT/$one" "$ROOT/$one" > "$ROOT/records/o/r/7/two.json"; refused_build "a file holding two records" two.json; rm "$ROOT/records/o/r/7/two.json"
-cp "$ROOT/$one" "$ROOT/records/o/r/7/copy.json"; refused_build "a record kept twice" "records/o/r/7"; rm "$ROOT/records/o/r/7/copy.json"
-cp "$ROOT/$one" "$ROOT/records/o/r/stray.json"; refused_build "a file outside a pull request's directory" records/o/r/stray.json; rm "$ROOT/records/o/r/stray.json"
-printf 'x\n' > "$ROOT/records/o/r/7/notes.txt"; refused_build "a file that is not .json" notes.txt; rm "$ROOT/records/o/r/7/notes.txt"
-mkdir -p "$ROOT/records/o/r/7/sub" && cp "$ROOT/$one" "$ROOT/records/o/r/7/sub/"; refused_build "a file below a pull request's directory" records/o/r/7/sub; rm -r "$ROOT/records/o/r/7/sub"
-cp "$ROOT/$one" "$ROOT/records/o/r/7/.hidden.json"; refused_build "a hidden file" records/o/r/7/.hidden.json; rm "$ROOT/records/o/r/7/.hidden.json"
-mkdir "$ROOT/records/o/r/11"; refused_build "a pull request's directory with no record" records/o/r/11; rmdir "$ROOT/records/o/r/11"
-run build
-ok "and with each put right it builds again" '[ "$RC" = 0 ]'
-
 echo "An open pull request can be named from what is stored:"
 new_case
 bundle o/r 9 "$(rec 'Raise PR' 2026-12-05T10:00:00Z 0.25 m low | jq -c '.title = "Name the open one"')"
@@ -504,6 +477,113 @@ done
 run build
 ok "within a pull request, the older record is listed first" \
   '[ "$RC" = 0 ] && [ "$(fcells Summary | paste -sd,)" = "\"earlier\",\"later\"" ] && [ "$(jq -r .at "$ROOT/out/records.jsonl" | paste -sd,)" = "2026-12-01T10:00:00Z,2026-12-01T11:00:00Z" ]'
+
+echo "A stored file is never a reason to stop the build:"
+# left — the files the last build says it left out.
+left() { grep -o 'records/.*' "$ROOT/out/build-errors.txt" 2>/dev/null | sort | paste -sd,; }
+new_case
+fixture
+old=records/o/r/7/2026-12-03T08-00-00Z-build-0000dead.json
+rec Build 2026-12-03T08:00:00Z 4 m high | jq -c '.model = null | .retired = "a key of an older shape"' > "$ROOT/$old"
+printf 'not json\n' > "$ROOT/records/o/r/7/broken.json"
+cp "$ROOT/records/o/r/7/broken.json" "$ROOT/asis"
+run build
+# SCENARIO: An old or unreadable stored file does not stop the build
+ok "out/ is built from every record, one the shape check would refuse included, and the unreadable file is named" \
+  '[ "$RC" = 0 ] && [ "$(wc -l < "$ROOT/out/records.jsonl")" = 16 ] && [ "$(cells costs.csv o/r 7 BuildCost)" = "4.00" ] && [ "$(cells costs.csv o/r 5 TotalCost)" = "11.10" ] && grep -qF "records/o/r/7/broken.json" <<<"$OUTPUT"'
+bundle o/r 7 "$(rec Verify 2026-12-03T09:00:00Z 1.25 m high)"
+run store bundle.json
+stored_rc=$RC
+run build
+# SCENARIO: A new record is kept beside an old or unreadable stored file
+ok "a new record is stored beside them and out/ rebuilt with it" \
+  '[ "$stored_rc" = 0 ] && [ "$RC" = 0 ] && [ "$(wc -l < "$ROOT/out/records.jsonl")" = 17 ] && [ "$(cells costs.csv o/r 7 VerifyCost)" = "1.25" ]'
+printf 'x\n' > "$ROOT/records/o/r/7/notes.txt"
+run build
+# SCENARIO: Left-out files are listed in out/
+ok "the run is green and out/build-errors.txt gives how many were left out and each path" \
+  '[ "$RC" = 0 ] && grep -qw 2 "$ROOT/out/build-errors.txt" && [ "$(left)" = "records/o/r/7/broken.json,records/o/r/7/notes.txt" ]'
+ok "the build says how many were left out, naming each" \
+  'grep -qw 2 <<<"$OUTPUT" && grep -qF "records/o/r/7/broken.json" <<<"$OUTPUT" && grep -qF "records/o/r/7/notes.txt" <<<"$OUTPUT"'
+ok "a left-out file is left in place, unchanged" 'cmp -s "$ROOT/asis" "$ROOT/records/o/r/7/broken.json"'
+rm "$ROOT/records/o/r/7/broken.json" "$ROOT/records/o/r/7/notes.txt"
+run build
+ok "a build that leaves nothing out writes no build-errors.txt" '[ "$RC" = 0 ] && [ ! -e "$ROOT/out/build-errors.txt" ]'
+
+echo "A file the build cannot read is left out and named, and the rest build without it:"
+new_case
+fixture
+run build
+cp -r "$ROOT/out" "$ROOT/before"
+one=$(cd "$ROOT" && ls records/o/r/7/*.json | head -1)
+# left_out <label> <path> — builds, and checks that path alone is left out.
+left_out() {
+  local path=$2
+  run build
+  ok "$1" '[ "$RC" = 0 ] && [ "$(left)" = "$path" ] && grep -qF "$path" <<<"$OUTPUT" && cmp -s "$ROOT/out/records.jsonl" "$ROOT/before/records.jsonl" && [ -e "$ROOT/$path" ] && ! ls -a "$ROOT" | grep -q "^.stats-build"'
+  rm -r "$ROOT/$path"
+}
+bad=records/o/r/7/bad.json
+: > "$ROOT/$bad"; left_out "an empty file" "$bad"
+cat "$ROOT/$one" "$ROOT/$one" > "$ROOT/$bad"; left_out "a file holding two records" "$bad"
+jq -s -c . "$ROOT/$one" > "$ROOT/$bad"; left_out "a file that is not an object" "$bad"
+for change in '.cost = "free"' '.cost.modelUsage = 3' '.cost.modelUsage = {a: 3}' '.cost.usage = "none"' \
+  '.close = "yes"' '.close = {lines: 3}' '.close = {lines: {code: 3}}' '.review = "Low"' \
+  '.items = "none"' '.items = [3]' '.settled = 3' '.settled = ["x"]'; do
+  jq -c ".id = \"ffffffff-0000-4000-8000-000000000000\" | $change" "$ROOT/$one" > "$ROOT/$bad"
+  left_out "a field of a type the build cannot use: $change" "$bad"
+done
+cp "$ROOT/$one" "$ROOT/records/o/r/stray.json"; left_out "a file outside a pull request's folder" records/o/r/stray.json
+cp "$ROOT/$one" "$ROOT/records/o/r/7/.hidden.json"; left_out "a hidden file" records/o/r/7/.hidden.json
+mkdir "$ROOT/records/o/r/7/sub"; cp "$ROOT/$one" "$ROOT/records/o/r/7/sub/deep.json"; left_out "a file below a pull request's folder" records/o/r/7/sub/deep.json
+mkdir "$ROOT/records/o/r/x7"; cp "$ROOT/$one" "$ROOT/records/o/r/x7/a.json"; left_out "a file in a misnamed pull request folder" records/o/r/x7/a.json; rmdir "$ROOT/records/o/r/x7"
+mkdir -p "$ROOT/records/o,x/r/7"; cp "$ROOT/$one" "$ROOT/records/o,x/r/7/a.json"; left_out "a file in a misnamed repository folder" records/o,x/r/7/a.json; rm -r "$ROOT/records/o,x"
+mkdir "$ROOT/records/o/r/11"; left_out "an empty pull request folder" records/o/r/11
+
+echo "A missing or odd-typed value reads as blank:"
+new_case
+bundle o/r 5 \
+  "$(rec Build 2026-12-01T10:00:00Z 1 m high)" \
+  "$(made --run 'PR Review' --at 2026-12-01T11:00:00Z --with-notes --review-id 900 --findings "$(detailed "$(findings 0 1 0 n n 1)" - "$(it 1 major tests confirmed open)")")" \
+  "$(closed 2026-12-02T09:00:00Z true 'Odd' 1 2 3 4 5 6)"
+run store bundle.json
+odd() { local f; f=$(cd "$ROOT" && ls records/o/r/5/*-"$1"-*.json); jq -c "$2" "$ROOT/$f" > "$ROOT/x" && mv "$ROOT/x" "$ROOT/$f"; }
+odd build '.run = 7'
+odd pr-review '.model = 5 | .commit = [] | .effort = {} | .reviewId = "900" | .review = {risk: 3, humanReview: false} | .items[0] |= (.severity = 1 | .kind = [] | .file = {} | .line = "x" | .summary = 4 | .n = "1") | .repo = "someone/else" | .pr = 99'
+odd closed '.close.merged = "yes" | .close.closedAt = 5 | .close.lines.code.added = "x" | del(.close.lines.tests)'
+run build
+ok "the build succeeds and leaves nothing out" '[ "$RC" = 0 ] && [ ! -e "$ROOT/out/build-errors.txt" ]'
+ok "the pull request's row is blank where the values are, and no cell says null" \
+  '[ "$(cells costs.csv o/r 5 Merged Closed CodeLines TestLines DocsLines Risk HumanReview BuildCost)" = "/\"\"///11/\"\"/\"\"/" ] && ! grep -qw null "$ROOT"/out/*.csv'
+ok "a finding's row is blank where the values are" \
+  '[ "$(fcells Commit Model Effort Review N Severity Kind File Line Summary)" = "\"\"/\"\"/\"\"///\"\"/\"\"/\"\"//\"\"" ]' 
+ok "a record's repository and pull request are those of its folder" \
+  '[ "$(jq -r "\"\(.repo)#\(.pr)\"" "$ROOT/out/records.jsonl" | sort -u)" = "o/r#5" ]'
+odd closed 'del(.close)'
+run build
+ok "a Closed record with nothing about the close still gives its row" \
+  '[ "$RC" = 0 ] && [ "$(cells costs.csv o/r 5 Merged Closed CodeLines)" = "/\"\"/" ]'
+
+echo "A record is counted once for its pull request:"
+new_case
+once=$(rec Build 2026-12-01T10:00:00Z 1 m high)
+bundle o/r 5 "$once" "$(closed 2026-12-02T09:00:00Z true 'Once' 1 0 0 0 0 0)"
+run store bundle.json
+bundle o/r 5 "$(jq -c '.at = "2026-12-01T12:00:00Z"' <<<"$once")"
+run store bundle.json
+ok "store keeps no second file for an id the pull request already holds" '[ "$RC" = 0 ] && [ "$(stored | wc -l)" = 2 ]'
+twice=$(rec Verify 2026-12-01T11:00:00Z 1 m high)
+bundle o/r 5 "$twice" "$(jq -c '.at = "2026-12-01T13:00:00Z"' <<<"$twice")"
+run store bundle.json
+ok "nor for one a bundle carries twice" '[ "$RC" = 0 ] && [ "$(stored | wc -l)" = 3 ]'
+bundle o/r 6 "$once"
+run store bundle.json
+ok "another pull request may hold the same id" '[ "$RC" = 0 ] && [ "$(stored | wc -l)" = 4 ]'
+first=$(cd "$ROOT" && ls records/o/r/5/*-build-*.json)
+jq -c '.cost.total_cost_usd = 9' "$ROOT/$first" > "$ROOT/records/o/r/5/zz-by-hand.json"
+run build
+ok "a copy made by hand is counted once, the file whose name sorts last kept and the other named" \
+  '[ "$RC" = 0 ] && [ "$(cells costs.csv o/r 5 BuildCost)" = "9.00" ] && [ "$(left)" = "$first" ] && [ "$(wc -l < "$ROOT/out/records.jsonl")" = 4 ]'
 
 echo "Wrong invocation is refused:"
 new_case
