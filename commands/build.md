@@ -82,7 +82,7 @@ Two named exceptions, because the project reserves them for discussion. `CONVENT
    - **With a base other than `main`**, origin has it: `git fetch origin "+refs/heads/<base>:refs/remotes/origin/<base>"` succeeds. If git says it couldn't find the remote ref, STOP. Reason: `base branch <base> not found on origin`. If it fails any other way, STOP, quoting git. Reason: `base branch <base> could not be fetched`.
    - **With a base other than `main`**, a local `<base>`, where there is one (`git show-ref --verify --quiet "refs/heads/<base>"`), holds nothing origin lacks: `git log "origin/<base>..refs/heads/<base>" --oneline` is empty. If not, STOP: "Local <base> has commits origin lacks — push or discard them before building." Reason: `local <base> has unpushed commits`.
    - `git merge --ff-only origin/main` succeeds, bringing local `main` level with `origin/main`. The later stages measure a branch with no recorded base against local `main`, so a `main` left behind would count every upstream commit since as the branch's own. If it fails, STOP. Reason: `local main could not be fast-forwarded to origin/main`.
-   - **With a base other than `main`**, `git fetch . "refs/remotes/origin/<base>:refs/heads/<base>"` succeeds, creating the local `<base>` or fast-forwarding it to origin's. If it fails, STOP, quoting git. Reason: `local <base> could not be brought level with origin`.
+   - **With a base other than `main`**, where the local `<base>` is missing or `git rev-parse "refs/heads/<base>"` differs from `git rev-parse "refs/remotes/origin/<base>"`, `git fetch . "refs/remotes/origin/<base>:refs/heads/<base>"` succeeds, creating the local `<base>` or fast-forwarding it to origin's. If it fails, STOP, quoting git. Reason: `local <base> could not be brought level with origin`.
    - Where the check above gave `carry:` lines, run it again: the fast-forward can change what git ignores, and so what step 4's `git add -A` takes. Unless it exits 0 with the same `carry:` lines, STOP, quoting what it reported. Reason: `the fast-forward changed what would be carried`.
 
 2. **Read the issue.**
@@ -111,7 +111,7 @@ Two named exceptions, because the project reserves them for discussion. `CONVENT
 4. **Branch, and commit any setup.** Off the latest `<base>`, named for the issue:
 
    ```bash
-   git checkout -b feature/<N>-<short-slug> origin/<base>
+   git checkout -b feature/<N>-<short-slug> "origin/<base>"
    ```
 
    **With a base other than `main`**, record it on the new branch straight away, so every later stage measures against it:

@@ -1521,6 +1521,7 @@ reply 1 "$(failed 'base branch feature/9-gone not found on origin')"
 before="$(repo_state)"
 chain --base feature/9-gone 12
 ok "the run stops at the build stage, naming the missing base, the repository unchanged" '[ "$RC" = 1 ] && [ "$(calls)" = 1 ] && prompt_is 1 "/gaffer:build 12 --base feature/9-gone" && closing | grep -qF "chain: FAILED at [1/4] build — base branch feature/9-gone not found on origin" && [ "$(repo_state)" = "$before" ]'
+ok "… and a run stopped on main counts over main, not the base it was given" 'grep -qF "chain: main holds no commits over main." <<<"$OUTPUT"'
 new_case
 cat > "$STUB_DIR/act-1" <<'ACT'
 git branch -q feature/11-a main
@@ -1542,6 +1543,16 @@ ACT
 chain --base feature/11-a 12
 ok "a build that records no base stops the run before any later stage" '[ "$RC" = 1 ] && [ "$(calls)" = 1 ] && closing | grep -F "chain: FAILED at [1/4] build" | grep -qF "feature/11-a"'
 ok "… and the stopped run still counts over the base it was given" 'grep -qF "feature/12-b holds 1 commit(s) over feature/11-a" <<<"$OUTPUT" && ! grep -qE "the parent.s work" <<<"$OUTPUT"'
+new_case
+all_ok
+cat > "$STUB_DIR/act-1" <<'ACT'
+git update-ref refs/remotes/origin/feature/9-other HEAD
+git checkout -q -b feature/12-b
+git config branch.feature/12-b.gafferBase feature/9-other
+git commit -q --allow-empty -m "Refs #12: the new work"
+ACT
+chain --base feature/11-a 12
+ok "a build that records another base stops the run, counted over the base it recorded" '[ "$RC" = 1 ] && [ "$(calls)" = 1 ] && closing | grep -qF "feature/12-b does not record feature/11-a as its base" && grep -qF "feature/12-b holds 1 commit(s) over feature/9-other" <<<"$OUTPUT"'
 new_case
 all_ok
 chain --base main 270
