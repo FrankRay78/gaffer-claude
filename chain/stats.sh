@@ -110,7 +110,7 @@ ROWS='
     | .chain = ([.build, .verify, .raise, .prereview] | total)
     | .reviews = ([.review, .followup1, .followup2] | total)
     | .total = ([.chain, .reviews, .refresh] | total))
-  | sort_by(.closed, .repo, .pr) | reverse'
+  | sort_by(.repo, .pr)'
 
 # A field a spreadsheet would read as a formula is opened with a quote mark.
 CSV_TEXT='
