@@ -1491,6 +1491,10 @@ echo "A run can be stacked on a branch other than main:"
 # SCENARIO: an issue is stacked on an open pull request's branch
 new_case
 all_ok
+cat > "$STUB_DIR/act-1" <<'ACT'
+git checkout -q -b feature/12-b
+git config branch.feature/12-b.gafferBase feature/11-a
+ACT
 chain --base feature/11-a 12
 ok "the build stage is given the base, and the later stages run as ever" '[ "$RC" = 0 ] && [ "$(calls)" = 4 ] && prompt_is 1 "/gaffer:build 12 --base feature/11-a" && prompt_is 2 "/gaffer:verify" && prompt_is 3 "/gaffer:raise-pr --draft 12" && prompt_is 4 "/gaffer:pre-review"'
 # SCENARIO: a stack two deep
@@ -1505,6 +1509,7 @@ git update-ref refs/remotes/origin/feature/12-b HEAD
 git checkout -q -b feature/13-c
 git config branch.feature/13-c.gafferBase feature/12-b
 git commit -q --allow-empty -m "Refs #13: the new work"
+git branch -q -f feature/12-b feature/11-a
 ACT
 reply 1 "$(failed 'suite red')"
 chain --base feature/12-b 13
@@ -1518,12 +1523,25 @@ chain --base feature/9-gone 12
 ok "the run stops at the build stage, naming the missing base, the repository unchanged" '[ "$RC" = 1 ] && [ "$(calls)" = 1 ] && prompt_is 1 "/gaffer:build 12 --base feature/9-gone" && closing | grep -qF "chain: FAILED at [1/4] build — base branch feature/9-gone not found on origin" && [ "$(repo_state)" = "$before" ]'
 new_case
 cat > "$STUB_DIR/act-1" <<'ACT'
+git branch -q feature/11-a main
 git checkout -q -b feature/12-b
 git config branch.feature/12-b.gafferBase feature/11-a
 ACT
 reply 1 "$(failed 'suite red')"
 chain --base feature/11-a 12
 ok "a recorded base origin's copy of which is not here is not counted over main instead" '[ "$RC" = 1 ] && grep -qF "the commits feature/12-b holds over feature/11-a could not be read" <<<"$OUTPUT"'
+new_case
+all_ok
+cat > "$STUB_DIR/act-1" <<'ACT'
+git checkout -q -b feature/11-a
+git commit -q --allow-empty -m "Refs #11: the parent's work"
+git update-ref refs/remotes/origin/feature/11-a HEAD
+git checkout -q -b feature/12-b
+git commit -q --allow-empty -m "Refs #12: the new work"
+ACT
+chain --base feature/11-a 12
+ok "a build that records no base stops the run before any later stage" '[ "$RC" = 1 ] && [ "$(calls)" = 1 ] && closing | grep -F "chain: FAILED at [1/4] build" | grep -qF "feature/11-a"'
+ok "… and the stopped run still counts over the base it was given" 'grep -qF "feature/12-b holds 1 commit(s) over feature/11-a" <<<"$OUTPUT" && ! grep -qE "the parent.s work" <<<"$OUTPUT"'
 new_case
 all_ok
 chain --base main 270
@@ -1534,7 +1552,7 @@ new_case
 before="$(repo_state)"
 chain --dry-run --base feature/11-a 12
 ok "the dry run shows the base the run would build on" '[ "$RC" = 0 ] && [ "$(calls)" = 0 ] && grep -qF "1. build: /gaffer:build 12 --base feature/11-a (m-build, high)" <<<"$OUTPUT" && [ "$(repo_state)" = "$before" ]'
-for bad in '' '--dry-run' 'two words'; do
+for bad in '' '--dry-run' '-x' 'two words' $'two\nwords'; do
   new_case
   chain --base "$bad" 270
   ok "--base '$bad' names no branch: usage, no stage started" '[ "$RC" = 1 ] && [ "$(calls)" = 0 ] && grep -q "usage:.*--base <branch>" <<<"$OUTPUT"'

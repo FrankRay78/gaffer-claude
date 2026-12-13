@@ -415,19 +415,21 @@ usage_limit_reason() {
 }
 
 # branch_state — what a stopping run leaves behind: the commits the current branch holds over
-# its recorded base (branch.<branch>.gafferBase, else main), and whether the working tree is dirty.
-# A base other than main is read as origin's copy was last fetched: the local one may lag it. Read-only, like everything else the chain does to
-# the repository. Printed *before* fail()'s closing lines, not after, so the two closing lines stay
-# the last thing in the output: chain.tests.sh reads them from the tail, and so does a person.
+# its base (branch.<branch>.gafferBase; off main, else --base; else main), and whether the tree is dirty.
+# A base other than main is read as origin's copy was last fetched: the local one may lag it.
+# Read-only, like everything else the chain does to the repository. Printed *before* fail()'s
+# closing lines, not after, so the two closing lines stay the last thing in the output:
+# chain.tests.sh reads them from the tail, and so does a person.
 branch_state() {
   local branch over ref commits status
   if ! branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null) || [ -z "$branch" ]; then
     echo "chain: the branch state could not be read; git did not name a branch."
   else
     over=$(git config --get "branch.$branch.gafferBase" 2>/dev/null)
+    [ "$branch" = main ] || over=${over:-$base}
     over=${over:-main}
     ref=$over
-    [ "$over" = main ] || ref="origin/$over"
+    [ "$over" = main ] || ref="refs/remotes/origin/$over"
     if ! commits=$(git log "$ref..HEAD" --oneline 2>/dev/null); then
       echo "chain: the commits $branch holds over $over could not be read."
     elif [ -z "$commits" ]; then
@@ -750,6 +752,12 @@ COST_DIR=$(mktemp -d) || { echo "chain: refused — mktemp failed; no stage was 
 trap 'rm -rf "$COST_DIR"' EXIT
 
 run_stage 1 build "$BUILD_PROMPT" ready "$BUILD_LIMIT" "$BUILD_MODEL_EFFORT"
+# A later stage reads an unrecorded base as main, and would open the pull request against it.
+if [ -n "$base" ] && [ "$base" != main ]; then
+  built=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
+  [ "$(git config --get "branch.$built.gafferBase" 2>/dev/null)" = "$base" ] ||
+    fail 1 build "$built does not record $base as its base"
+fi
 run_stage 2 verify /gaffer:verify verified "$VERIFY_LIMIT" "$VERIFY_MODEL_EFFORT"
 run_stage 3 raise-pr "$RAISE_PR_PROMPT" raised "$RAISE_PR_LIMIT" "$RAISE_PR_MODEL_EFFORT"
 # The pull request raise-pr opened is a draft, and this stage reviews it with the repository's own
