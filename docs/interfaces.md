@@ -48,6 +48,10 @@ A repository records its runs by naming a stats repository in `main`'s `.gaffer/
 
 A repository that wants its open pull requests kept level with `main` runs `chain/refresh-pr.sh` from its own workflow: `merge` where the agent runs, then `push` where the push credential is. The two share nothing but the directory `merge` writes. The script's header is the one statement of its arguments, outcomes and exit codes, and [`unattended.md`](unattended.md) → *A refresh workflow* of what the workflow must provide.
 
+## 9. The branch's base
+
+The key `branch.<branch>.gafferBase`, in a checkout's local git config, names the branch `<branch>` was built on, for a branch stacked on another. No command sets it: `git config branch.<branch>.gafferBase <base>` does. `verify`, `raise-pr` and `review-slop` measure the checked-out branch against that base, and `raise-pr` opens the pull request against it. Unset, it falls back to `main`, and unset or `main` means the local `main`, unfetched. Any other base is fetched and compared as `origin/<base>`; one that is not on origin stops the command, which never falls back to `main`. `review-slop <base>` takes its argument in place of the key. `pre-review` reads the key only through `verify`'s *When a suite run is not green*.
+
 ## What does not cross
 
 How the chain is scheduled, CI workflows and a repository's own hooks are the repository's. Each loads the plugin from a checkout of `main` it controls, never from whatever copy is installed on the machine — the chain scripts from the checkout they sit in, a CI job from a clone it makes. **Learnings cross by issue**: when a command is wrong, the fix is an issue or PR here, never an edit to a plugin checkout from a consuming repository.

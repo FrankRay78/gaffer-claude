@@ -1,9 +1,25 @@
 ---
-description: Review the current branch diff against main for AI-generated code slop — unnecessary or stylistically inconsistent code that compiles and passes lint but degrades the codebase.
+description: Review the current branch diff against its base (main, unless an argument or the branch's git config names another) for AI-generated code slop — unnecessary or stylistically inconsistent code that compiles and passes lint but degrades the codebase.
+argument-hint: "[base]"
 reference: https://www.josecasanova.com/prompts/ai-code-slop-reviewer
 ---
 
-You will be reviewing a code diff against main to identify and remove "AI code slop" - unnecessary or stylistically inconsistent code that was likely added by AI code generation tools. Your goal is to produce a cleaned version of the diff with all such slop removed or corrected.
+## The base
+
+```text
+$ARGUMENTS
+```
+
+Optionally the branch to review against. Where it is empty, the base is the branch `git config --get "branch.<branch>.gafferBase"` names, `<branch>` being the checked-out branch, or `main` where that prints nothing (exit 1).
+
+- **The base is `main`:** review the diff against `main`, the local branch, unfetched.
+- **Any other branch:** fetch origin's copy with `git fetch origin "+refs/heads/<base>:refs/remotes/origin/<base>"` and review `git diff origin/<base>...HEAD`.
+
+Where the base cannot be had, review nothing, never fall back to `main`, and output one line only: `base branch <base> not found on origin` where the fetch couldn't find the remote ref, and otherwise a line quoting git's error.
+
+## The task
+
+You will be reviewing a code diff against the branch's base to identify and remove "AI code slop" - unnecessary or stylistically inconsistent code that was likely added by AI code generation tools. Your goal is to produce a cleaned version of the diff with all such slop removed or corrected.
 
 ## Repository conventions
 
