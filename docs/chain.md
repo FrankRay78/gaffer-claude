@@ -5,16 +5,28 @@ Two of the scripts under [`chain/`](../chain/) take an issue from a clean `main`
 ## `chain.sh` — one issue
 
 ```bash
-bash /path/to/gaffer-claude/chain/chain.sh [--dry-run] [--skip-permissions] [--settings <file>] <issue>
+bash /path/to/gaffer-claude/chain/chain.sh [--dry-run] [--skip-permissions] [--settings <file>] [--base <branch>] <issue>
 ```
 
-From the root of the repository, on a clean `main`. `<issue>` is the issue as the repository's tracker names it — on GitHub `270` or `#270`, an issue of this repository — and the chain reads nothing from it: it is handed to the stages as typed, and a reference the tracker does not recognise is stopped by the build stage's first read of the issue, before anything changes ([`tracker.md`](tracker.md)). It runs `/gaffer:build <issue>`, `/gaffer:verify`, `/gaffer:raise-pr --draft <issue>` and `/gaffer:pre-review` (below) as four headless `claude -p` sessions, starting each only on the previous one's success verdict, read by position as [`verdict-schema.md`](verdict-schema.md) describes. The first stage that fails — a failure verdict, a verdict it cannot read, an agent error, a non-zero exit or a stall past its time limit — stops the run, and the closing line names the stage, its position and the reason: `chain: FAILED at [2/4] verify — suite red`, followed by the `claude --resume <id>` that reopens that stage. Before that it prints what the branch holds over `main` and whether the tree is dirty, which is the state to read before continuing by hand. A stage the account's Claude usage limit cut off exits 75 and quotes the limit's own reset wording; a settings file, checkout or `CHAIN_STAGE_TIMEOUT` the chain cannot use exits 78, so a runner does not blame the issue for either.
+From the root of the repository, on a clean `main`. `<issue>` is the issue as the repository's tracker names it — on GitHub `270` or `#270`, an issue of this repository — and the chain reads nothing from it: it is handed to the stages as typed, and a reference the tracker does not recognise is stopped by the build stage's first read of the issue, before anything changes ([`tracker.md`](tracker.md)). It runs `/gaffer:build <issue>`, `/gaffer:verify`, `/gaffer:raise-pr --draft <issue>` and `/gaffer:pre-review` (below) as four headless `claude -p` sessions, starting each only on the previous one's success verdict, read by position as [`verdict-schema.md`](verdict-schema.md) describes. The first stage that fails — a failure verdict, a verdict it cannot read, an agent error, a non-zero exit or a stall past its time limit — stops the run, and the closing line names the stage, its position and the reason: `chain: FAILED at [2/4] verify — suite red`, followed by the `claude --resume <id>` that reopens that stage. Before that it prints what the branch holds over its recorded base, `main` unless the run was stacked, and whether the tree is dirty, which is the state to read before continuing by hand. A stage the account's Claude usage limit cut off exits 75 and quotes the limit's own reset wording; a settings file, checkout or `CHAIN_STAGE_TIMEOUT` the chain cannot use exits 78, so a runner does not blame the issue for either.
 
 The chain never resets, cleans, checks out or pushes, and writes no file in the repository: the branch and tree are exactly as the last stage left them. Its one write of its own is the dispatch that ships its records for the pull request raise-pr opened to the stats repository `main` names (*The record*, below). `--dry-run` lists what would run and touches nothing, GitHub and git included; it still reads the settings file, and refuses one it cannot read as a real run would. Time limits are 2h for build, verify and pre-review and 30m for raise-pr; `CHAIN_STAGE_TIMEOUT=<seconds>` overrides them all and `CHAIN_MODEL=<model>` overrides every stage's model, for a one-off run.
 
 The chain passes its stages no permission rule for the tracker: under the repository's own permissions, a stage needs whatever the tracker skill's calls need allowed, by the repository or the user ([`tracker.md`](tracker.md) → *What a headless stage needs allowed*).
 
 It needs `git`, `claude`, `gh`, `jq` and `timeout` on the path, with `claude` and `gh` signed in. `timeout` is GNU coreutils; on macOS, install coreutils.
+
+### Stacking on a branch: `--base`
+
+`--base <branch>` builds the issue on top of `<branch>` instead of `main`, normally the previous issue's pull request branch, so the next issue need not wait for that one to merge. The pull request it ends with is stacked on `<branch>` and covers only this issue's commits. The run still starts from a clean `main`, and `<branch>` has only to exist on origin.
+
+```bash
+bash /path/to/gaffer-claude/chain/chain.sh --base feature/11-a 12
+```
+
+The chain hands the option to the build stage as `/gaffer:build <issue> --base <branch>`. Build creates the issue's branch from origin's copy of `<branch>` and records it as the new branch's base, which the later stages measure against ([`interfaces.md`](interfaces.md) §9). It stops before creating a branch where origin has no `<branch>`, where the local `<branch>` holds commits origin lacks, or where the tree holds any uncommitted change, so setup files `init` left uncommitted are not carried onto a stacked branch. `--base main` is the same as no `--base`, and `--dry-run` shows the base on the build stage's line.
+
+Stacking is for hand runs: `chain-next.sh` never passes `--base`, and no setting gives it one. Nothing here restacks, retargets or merges a stack; GitHub does the merging.
 
 ## The pre-review
 
