@@ -118,8 +118,8 @@ A stats repository keeps the records one or more source repositories ship, and t
 What it holds:
 
 - `records/<owner>/<repo>/<pr>/<at>-<run>-<id8>.json` — one schema 2 record per file, `<at>` the record's time with its colons made dashes, `<run>` its run in lower case with spaces made dashes (`raise-pr`, `review-2`), `<id8>` the first 8 characters of its `id`. `gaffer-record.yml` checks a bundle, refuses one whose `pr` is not its input's, and writes each record whose file does not exist yet: a record delivered twice is stored once.
-- `out/`, regenerated whole by every run of either workflow, in the same job that stored the records:
-  - `costs.csv` — one row per pull request with a `Closed` record, newest close first.
+- `out/`, regenerated whole by every run of either workflow, in the same job that stored the records. Every extract lists its rows in one order: by repository, then by pull request number from lowest to highest, then, within a pull request, by the time its records were made, oldest first.
+  - `costs.csv` — one row per pull request with a `Closed` record.
   - `findings-counts.csv` — the same rows, with each reviewing stage's findings counts. Both files start with the `Repo` and `PR` columns, so they join on them; *The columns of the extracts*, below, describes every column.
   - `findings.csv` — one row per finding any record lists, see *The findings extract*, below.
   - `records.jsonl` — every record on a line of its own, with its `repo` and `pr`.
@@ -128,7 +128,7 @@ What it holds:
 
 ### The columns of the extracts
 
-`costs.csv` and `findings-counts.csv` have one row per pull request with a `Closed` record, newest close first, and the same rows in the same order, keyed by `Repo` (`<owner>/<name>`) and `PR`. A cell is empty where nothing was recorded: a stage that did not run, or a run whose figure could not be read. A stage's cost, tokens or findings cell that covers several runs is empty if any run it combines could not be read, so a partial sum never looks like the whole; a subtotal or total adds whichever of the cells beside it have figures. A text field a spreadsheet would read as a formula is opened with a quote mark.
+`costs.csv` and `findings-counts.csv` have one row per pull request with a `Closed` record, and the same rows in the same order, keyed by `Repo` (`<owner>/<name>`) and `PR`. A cell is empty where nothing was recorded: a stage that did not run, or a run whose figure could not be read. A stage's cost, tokens or findings cell that covers several runs is empty if any run it combines could not be read, so a partial sum never looks like the whole; a subtotal or total adds whichever of the cells beside it have figures. A text field a spreadsheet would read as a formula is opened with a quote mark.
 
 **`costs.csv`**
 
@@ -145,7 +145,7 @@ What it holds:
 
 ### The findings extract
 
-`findings.csv` has one row per finding of every record that lists them, whatever the pull request's state, grouped by repository and pull request, each group in the order its records were made, and starts with the `Repo` and `PR` columns the other extracts do: `Repo`, `PR`, `Stage` (the record's `run`), `Commit`, `Model`, `Effort`, `Review` (the review's id, where it has one), `N`, `Severity`, `Kind`, `File`, `Line`, `Summary`, `Verdict`, `Outcome` and `Reason`. Group it by stage, kind, model, effort and pull request to see where the noise comes from, which problems recur, and how each stage, model and effort does. A cell is empty where the entry has nothing: a rejected finding has no `Outcome`, a finding about a whole pull request no `File`. Text is quoted, a quote doubled and a formula opened with a quote mark, as in the other extracts.
+`findings.csv` has one row per finding of every record that lists them, whatever the pull request's state, and starts with the `Repo` and `PR` columns the other extracts do: `Repo`, `PR`, `Stage` (the record's `run`), `Commit`, `Model`, `Effort`, `Review` (the review's id, where it has one), `N`, `Severity`, `Kind`, `File`, `Line`, `Summary`, `Verdict`, `Outcome` and `Reason`. Group it by stage, kind, model, effort and pull request to see where the noise comes from, which problems recur, and how each stage, model and effort does. A cell is empty where the entry has nothing: a rejected finding has no `Outcome`, a finding about a whole pull request no `File`. Text is quoted, a quote doubled and a formula opened with a quote mark, as in the other extracts.
 
 **The outcome is the latest word on the finding.** A finding a review posted is named by its review's id and its number; the `settled` entries of the later rounds of the same repository and pull request that name it say what happened to it, and the one made last, by the time of its record, is its `Outcome`. The records are never edited. A finding no round settled shows as the run recorded it; where its outcome is `open` and the pull request has a `Closed` record, it shows as `left` with the reason `unresolved-at-close`. A `Verify` or `Pre-review` entry has its stage's own outcome and is settled by nothing. A record shipped `truncated` has no rows, and its counts are in `findings-counts.csv`.
 
