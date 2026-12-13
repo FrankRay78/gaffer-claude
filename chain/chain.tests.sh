@@ -96,8 +96,8 @@ case "$1 $2" in
       *) jq -n --rawfile b "$STUB_DIR/pr-body.md" '{body: $b}' ;;
     esac ;;
   "pr edit") cp "$(opt --body-file)" "$STUB_DIR/pr-body.md" ;;
-  "api repos/o/r") echo '{}' ;;
-  "api repos/o/r/contents/.gaffer/chain.json?ref=main")
+  "api repos/"[oO]/[rR]|"api repos/Own/Repo") echo '{}' ;;
+  "api repos/"[oO]/[rR]"/contents/.gaffer/chain.json?ref=main"|"api repos/Own/Repo/contents/.gaffer/chain.json?ref=main")
     [ -f "$STUB_DIR/gh-fail-settings" ] && { echo "gh: HTTP 502" >&2; exit 1; }
     [ -f "$STUB_DIR/main-settings" ] || { echo '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
     cat "$STUB_DIR/main-settings" ;;
@@ -1481,6 +1481,18 @@ new_case
 all_ok; all_costs; printf 'O/R\n' > "$STUB_DIR/repo"
 chain 270
 ok "the repository's name is compared without regard to case" '[ "$RC" = 0 ] && [ "$(dispatches)" = 1 ]'
+
+# SCENARIO: The chain's records use GitHub's spelling
+new_case
+all_ok; all_costs
+printf 'Own/Repo\n' > "$STUB_DIR/repo"
+printf 'https://github.com/Own/Repo/pull/7\n' > "$STUB_DIR/branch-pr"
+git -C "$REPO" remote set-url origin https://github.com/own/repo.git
+reply 3 '{"schema": 1, "outcome": "raised", "pr": "https://github.com/own/repo/pull/7"}'; costs 3 300 0.25
+reply 4 '{"schema": 1, "outcome": "pre-reviewed", "pr": "https://github.com/own/repo/pull/7"}'; costs 4 4000 4.00
+chain 270
+ok "the bundle names the repository as GitHub does, not as the verdict's URL spells it" \
+  '[ "$RC" = 0 ] && [ "$(sent "[.repo, .pr]")" = "[\"Own/Repo\",7]" ]'
 
 echo "A dry run touches nothing on GitHub:"
 new_case

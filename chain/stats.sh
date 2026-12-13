@@ -9,7 +9,9 @@
 # STORE. Each record of a bundle pr-record.sh checks goes to
 # records/<owner>/<repo>/<pr>/<at>-<run-slug>-<id8>.json, <at> with its colons made dashes and
 # <id8> the first 8 characters of the record's id. A path that already exists is left alone, so a
-# record delivered twice is stored once and a hand correction to it stands.
+# record delivered twice is stored once and a hand correction to it stands. A pull request's records
+# join an existing folder whose name differs only in case, and that folder keeps its spelling. Where
+# several match, one already holding the pull request wins, then one spelled exactly as sent.
 #
 # BUILD. out/costs.csv and out/findings-counts.csv, a row per pull request with a Closed record
 # (docs/chain.md → The columns of the extracts describes every column); out/findings.csv, a row per
@@ -39,6 +41,21 @@ die() { echo "stats: $*" >&2; exit 1; }
 # is_record_bundle <file> — whether pr-record.sh keeps it as a bundle.
 is_record_bundle() { bash "$RECORD" check "$1" >/dev/null 2>&1; }
 
+# folder_for <root> <repo> <pr> — the <owner>/<repo> under records/ that this pull request's records
+# go to: <repo> as sent where no folder matches it.
+folder_for() {
+  local root=$1 repo=$2 pr=$3 folder rank best=$2 best_rank=4
+  while IFS= read -r folder; do
+    folder=${folder#"$root/records/"}
+    [ "${folder,,}" = "${repo,,}" ] || continue
+    rank=0
+    [ -d "$root/records/$folder/$pr" ] || rank=2
+    [ "$folder" = "$repo" ] || rank=$((rank + 1))
+    if [ "$rank" -lt "$best_rank" ]; then best=$folder best_rank=$rank; fi
+  done < <([ -d "$root/records" ] && find "$root/records" -mindepth 2 -maxdepth 2 -type d | LC_ALL=C sort)
+  echo "$best"
+}
+
 store() {
   [ $# -ge 1 ] && [ $# -le 2 ] || refuse "store needs a bundle"
   local file=$1 root=${2:-.}
@@ -49,6 +66,7 @@ store() {
   [[ $pr =~ ^[1-9][0-9]*$ ]] || die "$file names the pull request '$pr'; nothing was stored."
   # The repository becomes two directories: neither may climb out of records/, nor be git's own.
   case "/$repo/" in */./* | */../* | */.git/*) die "$file names the repository '$repo'; nothing was stored." ;; esac
+  repo=$(folder_for "$root" "$repo" "$pr")
   local dir="$root/records/$repo/$pr" kept=0 skipped=0 i path
   local -a names records
   mapfile -t names < <(jq -r '.records[] | "\(.at | gsub(":"; "-"))-\(.run | ascii_downcase | gsub(" "; "-"))-\(.id[0:8])"' "$file")

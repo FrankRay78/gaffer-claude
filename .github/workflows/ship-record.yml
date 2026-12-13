@@ -85,6 +85,9 @@ jobs:
           jq -e --arg pr "$PR_NUMBER" --arg repo "$GITHUB_REPOSITORY" \
             '.schema == 2 and (.pr | tostring) == $pr and (.repo | ascii_downcase) == ($repo | ascii_downcase)' "$file" >/dev/null \
             || { echo "::error::The record is not a schema 2 bundle for $GITHUB_REPOSITORY#$PR_NUMBER."; exit 1; }
+          # The match above ignores case; the record is shipped under GitHub's own spelling.
+          jq -c --arg repo "$GITHUB_REPOSITORY" '.repo = $repo' "$file" > "$file.named"
+          mv "$file.named" "$file"
 
       - name: Mint a token for the stats repository
         if: steps.target.outputs.repo != ''
