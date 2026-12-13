@@ -526,13 +526,10 @@ store_one own/repo-two 8 "$(rec Build 2026-12-03T10:00:00Z 1 m high)"
 ok "a repository whose name is not the same keeps its own" '[ "$RC" = 0 ] && [ "$(pr_dirs)" = "Own/Repo/7,Own/Repo/8,own/repo-two/8" ]'
 
 # A stats repository already split in two, each folder holding its own pull request.
-split() {
-  new_case
-  store_one Own/Repo 5 "$(rec Build 2026-12-01T10:00:00Z 1 m high)"
-  mkdir -p "$ROOT/records/own/repo"
-  cp -r "$ROOT/records/Own/Repo/5" "$ROOT/records/own/repo/6"
-}
-split
+new_case
+store_one Own/Repo 5 "$(rec Build 2026-12-01T10:00:00Z 1 m high)"
+mkdir -p "$ROOT/records/own/repo"
+cp -r "$ROOT/records/Own/Repo/5" "$ROOT/records/own/repo/6"
 store_one own/repo 9 "$(rec Build 2026-12-03T10:00:00Z 1 m high)"
 store_one Own/Repo 10 "$(rec Build 2026-12-03T10:00:00Z 1 m high)"
 ok "where two folders already match, the exact spelling wins over one differing in case" \
@@ -541,6 +538,13 @@ store_one OWN/REPO 6 "$(rec Verify 2026-12-03T11:00:00Z 1 m high)"
 store_one Own/Repo 6 "$(rec Refresh 2026-12-03T12:00:00Z 1 m high)"
 ok "a pull request already kept is added to where it is, whichever folder spells the repository as sent" \
   '[ "$RC" = 0 ] && [ "$(pr_dirs)" = "Own/Repo/10,Own/Repo/5,own/repo/6,own/repo/9" ] && [ "$(stored | grep -c "^records/own/repo/6/")" = 3 ]'
+new_case
+store_one Own/Repo 6 "$(rec Build 2026-12-01T10:00:00Z 1 m high)"
+mkdir -p "$ROOT/records/own/repo"
+cp -r "$ROOT/records/Own/Repo/6" "$ROOT/records/own/repo/6"
+store_one own/repo 6 "$(rec Verify 2026-12-03T11:00:00Z 1 m high)"
+ok "where both matching folders hold the pull request, the exact spelling wins" \
+  '[ "$RC" = 0 ] && [ "$(stored | grep -c "^records/own/repo/6/")" = 2 ] && [ "$(stored | grep -c "^records/Own/Repo/6/")" = 1 ]'
 
 echo "Wrong invocation is refused:"
 new_case
