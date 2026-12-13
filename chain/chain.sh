@@ -589,6 +589,7 @@ STAGE_REASON=()
 COST_DIR=
 raised_pr=
 pr_title=
+repo_name=
 
 # record_stage <position> <name> <reply> <time> <commit> <model> <effort> — keep a started stage's
 # reply. A reply that could not be kept gives a record whose cost has no figures.
@@ -616,8 +617,8 @@ record_refusal=
 # repository, under its current name, that gh finds there for the checked-out branch. Origin is
 # looked up rather than read from its URL, which still works after a rename or transfer but names
 # the old repository; every pull request call names it, because `gh`, left to choose, looks on the
-# upstream of a fork clone. The branch's pull request lookup also leaves its title, as GitHub holds
-# it, in $pr_title.
+# upstream of a fork clone. Where the URL is confirmed, the repository's name, as GitHub spells it,
+# is left in $repo_name, and the branch's pull request title, as GitHub holds it, in $pr_title.
 unconfirmed_pr() {
   local url=$1 pr_repo origin named repo head_branch found branch_pr
   [[ $url =~ ^https://github\.com/([^[:space:]/]+/[^[:space:]/]+)/pull/[0-9]+$ ]] \
@@ -643,6 +644,7 @@ unconfirmed_pr() {
     || { echo "gh found no pull request on $repo for the checked-out branch, $head_branch, so $url could not be confirmed as this branch's"; return 1; }
   [ "$(tr '[:upper:]' '[:lower:]' <<<"$branch_pr")" = "$(tr '[:upper:]' '[:lower:]' <<<"$url")" ] \
     || { echo "the checked-out branch's pull request is $branch_pr, not $url"; return 1; }
+  repo_name=$repo
   pr_title=$(jq -r '.title // empty' <<<"$found")
 }
 
@@ -681,8 +683,7 @@ make_records() {
 send_records() {
   local url=$1 repo number bundle why stats
   unconfirmed_pr "$url" || return 1
-  [[ $url =~ ^https://github\.com/([^[:space:]/]+/[^[:space:]/]+)/pull/([0-9]+)$ ]]
-  repo=${BASH_REMATCH[1]} number=${BASH_REMATCH[2]}
+  repo=$repo_name number=${url##*/}
   bundle="$COST_DIR/bundle.json"
   if ! stats=$(bash "$CHAIN_DIR/pr-record.sh" stats-repo "$repo" </dev/null 2>"$COST_DIR/stats-repo.err"); then
     echo "main's .gaffer/chain.json in $repo did not say whether it names a stats repository: $(tr -s '[:space:]' ' ' <"$COST_DIR/stats-repo.err")"

@@ -478,6 +478,62 @@ run build
 ok "within a pull request, the older record is listed first" \
   '[ "$RC" = 0 ] && [ "$(fcells Summary | paste -sd,)" = "\"earlier\",\"later\"" ] && [ "$(jq -r .at "$ROOT/out/records.jsonl" | paste -sd,)" = "2026-12-01T10:00:00Z,2026-12-01T11:00:00Z" ]'
 
+echo "Records join a folder whose name differs only in case:"
+# pr_dirs — the pull request directories that hold a record.
+pr_dirs() { stored | cut -d/ -f2-4 | LC_ALL=C sort -u | paste -sd,; }
+# store_one <repo> <pr> <record> — that record, bundled under that spelling and stored.
+store_one() { bundle "$@"; run store bundle.json; }
+# SCENARIO: Differently spelled bundles meet in one directory
+new_case
+store_one Own/Repo 7 "$(rec Build 2026-12-01T10:00:00Z 1 m high)"
+store_one own/repo 7 "$(rec Verify 2026-12-01T11:00:00Z 2 m high)"
+ok "two spellings of one pull request's repository are one directory, spelled as it was first" \
+  '[ "$RC" = 0 ] && [ "$(pr_dirs)" = "Own/Repo/7" ]'
+store_one OWN/REPO 7 "$(closed 2026-12-02T09:00:00Z true 'Spelled' 1 0 0 0 0 0)"
+run build
+ok "and its one row covers every run" \
+  '[ "$RC" = 0 ] && [ "$(cells costs.csv Own/Repo 7 BuildCost VerifyCost TotalCost)" = "1.00/2.00/3.00" ] && [ "$(wc -l < "$ROOT/out/costs.csv")" = 2 ]'
+store_one own/REPO 8 "$(rec Build 2026-12-03T10:00:00Z 1 m high)"
+ok "another pull request of that repository joins the same folder" '[ "$RC" = 0 ] && [ "$(pr_dirs)" = "Own/Repo/7,Own/Repo/8" ]'
+store_one own/repo-two 8 "$(rec Build 2026-12-03T10:00:00Z 1 m high)"
+ok "a repository whose name is not the same keeps its own" '[ "$RC" = 0 ] && [ "$(pr_dirs)" = "Own/Repo/7,Own/Repo/8,own/repo-two/8" ]'
+
+# A stats repository already split in two, each folder holding its own pull request.
+new_case
+store_one Own/Repo 5 "$(rec Build 2026-12-01T10:00:00Z 1 m high)"
+mkdir -p "$ROOT/records/own/repo"
+cp -r "$ROOT/records/Own/Repo/5" "$ROOT/records/own/repo/6"
+store_one own/repo 9 "$(rec Build 2026-12-03T10:00:00Z 1 m high)"
+store_one Own/Repo 10 "$(rec Build 2026-12-03T10:00:00Z 1 m high)"
+ok "where two folders already match, the exact spelling wins over one differing in case" \
+  '[ "$RC" = 0 ] && [ "$(pr_dirs)" = "Own/Repo/10,Own/Repo/5,own/repo/6,own/repo/9" ]'
+store_one OWN/REPO 6 "$(rec Verify 2026-12-03T11:00:00Z 1 m high)"
+store_one Own/Repo 6 "$(rec Refresh 2026-12-03T12:00:00Z 1 m high)"
+ok "a pull request already kept is added to where it is, whichever folder spells the repository as sent" \
+  '[ "$RC" = 0 ] && [ "$(pr_dirs)" = "Own/Repo/10,Own/Repo/5,own/repo/6,own/repo/9" ] && [ "$(stored | grep -c "^records/own/repo/6/")" = 3 ]'
+new_case
+store_one Own/Repo 6 "$(rec Build 2026-12-01T10:00:00Z 1 m high)"
+mkdir -p "$ROOT/records/own/repo"
+cp -r "$ROOT/records/Own/Repo/6" "$ROOT/records/own/repo/6"
+store_one own/repo 6 "$(rec Verify 2026-12-03T11:00:00Z 1 m high)"
+ok "where both matching folders hold the pull request, the exact spelling wins" \
+  '[ "$RC" = 0 ] && [ "$(stored | grep -c "^records/own/repo/6/")" = 2 ] && [ "$(stored | grep -c "^records/Own/Repo/6/")" = 1 ]'
+new_case
+old=$(rec Build 2026-12-01T10:00:00Z 1 m high)
+store_one Own/Repo 6 "$old"
+mkdir -p "$ROOT/records/own/repo/6"
+store_one own/repo 6 "$old"
+ok "a record the other matching folder already holds is not stored a second time" \
+  '[ "$RC" = 0 ] && [ "$(stored | wc -l)" = 1 ]'
+new_case
+store_one Own/Repo 7 "$(rec Build 2026-12-01T10:00:00Z 1 m high)"
+bundle own/repo 8 "$(rec Build 2026-12-03T10:00:00Z 1 m high)"
+find() { return 1; }; export -f find
+run store bundle.json
+unset -f find
+ok "where records/ cannot be listed, nothing is stored and the run says so" \
+  '[ "$RC" != 0 ] && grep -qF "records could not be listed; nothing was stored." <<<"$OUTPUT" && [ "$(pr_dirs)" = "Own/Repo/7" ] && [ ! -e "$ROOT/records/own" ]'
+
 echo "A stored file is never a reason to stop the build:"
 # left — the files the last build says it left out.
 left() { grep -o 'records/.*' "$ROOT/out/build-errors.txt" 2>/dev/null | sort | paste -sd,; }

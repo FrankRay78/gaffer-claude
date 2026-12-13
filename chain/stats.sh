@@ -10,7 +10,9 @@
 # records/<owner>/<repo>/<pr>/<at>-<run-slug>-<id8>.json, <at> with its colons made dashes and
 # <id8> the first 8 characters of the record's id. A record whose path already exists, or whose id the
 # pull request already holds, is not written, so a record delivered twice is stored once and a hand
-# correction to it stands.
+# correction to it stands. A pull request's records join an existing folder whose name differs only in
+# case, and that folder keeps its spelling. Where several match, one already holding the pull request
+# wins, then one spelled exactly as sent; a record any of them holds is not stored again.
 #
 # BUILD. out/costs.csv and out/findings-counts.csv, a row per pull request with a Closed record
 # (docs/chain.md → The columns of the extracts describes every column); out/findings.csv, a row per
@@ -45,6 +47,24 @@ die() { echo "stats: $*" >&2; exit 1; }
 # is_record_bundle <file> — whether pr-record.sh keeps it as a bundle.
 is_record_bundle() { bash "$RECORD" check "$1" >/dev/null 2>&1; }
 
+# folder_for <root> <repo> <pr> — the <owner>/<repo> under records/ that this pull request's records
+# go to: <repo> as sent where no folder matches it.
+folder_for() {
+  local root=$1 repo=$2 pr=$3 folder listing= rank best=$2 best_rank=4
+  if [ -d "$root/records" ]; then
+    listing=$(find "$root/records" -mindepth 2 -maxdepth 2 -type d | LC_ALL=C sort) || return 1
+  fi
+  while IFS= read -r folder; do
+    folder=${folder#"$root/records/"}
+    [ "${folder,,}" = "${repo,,}" ] || continue
+    rank=0
+    [ -d "$root/records/$folder/$pr" ] || rank=2
+    [ "$folder" = "$repo" ] || rank=$((rank + 1))
+    if [ "$rank" -lt "$best_rank" ]; then best=$folder best_rank=$rank; fi
+  done <<<"$listing"
+  echo "$best"
+}
+
 store() {
   [ $# -ge 1 ] && [ $# -le 2 ] || refuse "store needs a bundle"
   local file=$1 root=${2:-.}
@@ -55,7 +75,8 @@ store() {
   [[ $pr =~ ^[1-9][0-9]*$ ]] || die "$file names the pull request '$pr'; nothing was stored."
   # The repository becomes two directories: neither may climb out of records/, nor be git's own.
   case "/$repo/" in */./* | */../* | */.git/*) die "$file names the repository '$repo'; nothing was stored." ;; esac
-  local dir="$root/records/$repo/$pr" kept=0 skipped=0 i path
+  repo=$(folder_for "$root" "$repo" "$pr") || die "$root/records could not be listed; nothing was stored."
+  local dir="$root/records/$repo/$pr" kept=0 skipped=0 i path held
   local -a names ids records
   mapfile -t ids < <(jq -r '.records[].id' "$file")
   mapfile -t names < <(jq -r '.records[] | "\(.at | gsub(":"; "-"))-\(.run | ascii_downcase | gsub(" "; "-"))-\(.id[0:8])"' "$file")
@@ -67,7 +88,9 @@ store() {
   done)
   for i in "${!names[@]}"; do
     path="$dir/${names[i]}.json"
-    if [ -e "$path" ] || grep -qxF -- "${ids[i]}" <<<"$have"; then
+    # A split pull request's other folder may be the one that holds it.
+    held=$(find "$root/records" -mindepth 4 -maxdepth 4 -ipath "*/records/$repo/$pr/${names[i]}.json")
+    if [ -n "$held" ] || grep -qxF -- "${ids[i]}" <<<"$have"; then
       skipped=$((skipped + 1))
     else
       printf '%s\n' "${records[i]}" > "$path"
