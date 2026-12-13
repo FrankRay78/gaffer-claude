@@ -11,7 +11,8 @@
 # <id8> the first 8 characters of the record's id. A path that already exists is left alone, so a
 # record delivered twice is stored once and a hand correction to it stands. A pull request's records
 # join an existing folder whose name differs only in case, and that folder keeps its spelling. Where
-# several match, one already holding the pull request wins, then one spelled exactly as sent.
+# several match, one already holding the pull request wins, then one spelled exactly as sent; a
+# record any of them holds is not stored again.
 #
 # BUILD. out/costs.csv and out/findings-counts.csv, a row per pull request with a Closed record
 # (docs/chain.md → The columns of the extracts describes every column); out/findings.csv, a row per

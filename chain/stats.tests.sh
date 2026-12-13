@@ -545,6 +545,21 @@ cp -r "$ROOT/records/Own/Repo/6" "$ROOT/records/own/repo/6"
 store_one own/repo 6 "$(rec Verify 2026-12-03T11:00:00Z 1 m high)"
 ok "where both matching folders hold the pull request, the exact spelling wins" \
   '[ "$RC" = 0 ] && [ "$(stored | grep -c "^records/own/repo/6/")" = 2 ] && [ "$(stored | grep -c "^records/Own/Repo/6/")" = 1 ]'
+new_case
+old=$(rec Build 2026-12-01T10:00:00Z 1 m high)
+store_one Own/Repo 6 "$old"
+mkdir -p "$ROOT/records/own/repo/6"
+store_one own/repo 6 "$old"
+ok "a record the other matching folder already holds is not stored a second time" \
+  '[ "$RC" = 0 ] && [ "$(stored | wc -l)" = 1 ]'
+new_case
+store_one Own/Repo 7 "$(rec Build 2026-12-01T10:00:00Z 1 m high)"
+bundle own/repo 8 "$(rec Build 2026-12-03T10:00:00Z 1 m high)"
+find() { return 1; }; export -f find
+run store bundle.json
+unset -f find
+ok "where records/ cannot be listed, nothing is stored and the run says so" \
+  '[ "$RC" != 0 ] && grep -qF "records could not be listed; nothing was stored." <<<"$OUTPUT" && [ "$(pr_dirs)" = "Own/Repo/7" ] && [ ! -e "$ROOT/records/own" ]'
 
 echo "Wrong invocation is refused:"
 new_case

@@ -26,7 +26,7 @@ Optional. A pull request number (`158` or `#158`), meaning the current repositor
 **Stop-on-failure is global:** where a step ends in a stop, print its one plain statement and **nothing else** — no header, no partial summary — and run no later step.
 
 1. **Resolve the pull request, `<P>` (`<owner>/<repo>`) and `<N>`.**
-   - A URL names both. Resolve its `<owner>/<repo>` with the `gh repo view` call the next bullet makes, since the records folder is named for the repository's current name in its exact case, which a URL may not match.
+   - A URL names both. Resolve its `<owner>/<repo>` with the `gh repo view` call the next bullet makes, so the summary shows the name as GitHub spells it.
    - A number is the current repository's: take `<owner>/<repo>` from `git remote get-url origin`, then resolve it once with `gh repo view <owner/repo> --json nameWithOwner --jq .nameWithOwner`, since an origin URL written before a rename or transfer still works but names the old repository. The pull request is not looked up on GitHub: a number that names no pull request is read at step 3 as nothing recorded for it.
    - No argument: resolve `<P>` as for a number, then `gh pr view "$(git rev-parse --abbrev-ref HEAD)" --repo <P> --json number,state`. Where `gh` says no pull request is found for the branch, or `state` is not `OPEN`, stop: "No open pull request for the current branch — pass a pull request number or URL." Any other failure: stop, quoting what `gh` printed.
 
@@ -37,11 +37,13 @@ Optional. A pull request number (`158` or `#158`), meaning the current repositor
 
 3. **Fetch the records.** Make a scratch directory outside the repository, `tmp=$(mktemp -d)`, and remove it when the command ends, however it ends. The pull request's records are one file each in its own folder of the stats repository ([`docs/chain.md`](../docs/chain.md) → *Setting up a stats repository*). Read that folder, not `out/records.jsonl`, which holds every pull request's records and outgrows what the contents API serves:
 
+   A records folder may spell `<P>` in another case, and these paths are case-sensitive. List `gh api "repos/<S>/contents/records" --jq '.[].name'` and keep each name that is `<P>`'s owner, case aside; list `repos/<S>/contents/records/<owner>` the same way for each, and keep each name that is `<P>`'s repository, case aside. Then list the pull request's folder under every match, since more than one can hold it:
+
    ```bash
-   gh api "repos/<S>/contents/records/<P>/<N>" --jq '.[].path'
+   gh api "repos/<S>/contents/records/<owner>/<repo>/<N>" --jq '.[].path'
    ```
 
-   - `gh` printing `(HTTP 404)`: stop with one line, "Nothing is recorded for `<P>`#`<N>` in `<S>` yet. A run's records reach the stats repository a short while after the run ends." The repository was readable at step 2, so a 404 here is the folder missing. Any other failure: stop, quoting what `gh` printed — never read it as nothing recorded.
+   - `records` printing `(HTTP 404)`, no matching folder, or every match's `<N>` printing it: stop with one line, "Nothing is recorded for `<P>`#`<N>` in `<S>` yet. A run's records reach the stats repository a short while after the run ends." The repository was readable at step 2, so a 404 here is the folder missing. Any other failure: stop, quoting what `gh` printed — never read it as nothing recorded.
    - Otherwise fetch each listed path into `$tmp`, one file each, the same way:
 
      ```bash
