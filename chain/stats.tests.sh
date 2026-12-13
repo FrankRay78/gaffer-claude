@@ -3,7 +3,7 @@
 # stats.tests.sh — standalone test matrix for stats.sh.
 #
 # The script's job is what a stats repository holds: one file per record a bundle carries, and the
-# extracts in out/ built from every record file. Both are provable from outside on a scratch
+# extracts in out/ built from every record file it can read. Both are provable from outside on a scratch
 # directory standing in for the stats repository; nothing reaches GitHub.
 #
 #   Usage:  bash chain/stats.tests.sh
