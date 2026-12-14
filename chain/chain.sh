@@ -694,6 +694,8 @@ send_records() {
     echo "a record naming each stage's model and effort could not be made: $(grep -m1 '^pr-record: ' "$COST_DIR/make.err")"
     return 1
   fi
+  # To stderr: the caller reads stdout as the stats repository's name.
+  grep '^warning: pr-record ' "$COST_DIR/make.err" >&2
   if ! bash "$CHAIN_DIR/pr-record.sh" bundle --repo "$repo" "$number" "${RECORD_FILES[@]}" </dev/null > "$bundle" 2>/dev/null; then
     echo "the record made is malformed"
     return 1

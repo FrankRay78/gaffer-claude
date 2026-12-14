@@ -863,8 +863,8 @@ done <<'SLIPS'
 .summary = ""
 .summary = 5
 .summary = "a\nb"
-.summary = "a b"
-.summary = "a‮b"
+.summary = "a\u2028b"
+.summary = "a\u202eb"
 .summary = "a\u0007" + ("x" * 300)
 SLIPS
 noted round --follow-up 1 --result a.json --with-notes --findings "$(jq -n -c --argjson f "$(f 0 0 0 n 1 0)" '$f + {settled: [{review: 4242, n: 1, outcome: "bogus"}]}')"
@@ -874,6 +874,10 @@ ok "so do entries on a stage that reviews nothing" 'costs_the_list build Build "
 result r.json 1000 1.00 "$(jq -n -c --argjson f "$(detailed "$(f 0 1 0 n 0 1)" "$(entry '.kind = "style"')")" '{findings: $f}')"
 noted reported --run Pre-review --result r.json --findings-from-report
 ok "and entries read from the run's report" 'costs_the_list reported Pre-review "$(fc 0 1 0 n 0 1)"'
+noted notlist --run Verify --result a.json --findings "$(f 0 2 0 n 0 2 | jq -c '. + {items: {}}')"
+ok "items given as an empty object are refused, not read as an empty list" 'costs_the_list notlist Verify "$(fc 0 2 0 n 0 2)"'
+noted keyed --run Verify --result a.json --findings "$(f 0 2 0 n 0 2 | jq -c --argjson e "$(entry .)" '. + {items: {a: $e}}')"
+ok "and so are entries keyed in an object" 'costs_the_list keyed Verify "$(fc 0 2 0 n 0 2)"'
 
 echo "Entries that pass as given are recorded byte for byte, and nothing is said:"
 new_case
@@ -886,8 +890,9 @@ noted empty --run Verify --result a.json --findings "$(f 0 0 0 n 0 0 | jq -c '. 
 noted counts --run Verify --result a.json --findings "$(f 0 1 0 n 0 1)"
 noted unread --run Verify --result a.json --findings null
 noted nofindings --run Build --result a.json --no-findings
+noted stray --run Verify --result a.json --findings "$(f 0 1 0 n 0 1 | jq -c '. + {settled: []}')"
 ok "nor is anything said of an empty list, or of a run that listed none" \
-  '[ "$(cat "$STUB_DIR"/{empty,counts,unread,nofindings}.err)" = "" ] && [ "$(jq -c .items "$STUB_DIR/empty")" = "[]" ]'
+  '[ "$(cat "$STUB_DIR"/{empty,counts,unread,nofindings,stray}.err)" = "" ] && [ "$(jq -c .items "$STUB_DIR/empty")" = "[]" ]'
 
 echo "A bundle past the dispatch's cap is shipped one record at a time:"
 new_case

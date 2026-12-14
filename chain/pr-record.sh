@@ -230,9 +230,9 @@ make_record() {
   [ -z "$review_id" ] || [ "$run" = 'PR Review' ] || [ -n "$follow_up" ] || refuse "--review-id is for a PR Review or a follow-up round"
   # The entries are kept only as a whole and only as the shape check would keep them: an entry it
   # would refuse costs the record all its detail, never its cost or its counts, which then stand
-  # as given, and make says so. Two cosmetic slips are repaired first, so they cost nothing: a
-  # summary past 200 characters is cut to them, and a path the record cannot keep is dropped, with
-  # its line.
+  # as given, and make says so. Two cosmetic slips are repaired first, so they cost the record
+  # nothing else: a summary is cut to 200 characters, and a path the record cannot keep is dropped,
+  # with its line.
   [ -z "$raw" ] || detail=$(jq -c --arg run "$run" "$TITLE_UNSAFE$FINDING_DEFS"'
     def repaired: if type != "object" then . else
         (if .summary | type == "string" and length > 200 then .summary |= .[0:200] else . end)
