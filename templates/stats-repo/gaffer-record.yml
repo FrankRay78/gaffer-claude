@@ -10,7 +10,7 @@ name: Gaffer Record
 # One concurrency group, shared with gaffer-rebuild.yml, with every pending run kept in its queue
 # (`queue: max`), so commits land one at a time. Each run checks out main as it is when the run
 # starts: by default a dispatched run checks out the commit main was at when it was dispatched,
-# which a run queued behind another has moved past, and its first push would be refused.
+# which main has moved past by the time a queued run starts, so its first push would be refused.
 
 run-name: Gaffer record for PR ${{ inputs.pr }}
 
@@ -52,8 +52,7 @@ jobs:
           echo "gaffer $(git -C "$RUNNER_TEMP/gaffer" rev-parse HEAD)"
 
       # The inputs come through the environment, never interpolated into the script.
-      # A refused push starts over on the new main instead of rebasing: `store` leaves a kept record
-      # alone and `build` rewrites out/ whole, so nothing another push changed is undone.
+      # A refused push starts over on the new main, not a rebase: out/ must be built from the records there.
       - name: Store the record, rebuild out/ and push
         env:
           PR_NUMBER: ${{ inputs.pr }}
@@ -69,8 +68,8 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           for attempt in 1 2 3; do
             if [ "$attempt" != 1 ]; then
-              git fetch -q origin "$GITHUB_REF_NAME"
-              git reset -q --hard FETCH_HEAD
+              git fetch -q origin "$GITHUB_REF_NAME" && git reset -q --hard FETCH_HEAD \
+                || { echo "::error::Moving to the new main failed, so the record for pull request $PR_NUMBER was not kept. See the log above and run this job again."; exit 1; }
             fi
             bash "$RUNNER_TEMP/gaffer/chain/stats.sh" store "$file" .
             bash "$RUNNER_TEMP/gaffer/chain/stats.sh" build . \

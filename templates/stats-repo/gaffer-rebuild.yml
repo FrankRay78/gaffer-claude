@@ -40,8 +40,8 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           for attempt in 1 2 3; do
             if [ "$attempt" != 1 ]; then
-              git fetch -q origin "$GITHUB_REF_NAME"
-              git reset -q --hard FETCH_HEAD
+              git fetch -q origin "$GITHUB_REF_NAME" && git reset -q --hard FETCH_HEAD \
+                || { echo "::error::Moving to the new main failed, so out/ was not rebuilt. See the log above and run this job again."; exit 1; }
             fi
             bash "$RUNNER_TEMP/gaffer/chain/stats.sh" build .
             git add -A out
