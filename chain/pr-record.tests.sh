@@ -798,6 +798,97 @@ ok "a round's refused settlement costs it its entries too, and its counts stand"
 made lone --run Verify --result a.json --findings "$(detailed "$(f 0 2 0 n 0 2)" "$(it - major tests confirmed open)")"
 ok "entries that are all good are kept" '[ "$(jq -c "[has(\"items\"), .findings.major]" "$STUB_DIR/lone")" = "[true,1]" ]'
 
+# noted <name> <make args…> — made, keeping what make said on stderr in <name>.err and its status in RC.
+noted() { local name=$1; shift; made "$name" "$@" 2>"$STUB_DIR/$name.err"; RC=$?; OUTPUT=$(cat "$STUB_DIR/$name.err"); }
+# entry <jq filter> — a confirmed, open, major entry, changed by the filter.
+entry() { it - major tests confirmed open | jq -c "$1"; }
+
+# SCENARIO: A long summary is cut, not fatal
+echo "A summary past 200 characters is cut, and every entry is kept:"
+new_case
+result a.json 1000 1.00
+noted cut --run Verify --result a.json --findings "$(detailed "$(f 0 9 9 n 0 9)" \
+  "$(entry .)" "$(entry '.summary = ("é" * 199) + "yz"')" "$(it - minor conventions confirmed left deferred)")"
+ok "the record holds all three entries, the long summary cut to its first 200 characters" \
+  '[ "$(jq -c "[.items[].summary]" "$STUB_DIR/cut")" = "$(jq -n -c "[\"A claim about the line\", (\"é\" * 199) + \"y\", \"A claim about the line\"]")" ]'
+ok "the counts are the entries', and nothing is said, since nothing was dropped" \
+  '[ "$RC" = 0 ] && [ "$(jq -c .findings "$STUB_DIR/cut")" = "$(fc 0 2 1 n 0 3)" ] && [ ! -s "$STUB_DIR/cut.err" ]'
+
+# SCENARIO: A path the record cannot keep is dropped, not fatal
+echo "A path the record cannot keep is dropped with its line, and every entry is kept:"
+new_case
+result a.json 1000 1.00
+kept=$(entry '.file = "chain/pr-record.sh"')
+noted paths --run Verify --result a.json --findings "$(detailed "$(f 0 9 0 n 0 9)" \
+  "$(entry '.file = "/home/me/repo/a.sh"')" "$(entry '.file = "../a.sh"')" "$(entry '.file = "a/../b"')" \
+  "$(entry '.file = "café.md"')" "$(entry '.file = "a|b"')" "$(entry '.file = ""')" "$(entry '.file = ("x" * 301)')" \
+  "$(entry '.file = 5')" "$(entry 'del(.line) | .file = "/a"')" "$(entry '.file = "/a" | .line = 0')" "$kept")"
+ok "each such entry is held with file and line both null" \
+  '[ "$RC" = 0 ] && [ "$(jq -c "[.items[:-1][] | [has(\"file\"), .file, has(\"line\"), .line]] | [length, unique]" "$STUB_DIR/paths")" = "[10,[[true,null,true,null]]]" ]'
+ok "and every other entry is as given" '[ "$(jq -c ".items[-1]" "$STUB_DIR/paths")" = "$kept" ] && [ ! -s "$STUB_DIR/paths.err" ]'
+
+echo "A record with repaired entries is one the stats repository keeps and lists:"
+new_case
+result a.json 1000 1.00
+noted fixedup --run Verify --result a.json --findings "$(detailed "$(f 0 2 0 n 0 2)" \
+  "$(entry '.summary = ("x" * 201)')" "$(entry '.file = "/etc/passwd"')")"
+bundled b.json --repo o/r 5 fixedup
+run check b.json
+ok "it passes the shape check" '[ "$RC" = 0 ]'
+(cd "$STUB_DIR" && bash "$HERE/stats.sh" store b.json root && bash "$HERE/stats.sh" build root) >/dev/null 2>&1
+ok "and the build puts each of its entries in findings.csv" '[ "$(wc -l < "$STUB_DIR/root/out/findings.csv" | tr -d " ")" = 3 ]'
+
+# SCENARIO: A clearly wrong entry still costs the list, and says so
+echo "A clearly wrong entry costs the record its entries, and make says so:"
+new_case
+result a.json 1000 1.00
+# said_dropped <record> <run> — one line on stderr, naming the run and saying its entries were
+# dropped. chain.sh quotes a line opening "pr-record: " as why a record could not be made.
+said_dropped() {
+  [ "$(wc -l < "$STUB_DIR/$1.err" | tr -d ' ')" = 1 ] && grep -qF "$2" "$STUB_DIR/$1.err" \
+    && grep -q "entries.*dropped\|dropped.*entries" "$STUB_DIR/$1.err" && ! grep -q "^pr-record: " "$STUB_DIR/$1.err"
+}
+# costs_the_list <record> <run> <counts> — the record was still made, with no entries or
+# settlements and the counts as given, and make said so.
+costs_the_list() {
+  [ "$RC" = 0 ] && [ "$(jq -c '[has("items"), has("settled"), .findings]' "$STUB_DIR/$1")" = "[false,false,$3]" ] && said_dropped "$1" "$2"
+}
+while IFS= read -r slip; do
+  noted wrong --run Verify --result a.json --findings "$(detailed "$(f 0 2 0 n 0 2)" "$(entry .)" "$(entry "$slip")")"
+  ok "an entry with $slip is not repaired" 'costs_the_list wrong Verify "$(fc 0 2 0 n 0 2)"'
+done <<'SLIPS'
+.kind = "style"
+.line = 0
+.line = -3
+.summary = ""
+.summary = 5
+.summary = "a\nb"
+.summary = "a b"
+.summary = "a‮b"
+.summary = "a\u0007" + ("x" * 300)
+SLIPS
+noted round --follow-up 1 --result a.json --with-notes --findings "$(jq -n -c --argjson f "$(f 0 0 0 n 1 0)" '$f + {settled: [{review: 4242, n: 1, outcome: "bogus"}]}')"
+ok "a follow-up round's refused settlement says so too, naming the round" 'costs_the_list round "Review 1" "$(fc 0 0 0 n 1 0)"'
+noted build --run Build --result a.json --findings "$(detailed "$(f 0 1 0 0 0 1)" "$(entry .)")"
+ok "so do entries on a stage that reviews nothing" 'costs_the_list build Build "$(fc 0 1 0 0 0 1)"'
+result r.json 1000 1.00 "$(jq -n -c --argjson f "$(detailed "$(f 0 1 0 n 0 1)" "$(entry '.kind = "style"')")" '{findings: $f}')"
+noted reported --run Pre-review --result r.json --findings-from-report
+ok "and entries read from the run's report" 'costs_the_list reported Pre-review "$(fc 0 1 0 n 0 1)"'
+
+echo "Entries that pass as given are recorded byte for byte, and nothing is said:"
+new_case
+result a.json 1000 1.00
+good=$(detailed "$(f 0 4 0 n 0 4)" "$(entry '.summary = ("x" * 200)')" "$(entry '.file = ("x" * 300)')" \
+  "$(entry '.file = null')" "$(entry 'del(.file, .line)')")
+noted asgiven --run Verify --result a.json --findings "$good"
+ok "the entries are the ones given" '[ "$(jq -c .items "$STUB_DIR/asgiven")" = "$(jq -c .items <<<"$good")" ] && [ ! -s "$STUB_DIR/asgiven.err" ]'
+noted empty --run Verify --result a.json --findings "$(f 0 0 0 n 0 0 | jq -c '. + {items: []}')"
+noted counts --run Verify --result a.json --findings "$(f 0 1 0 n 0 1)"
+noted unread --run Verify --result a.json --findings null
+noted nofindings --run Build --result a.json --no-findings
+ok "nor is anything said of an empty list, or of a run that listed none" \
+  '[ "$(cat "$STUB_DIR"/{empty,counts,unread,nofindings}.err)" = "" ] && [ "$(jq -c .items "$STUB_DIR/empty")" = "[]" ]'
+
 echo "A bundle past the dispatch's cap is shipped one record at a time:"
 new_case
 result a.json 1000 1.00

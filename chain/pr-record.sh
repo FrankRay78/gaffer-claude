@@ -23,7 +23,8 @@
 # review's record carries the risk tier and human-review level its findings line gives. A findings
 # object may also list the run's findings one by one (`items`) and, for a follow-up round, the
 # outcome it settled on earlier ones (`settled`): the record keeps both when both pass the shape
-# check, and its six counts are then derived from them, never taken from what the run said
+# check, after make's repairs of an entry's cosmetic slips, and its six counts are then derived
+# from them, never taken from what the run said
 # (docs/chain.md → The record). `close` makes the Closed record, which counts the pull request's
 # lines from GitHub's file list. Records are bundled with the source repository
 # and are what a stats repository keeps (docs/chain.md → The record). `stats-repo` reads the stats
@@ -229,15 +230,27 @@ make_record() {
   [ -z "$review_id" ] || [ "$run" = 'PR Review' ] || [ -n "$follow_up" ] || refuse "--review-id is for a PR Review or a follow-up round"
   # The entries are kept only as a whole and only as the shape check would keep them: an entry it
   # would refuse costs the record all its detail, never its cost or its counts, which then stand
-  # as given.
+  # as given, and make says so. Two cosmetic slips are repaired first, so they cost nothing: a
+  # summary past 200 characters is cut to them, and a path the record cannot keep is dropped, with
+  # its line.
   [ -z "$raw" ] || detail=$(jq -c --arg run "$run" "$TITLE_UNSAFE$FINDING_DEFS"'
+    def repaired: if type != "object" then . else
+        (if .summary | type == "string" and length > 200 then .summary |= .[0:200] else . end)
+        | if .file != null and (.file | f_path | not) then .file = null | .line = null else . end
+      end;
     select(type == "object" and ($run | f_reviews_run))
+    | if (.items | type) == "array" then .items |= map(repaired) else . end
     | select((has("items") | not) or (.items | f_items))
     | select(($run | f_round | not) or (has("settled") | not) or (.settled | f_settled))
     | (if has("items") then {items} else {} end)
       + (if ($run | f_round) and has("settled") then {settled} else {} end)
     | if has("items") or has("settled") then . else empty end' <<<"$raw" 2>/dev/null) || detail='{}'
   [ -n "$detail" ] || detail='{}'
+  local dropped=''
+  if [ "$detail" = '{}' ] && [ -n "$raw" ] && jq -e --arg run "$run" "$TITLE_UNSAFE$FINDING_DEFS"'
+      type == "object" and (has("items") or (($run | f_round) and has("settled")))' <<<"$raw" >/dev/null 2>&1; then
+    dropped=1
+  fi
   if [ "$review_from_report" = 1 ]; then
     [ "$run" = 'PR Review' ] || [ -n "$follow_up" ] || refuse "--review-from-report is for a PR Review or a follow-up round"
     # A tier or level the report wrote any other way is left out, as an unreadable count is.
@@ -283,6 +296,8 @@ make_record() {
     + (if $review == "" then {} else {review: ($review | fromjson)} end)
     + (if $reviewid == "" then {} else {reviewId: ($reviewid | tonumber)} end)
     + (if $title == "" then {} else {title: ($title | clean_title)} end)'
+  # Not opened "pr-record: ": chain.sh quotes such a line as why a record could not be made.
+  [ -z "$dropped" ] || echo "warning: pr-record dropped the finding entries of the $run run; its counts stand as the run gave them." >&2
 }
 
 # A path pattern as a regular expression: `**/` is any number of directories, a trailing `/**`
