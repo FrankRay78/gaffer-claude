@@ -32,18 +32,25 @@ jobs:
           git clone -q --depth 1 --branch main https://github.com/FrankRay78/gaffer-claude.git "$RUNNER_TEMP/gaffer"
           echo "gaffer $(git -C "$RUNNER_TEMP/gaffer" rev-parse HEAD)"
 
-      - name: Rebuild out/
-        run: bash "$RUNNER_TEMP/gaffer/chain/stats.sh" build .
-
-      - name: Commit
+      # A refused push starts over on the new main: `build` rewrites out/ whole from its records/.
+      - name: Rebuild out/ and push
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A out
-          if git diff --cached --quiet; then
-            echo "out/ is already what the records build; nothing to commit."
-            exit 0
-          fi
-          git commit -q -m "Rebuild out/"
-          git push -q origin HEAD
+          for attempt in 1 2 3; do
+            if [ "$attempt" != 1 ]; then
+              git fetch -q origin "$GITHUB_REF_NAME" && git reset -q --hard FETCH_HEAD \
+                || { echo "::error::Moving to the new main failed, so out/ was not rebuilt. See the log above and run this job again."; exit 1; }
+            fi
+            bash "$RUNNER_TEMP/gaffer/chain/stats.sh" build .
+            git add -A out
+            if git diff --cached --quiet; then
+              echo "out/ is already what the records build; nothing to commit."
+              exit 0
+            fi
+            git commit -q -m "Rebuild out/"
+            if git push -q origin HEAD; then exit 0; fi
+          done
+          echo "::error::The push was refused 3 times, so out/ was not rebuilt. See the log above and run this job again."
+          exit 1

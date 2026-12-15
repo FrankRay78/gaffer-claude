@@ -136,7 +136,7 @@ What it holds:
 
 What is left out stays where it is, unchanged. The build names each path in its output and in `out/build-errors.txt`, and the run is still green, so look for that file before reading the extracts. A pull request's row is computed from the records that are left, so a left-out record reads as a stage that did not run.
 
-**Correcting a record** is a hand edit to its file, committed to `main`; then run `gaffer-rebuild.yml`. Git keeps the original.
+**Correcting a record** is a hand edit to its file, committed to `main`; then run `gaffer-rebuild.yml`. Git keeps the original. The correction can be pushed while deliveries are running: a run of either workflow whose push is refused starts again from the new `main`, and fails only when 3 pushes are refused.
 
 ### The columns of the extracts
 
