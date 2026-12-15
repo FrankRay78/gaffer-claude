@@ -53,8 +53,9 @@
 # and the option cannot switch it off. Nothing here passes it unasked.
 #
 # Prerequisites: git, claude, gh, jq and timeout on PATH; claude and gh signed in; a clean main
-# in the repository the chain is started from. All are checked before the first stage starts, so
-# a missing one names itself. Tests: chain.tests.sh beside this file.
+# in the repository the chain is started from. The tools being on PATH and the starting point are
+# checked before the first stage starts, so a missing one names itself; sign-in is not checked.
+# Tests: chain.tests.sh beside this file.
 #
 # SETTINGS. Each stage's `model` and `effort` is its row in the plugin's own defaults/chain.json,
 # which names every stage there is and gives each both. The target repository may carry
@@ -82,7 +83,7 @@ PLUGIN_ROOT="$(cd "$CHAIN_DIR/.." && pwd)"
 
 # Per-stage time limits in seconds, conservative until tuned from real runs.
 BUILD_LIMIT=${CHAIN_STAGE_TIMEOUT:-7200}
-# 7200s (2h), sized from a measured run: on a branch of about 2,400 added lines, /verify's review
+# 7200s (2h), sized from a measured run: on a branch of about 2,400 added lines, /gaffer:verify's review
 # and its fixes took about 40 minutes from start to commit. The limit is the stage's only stall
 # detector, so the headroom is deliberately about three times that and no more.
 VERIFY_LIMIT=${CHAIN_STAGE_TIMEOUT:-7200}
@@ -492,7 +493,7 @@ run_stage() {
   # call stalls on the terminal. The prompt stays quoted because a variadic flag would otherwise
   # eat its second word as a separate positional.
   # A headless session waits only 10 minutes for its background subagents once its last turn
-  # ends, then stops them and returns that turn's text as the report — /verify's
+  # ends, then stops them and returns that turn's text as the report — /gaffer:verify's
   # code-simplifier has run past it, ending the stage on a progress message with no verdict. The
   # ceiling is lifted so a stage finishes its own work; the stage time limit stays the stall
   # detector. --plugin-dir loads this checkout, so the /gaffer: command the prompt names resolves
@@ -731,7 +732,7 @@ report_records() {
   STAGE_ROW=()
 }
 
-# Only the starting point is checked here: /build checks the fetch, unpushed commits and the
+# Only the starting point is checked here: /gaffer:build checks the fetch, unpushed commits and the
 # issue itself. git's own exit code is tested, so an unreadable repository says so rather than
 # passing the clean-tree test on empty output and refusing on a blank branch name.
 if ! tree_status=$(git status --porcelain 2>&1); then

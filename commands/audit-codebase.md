@@ -24,6 +24,7 @@ The method in this file is generic. The conventions it runs on — which paths a
 |---|---|
 | `Audit` | the scope, the evidence commands, the rules lens 1 audits, and what each lens should know about this repository |
 | `Testing` | the testing guide lens 2 reads first |
+| `Acceptance criteria` | the traceability check lens 2 reads, where the repository has one |
 | `Dependencies` | the dependency-controlled library whose dependencies are in scope |
 | `Public API and breaking changes` | the published library whose public surface lens 5 walks |
 
@@ -81,7 +82,7 @@ A section under any other heading is read too, and applied where its text says. 
    - **Contradictions** — two commands, or a command and a document, that give different rules for the same thing: branch naming, commit message form, labels, when to stop, how many review rounds, what counts as a blocking finding.
    - **Dangling references** — a command, label, script, hook, file, section heading or step number that something points at and that no longer exists or has been renamed. Check a state a command names against the list `tracker: states` gives, and report a state that list marks missing, since a command that sets it fails; the lens loads the `gaffer:tracker` skill itself first, as lens 2 does. Check too the headings a command's *Repository conventions* or *Repository criteria* table names against the repository's `CONVENTIONS.md` and `REVIEW.md` and the plugin's defaults.
    - **Described versus actual** — a hook or script that a document describes as doing one thing while its source does another; a permission or hook registration in `.claude/settings.json` that a document describes differently.
-   - **Hand-offs** — where one command's output is another's input (`/gaffer:draftissue` → `/gaffer:reviewissue` → `/gaffer:confirmissue` → `/gaffer:build` → `/gaffer:verify` → `/gaffer:raise-pr`, and the chain scripts that drive them): does each still produce what the next one reads, in the form it reads it?
+   - **Hand-offs** — where one command's output is another's input (`/gaffer:draftissue` → `/gaffer:reviewissue` → `/gaffer:confirmissue` → `/gaffer:build` → `/gaffer:verify` → `/gaffer:raise-pr` → `/gaffer:pre-review`, and the chain scripts that drive them): does each still produce what the next one reads, in the form it reads it?
    - **Stale memory** — an entry under `.claude/memory/` that the code, a command or a later entry has made false, and an index line in `MEMORY.md` with no file or a file with no index line. Report too a `.claude/memory/` holding entries while nothing imports `@.claude/memory/MEMORY.md`: Claude Code does not read the folder on its own, so without that import no session sees any entry in it. The import counts when it sits in `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md`, directly or in a file one of them imports with `@`, and does not count inside a code fence or code span.
    - **Workflows** — a job that references a script, path or label that has moved, and a required check the documents name that no workflow produces.
 

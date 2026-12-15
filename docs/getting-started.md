@@ -153,7 +153,7 @@ A triage map, specialist passes in parallel, every candidate verified before it 
 
 ## 7. Fill in what init could not
 
-The headings init's report left to the plugin's default run on it. Once the defaults have run and you know what you want to add, copy a heading's section from [`templates/CONVENTIONS.md`](../templates/CONVENTIONS.md) or [`templates/REVIEW.md`](../templates/REVIEW.md) into your file and fill it in. Each section is read together with the plugin's default section of the same heading and wins where they conflict; a section whose first line is `Replaces the default.` is read instead of it. [`interfaces.md`](interfaces.md) lists the headings and which command reads each.
+The headings init's report left to the plugin's default run on it. Once the defaults have run and you know what you want to add, copy a heading's section from [`templates/CONVENTIONS.md`](../templates/CONVENTIONS.md) or [`templates/REVIEW.md`](../templates/REVIEW.md) into your file and fill it in. Each section is read together with the plugin's default section of the same heading and wins where they conflict; a section whose first line is `Replaces the default.` is read instead of it. Each command's own *Repository conventions* or *Repository criteria* table, in its file under [`commands/`](../commands/), names the headings that command reads; [`interfaces.md`](interfaces.md) says how they combine.
 
 Two sections pay for themselves first: *Testing* (your test projects, naming scheme and what not to test) and *Documentation* (what a kind of change owes — a user guide for a changed option, API docs for a public member — so `/gaffer:build` discharges it without being asked).
 

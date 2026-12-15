@@ -224,7 +224,6 @@ ok "exactly four stages started" '[ "$(calls)" = 4 ]'
 ok "stages in order: build, verify, raise-pr as a draft, pre-review, as the plugin's commands" 'prompt_is 1 "/gaffer:build 270" && prompt_is 2 "/gaffer:verify" && prompt_is 3 "/gaffer:raise-pr --draft 270" && prompt_is 4 "/gaffer:pre-review"'
 ok "no stage runs an in-repo command" '! grep -qE -- "-p\|/(build|verify|raise-pr|pre-review)" "$STUB_DIR/log"'
 ok "every stage loads the plugin from the chain's own checkout" '[ "$(grep -cF -- "--plugin-dir|$PLUGIN_ROOT|" "$STUB_DIR/log" 2>/dev/null)" = 4 ]'
-ok "no stage is a study pass" '! grep -qF -- "/study" "$STUB_DIR/log"'
 # Eight lines, because each stage prints both a "— starting" and an "— ok" line. The negative
 # half is what a stray `[n/5]` left in a message would fail on.
 ok "every stage counts itself out of four" '[ "$(grep -c "chain: \\[[0-9]*/4\\]" <<<"$OUTPUT")" = 8 ] && ! grep -q "chain: \\[[0-9]*/5\\]" <<<"$OUTPUT"'
@@ -539,7 +538,6 @@ ok "no stage after verify started" '[ "$(calls)" = 2 ]'
 # The whole closing line, so the reason is shown to arrive exactly as the stage gave it: this is
 # the line the runner reads from the log and writes into the parked issue's comment.
 ok "closing message names verify, 2/3 and the stage's own reason, unchanged" 'closing | grep -qxF "chain: FAILED at [2/4] verify — suite red"'
-ok "the failure reason names no study pass" '! grep -qi study <<<"$OUTPUT"'
 ok "closing message says how to reopen the session" 'closing | grep -q "claude --resume"'
 ok "closing message names the session to reopen" 'closing | grep -qF "claude --resume sess-2"'
 ok "branch, commits and working tree untouched" '[ "$(repo_state)" = "$before" ]'
@@ -744,7 +742,7 @@ new_case
 before="$(repo_state)"
 chain --dry-run 270
 ok "exits 0" '[ "$RC" = 0 ]'
-ok "lists the four plugin commands in run order, raise-pr as a draft" '[ "$(grep -oE "/(gaffer:)?(build|study|verify|raise-pr|pre-review)( --draft)?( 270)?" <<<"$OUTPUT" | paste -sd,)" = "/gaffer:build 270,/gaffer:verify,/gaffer:raise-pr --draft 270,/gaffer:pre-review" ]'
+ok "lists the four plugin commands in run order, raise-pr as a draft" '[ "$(grep -oE "/(gaffer:)?(build|verify|raise-pr|pre-review)( --draft)?( 270)?" <<<"$OUTPUT" | paste -sd,)" = "/gaffer:build 270,/gaffer:verify,/gaffer:raise-pr --draft 270,/gaffer:pre-review" ]'
 ok "and names the plugin checkout it would load" 'grep -qF "$PLUGIN_ROOT" <<<"$OUTPUT"'
 ok "and says permissions would be the repository's, and names the settings file it read" 'grep -qF "the repository" <<<"$OUTPUT" && grep -qF "settings: .gaffer/chain.json" <<<"$OUTPUT"'
 ok "and the model and effort each stage would run on" 'grep -qF "1. build: /gaffer:build 270 (m-build, high)" <<<"$OUTPUT" && grep -qF "3. raise-pr: /gaffer:raise-pr --draft 270 (m-raise, medium)" <<<"$OUTPUT" && grep -qF "4. pre-review: /gaffer:pre-review (m-pre, high)" <<<"$OUTPUT"'
@@ -906,11 +904,11 @@ reply 1 "$(ready)"
 reply 2 'The review: the branch reached '"$(verified)"' in every respect but one.'$'\n'"$(failed 'a confirmed Blocker could not be fixed')"
 chain 270
 ok "a failure verdict last is a failure however the report reads above it" '[ "$RC" = 1 ] && [ "$(calls)" = 2 ] && closing | grep -qxF "chain: FAILED at [2/4] verify — a confirmed Blocker could not be fixed"'
-# The report shapes that used to pass a failed /verify through to a raised pull request, in their
+# The report shapes that used to pass a failed /gaffer:verify through to a raised pull request, in their
 # JSON form plus the retired text hedge: a verdict that hedges on its own line, prose that names the
 # success word, and a success verdict that also carries a reason — the one contradiction JSON lets a
 # stage write inside the object itself, so it is refused rather than read as the success half. None
-# is a readable verdict, so each stops the run instead of starting /raise-pr.
+# is a readable verdict, so each stops the run instead of starting /gaffer:raise-pr.
 for shaped in \
   "Verdict: $(verified)" \
   "$(verified) — except the suite is red, so this is NOT a pass." \
