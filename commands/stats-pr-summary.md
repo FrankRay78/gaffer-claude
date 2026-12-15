@@ -57,21 +57,25 @@ Optional. A pull request number (`158` or `#158`), meaning the current repositor
    ```jq
    def placed: ["id","run","at","commit","gaffer","model","effort","outcome","reason","durationMs","durationApiMs","turns","options","cost","findings","review","items","settled","reviewId","truncated"];
    def whole: if type == "number" then . else null end;
-   def complete: if all(.[]; type == "number") then add else null end;
    def cost_of: (.cost | if type == "object" then . else {} end) as $c
      | if ($c.total_cost_usd | type) == "number" then $c.total_cost_usd
        elif ($c.modelUsage // {} | length) > 0 and all($c.modelUsage[]; .costUSD | type == "number") then [$c.modelUsage[].costUSD] | add
        else null end;
-   def tokens_of: (.cost | if type == "object" then . else {} end) as $c
-     | if ($c.modelUsage // {} | length) > 0
-       then [$c.modelUsage[] | [.inputTokens, .outputTokens, .cacheReadInputTokens, .cacheCreationInputTokens] | complete] | complete
-       else [$c.usage // {} | .input_tokens, .output_tokens, .cache_creation_input_tokens, .cache_read_input_tokens] | complete end;
+   def classes_of: (.cost | if type == "object" then . else {} end) as $c
+     | (if ($c.modelUsage // {} | length) > 0
+        then [$c.modelUsage[] | [.inputTokens, .outputTokens, .cacheCreationInputTokens, .cacheReadInputTokens]]
+        else [$c.usage // {} | [.input_tokens, .output_tokens, .cache_creation_input_tokens, .cache_read_input_tokens]] end)
+     | if all(.[][]; type == "number")
+       then transpose | map(add)
+         | {input_tokens: .[0], output_tokens: .[1], cache_creation_input_tokens: .[2], cache_read_input_tokens: .[3]}
+       else null end;
+   def tokens_of: classes_of | if . == null then null else add end;
    def count($k): (.findings | if type == "object" and has($k) then .[$k] else "missing" end)
      | if type == "number" then . elif . == null then "not looked for" else "unreadable" end;
    def view: . as $r | {
        id, run, at, commit, gaffer, model, effort, outcome, reason,
        durationMs: (.durationMs | whole), durationApiMs: (.durationApiMs | whole), turns: (.turns | whole),
-       costUsd: cost_of, tokens: tokens_of, usage: (.cost.usage? // null),
+       costUsd: cost_of, tokens: tokens_of, usage: classes_of,
        counts: (["critical", "major", "minor", "mechanical", "fixed", "left"] | map(. as $k | {key: $k, value: ($r | count($k))}) | from_entries),
        review, options, reviewId,
        findingEntries: (if (.run | test("^(Verify|Pre-review|PR Review|Review [0-9]+)$")) then
@@ -92,7 +96,7 @@ Optional. A pull request number (`158` or `#158`), meaning the current repositor
          costUsd: total(cost_of), tokens: total(tokens_of), durationMs: total(.durationMs | whole), durationApiMs: total(.durationApiMs | whole)})}
    ```
 
-   What it gives, so the layout reads it right: `runs` is in the order the runs were made, and a field a record does not carry is absent from its run. `counts` holds each of the six findings counts as a number, `"not looked for"` (the record holds `null`) or `"unreadable"` (missing), as [`docs/chain.md`](../docs/chain.md) → *Reading the findings counts* defines them. `costUsd` and `tokens` are the figures a total uses, `usage` the four token classes where the record has them, and `other` any field of the record that the program does not otherwise place. `findingEntries` is present on a run that reviews: `listed`, `left out as too large` or `none recorded`. `totals` gives each figure's `sum`, how many runs it covers (`runs`) and how many it leaves out (`leftOut`).
+   What it gives, so the layout reads it right: `runs` is in the order the runs were made, and a field a record does not carry is absent from its run. `counts` holds each of the six findings counts as a number, `"not looked for"` (the record holds `null`) or `"unreadable"` (missing), as [`docs/chain.md`](../docs/chain.md) → *Reading the findings counts* defines them. `costUsd` and `tokens` are the figures a total uses, `usage` the four token classes that add up to `tokens`, over every model the run used (the session's own where the record has no per-model figures) and present only where `tokens` is, and `other` any field of the record that the program does not otherwise place. `findingEntries` is present on a run that reviews: `listed`, `left out as too large` or `none recorded`. `totals` gives each figure's `sum`, how many runs it covers (`runs`) and how many it leaves out (`leftOut`).
 
 5. **Print the summary** as Markdown, in this order, and nothing before or after it but a one-line note of anything the program's output could not be laid out as (none, usually).
 
