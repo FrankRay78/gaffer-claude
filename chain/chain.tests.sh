@@ -1284,6 +1284,16 @@ ok "exits 0 as before, the closing line unchanged" '[ "$RC" = 0 ] && [ "$(last_l
 ok "the verdict with no counts, and the one with unreadable ones, are recorded without any" \
   '[ "$(sent "[.records[1, 3] | has(\"findings\")]")" = "[false,false]" ]'
 
+echo "A record whose finding entries are dropped is sent, and the run says so:"
+new_case
+all_counted
+reply 2 "$(counted "$(verified)" "$(jq -c '. + {items: [{kind: "style"}]}' <<<"$VERIFY_FOUND")")"; costs 2 2000 2.50
+chain 270
+ok "the run is done, and the record is sent without the entries" \
+  '[ "$RC" = 0 ] && [ "$(dispatches)" = 1 ] && [ "$(sent ".records[1] | has(\"items\")")" = false ]'
+ok "and the output says the Verify run's entries were dropped" \
+  'grep -F Verify <<<"$OUTPUT" | grep -q "entries.*dropped\|dropped.*entries"'
+
 echo "Records that cannot be kept are said so in one line, and change nothing:"
 new_case
 all_counted; touch "$STUB_DIR/gh-fail-dispatch"
