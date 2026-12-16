@@ -231,7 +231,7 @@ make_record() {
   # The entries are kept only as a whole and only as the shape check would keep them: an entry it
   # would refuse costs the record all its detail, never its cost or its counts, which then stand
   # as given, and make says so. Three cosmetic slips are repaired first, so they cost the record
-  # nothing else: a value taken from a list is put in lower case, a summary is cut to 200
+  # nothing else: an entry's value from a fixed list is put in lower case, a summary is cut to 200
   # characters, and a path the record cannot keep is dropped, with its line.
   [ -z "$raw" ] || detail=$(jq -c --arg run "$run" "$TITLE_UNSAFE$FINDING_DEFS"'
     def lowered($k): if type == "object" and (.[$k] | type) == "string" then .[$k] |= ascii_downcase else . end;
