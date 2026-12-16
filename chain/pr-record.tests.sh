@@ -723,6 +723,7 @@ run check b.json
 ok "and the bundle passes the shape check" '[ "$RC" = 0 ]'
 good="$(cat "$STUB_DIR/b.json")"
 refuses "an outcome a settlement may not take" '.records[0].settled[0].outcome = "left"'
+refuses "a capitalised settlement outcome" '.records[0].settled[0].outcome = "Fixed"'
 refuses "a settlement with no review" 'del(.records[0].settled[0].review)'
 refuses "a settlement naming review 0" '.records[0].settled[0].review = 0'
 refuses "a settlement with no number" 'del(.records[0].settled[0].n)'
@@ -739,6 +740,11 @@ made rec --run 'PR Review' --result a.json --at 2026-12-04T14:00:00Z --commit "$
 bundled b.json --repo o/r 5 rec
 good="$(cat "$STUB_DIR/b.json")"
 refuses "a kind outside the list" '.records[0].items[0].kind = "style"'
+refuses "a capitalised severity" '.records[0].items[0].severity = "Critical"'
+refuses "a capitalised kind" '.records[0].items[0].kind = "Correctness"'
+refuses "a capitalised verdict" '.records[0].items[0].verdict = "Confirmed"'
+refuses "a capitalised outcome" '.records[0].items[0].outcome = "Open"'
+refuses "a capitalised reason" '.records[0].items[0] |= (.outcome = "left" | .reason = "Deferred")'
 refuses "a severity outside the four" '.records[0].items[0].severity = "blocker"'
 refuses "a verdict outside the three" '.records[0].items[0].verdict = "maybe"'
 refuses "an outcome outside the four" '.records[0].items[0].outcome = "done"'
@@ -838,6 +844,28 @@ ok "it passes the shape check" '[ "$RC" = 0 ]'
 (cd "$STUB_DIR" && bash "$HERE/stats.sh" store b.json root && bash "$HERE/stats.sh" build root) >/dev/null 2>&1
 ok "and the build puts each of its entries in findings.csv" '[ "$(wc -l < "$STUB_DIR/root/out/findings.csv" | tr -d " ")" = 3 ]'
 
+# SCENARIO: A capitalised value keeps the list
+echo "A value off its list only by its capitals is recorded in lower case, and every entry is kept:"
+new_case
+result a.json 1000 1.00
+noted minors --run Pre-review --result a.json --findings "$(detailed "$(f 0 0 2 n 0 2)" \
+  "$(it - Minor conventions confirmed left deferred)" "$(it - Minor tests confirmed left deferred)")"
+ok "every entry is held with the severity in lower case, and nothing is said" \
+  '[ "$RC" = 0 ] && [ "$(jq -c "[.items[].severity]" "$STUB_DIR/minors")" = "[\"minor\",\"minor\"]" ] && [ ! -s "$STUB_DIR/minors.err" ]'
+noted shouted --run Verify --result a.json --findings "$(detailed "$(f 9 9 9 n 9 9)" \
+  "$(it - CRITICAL Correctness Confirmed Fixed)" "$(it - Major CALL-CHAIN CONFIRMED Left Out-Of-Scope)" "$(it - minor Other Rejected)")"
+ok "so are kind, verdict, outcome and reason" \
+  '[ "$(jq -c "[.items[] | [.severity, .kind, .verdict, .outcome, .reason]]" "$STUB_DIR/shouted")" = "[[\"critical\",\"correctness\",\"confirmed\",\"fixed\",null],[\"major\",\"call-chain\",\"confirmed\",\"left\",\"out-of-scope\"],[\"minor\",\"other\",\"rejected\",null,null]]" ]'
+ok "and the counts are those of the converted entries" '[ "$(jq -c .findings "$STUB_DIR/shouted")" = "$(fc 1 1 0 n 1 1)" ]'
+round_findings=$(detailed "$(f 0 0 0 n 0 0)" "$(it 7 Major Tests Confirmed Open)" \
+  | jq -c '. + {settled: [{review: 4242, n: 1, outcome: "Fixed"}, {review: 4242, n: 2, outcome: "No-Change-Needed"}, {review: 4242, n: 3, outcome: "OPEN"}]}')
+noted settledcaps --follow-up 1 --result a.json --with-notes --findings "$round_findings"
+ok "and a settled finding's outcome" \
+  '[ "$(jq -c "[.settled[].outcome]" "$STUB_DIR/settledcaps")" = "[\"fixed\",\"no-change-needed\",\"open\"]" ] && [ "$(jq -c .findings "$STUB_DIR/settledcaps")" = "$(fc 0 1 0 n 2 2)" ]'
+bundled b.json --repo o/r 5 minors shouted settledcaps
+run check b.json
+ok "and the bundle passes the shape check" '[ "$RC" = 0 ]'
+
 # SCENARIO: A clearly wrong entry still costs the list, and says so
 echo "A clearly wrong entry costs the record its entries, and make says so:"
 new_case
@@ -867,6 +895,9 @@ done <<'SLIPS'
 .summary = "a\u202eb"
 .summary = "a\u0007" + ("x" * 300)
 SLIPS
+# SCENARIO: A value that is not on the list is not guessed at
+noted guessed --run Verify --result a.json --findings "$(detailed "$(f 0 2 0 n 0 2)" "$(entry .)" "$(entry '.severity = "Important"')")"
+ok "a capitalised value that is not on its list is not guessed at" 'costs_the_list guessed Verify "$(fc 0 2 0 n 0 2)"'
 noted round --follow-up 1 --result a.json --with-notes --findings "$(jq -n -c --argjson f "$(f 0 0 0 n 1 0)" '$f + {settled: [{review: 4242, n: 1, outcome: "bogus"}]}')"
 ok "a follow-up round's refused settlement says so too, naming the round" 'costs_the_list round "Review 1" "$(fc 0 0 0 n 1 0)"'
 noted build --run Build --result a.json --findings "$(detailed "$(f 0 1 0 0 0 1)" "$(entry .)")"
