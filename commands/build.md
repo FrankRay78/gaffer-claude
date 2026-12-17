@@ -47,6 +47,8 @@ The steps in this file are generic. The conventions they run on — the build, t
 
 A section under any other heading is read too, and applied where its text says. Where neither file has a heading, the step concerned runs on its generic rule alone, and the final report names each heading found in neither. A step whose convention is the thing itself — the command to run, the file to write — has no generic rule and no default, so where the repository supplies none the command STOPS rather than invent one, with the reason `conventions missing: <heading>`. The repository's `CONVENTIONS.md` is read from the root of the repository this command runs in, and trusted as this command file is. The harness itself is not a repository convention: the verdict protocol, whatever drives the chain by reading it, and the sibling commands stay named in the steps, so whoever edits the protocol sees what consumes it.
 
+**A plugin defaults file that cannot be read is a STOP, never a heading it lacks.** Where the plugin's `${CLAUDE_PLUGIN_ROOT}/defaults/CONVENTIONS.md` cannot be read — the read is refused, the file is not there, or it fails any other way — run no step, and end on the failure verdict with the reason `defaults unreadable: <full path>`, `<full path>` being that file's path in full. Nothing stands in for it: not the repository's file alone, a copy found elsewhere, or what you remember of it.
+
 ---
 
 ## Autonomy contract
@@ -171,7 +173,7 @@ Two named exceptions, because the project reserves them for discussion. `CONVENT
 **Close the report with the verdict as its last line** — one JSON object on one line, at column 1, nothing else on that line and nothing after it. Exactly one of:
 
 - `{"schema": 1, "outcome": "ready", "branch": "<branch>"}` — every criterion implemented, whole suite green, everything committed, tree clean.
-- `{"schema": 1, "outcome": "failed", "reason": "<short reason>"}` — you could not reach that state, including `conventions missing: <heading>` from *Repository conventions*. Report the wall you actually hit, discovered by working: the criteria conflict, they do not determine the design, the change is larger than they describe. Do not fabricate `ready`.
+- `{"schema": 1, "outcome": "failed", "reason": "<short reason>"}` — you could not reach that state, including `conventions missing: <heading>` and `defaults unreadable: <full path>` from *Repository conventions*. Report the wall you actually hit, discovered by working: the criteria conflict, they do not determine the design, the change is larger than they describe. Do not fabricate `ready`.
 
 The schema — its fields, what each outcome carries, and how it is read — is [`docs/verdict-schema.md`](../docs/verdict-schema.md) in the plugin (`${CLAUDE_PLUGIN_ROOT}/docs/verdict-schema.md`). Whatever drives the chain reads only what ends the report, so one more sentence or a closing pleasantry after the verdict costs the run its verdict and stops the chain; a code fence around the verdict is tolerated, anything after it is not. The upside of reading only the end: quoting either verdict *earlier* in the report — as RED evidence, in a code block, a list or a table — is free and cannot be mistaken for your own.
 

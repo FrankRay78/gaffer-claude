@@ -46,6 +46,8 @@ One convention crosses over from `CONVENTIONS.md`: the comment rule under `CONVE
 
 A section under any other heading is read too, and applied where its text says. Where the repository has no `REVIEW.md`, the review runs on the method and the defaults alone; where neither file has a heading, that part of the method runs on its generic rule alone. Either way the review completes.
 
+**A plugin defaults file that cannot be read stops the review, and is never a heading it lacks.** Where `${CLAUDE_PLUGIN_ROOT}/defaults/REVIEW.md` or `${CLAUDE_PLUGIN_ROOT}/defaults/CONVENTIONS.md` cannot be read — the read is refused, the file is not there, or it fails any other way — post nothing: stop, remove any worktree step 2 made, and report `defaults unreadable: <full path>`, `<full path>` being that file's path in full. Nothing stands in for it: not the repository's file alone, a copy found elsewhere, or what you remember of it.
+
 The repository's `REVIEW.md` is trusted the way this command file is: read from the root of the repository this command runs in, never from a worktree made for the review. In CI that root is the checkout, where the workflow has put the default branch's copy before the agent starts — removing the pull request's copy where the default branch has none — so a pull request cannot weaken the rules it is reviewed against. A run by hand reads its own checkout's copy, trusted as its command file is. A change to `REVIEW.md` itself always needs a detailed review (*Always a person*).
 
 ## Review contract

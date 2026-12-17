@@ -18,7 +18,7 @@ Read `CLAUDE.md` for project context, and the conventions as *Repository convent
 
 ## Repository conventions
 
-The steps in this file are generic. The conventions they run on — the formatter, the build-and-test command, the comment rule, the commit-message form, the hooks and plugins around them — live in two files, read section by section: the plugin's defaults in `${CLAUDE_PLUGIN_ROOT}/defaults/CONVENTIONS.md`, and the repository's own `CONVENTIONS.md` at the root of the repository this command runs in, written as additions to the defaults. Read both before step 0; each step then applies its own rule together with the two sections under the matching heading — the default first, then the repository's, which wins where they conflict, and stands alone where its first line is `Replaces the default.`. Wherever this file says `CONVENTIONS.md` → *Heading*, it means those two sections read that way. The headings this command reads:
+The steps in this file are generic. The conventions they run on — the formatter, the build-and-test command, the comment rule, the commit-message form, the hooks and plugins around them — live in two files, read section by section: the plugin's defaults in `${CLAUDE_PLUGIN_ROOT}/defaults/CONVENTIONS.md`, and the repository's own `CONVENTIONS.md` at the root of the repository this command runs in, written as additions to the defaults. Read both, and both `REVIEW.md` files below, before step 0; each step then applies its own rule together with the two sections under the matching heading — the default first, then the repository's, which wins where they conflict, and stands alone where its first line is `Replaces the default.`. Wherever this file says `CONVENTIONS.md` → *Heading*, it means those two sections read that way. The headings this command reads:
 
 | Heading | Supplies |
 |---|---|
@@ -28,6 +28,8 @@ The steps in this file are generic. The conventions they run on — the formatte
 | `Hooks, scripts and plugins` | the pull-request hook step 1b weighs, the hooks that can block a commit, and the plugin the reviewers come from |
 
 How Review B runs is named by `REVIEW.md` → *Where it runs* — the plugin's `${CLAUDE_PLUGIN_ROOT}/defaults/REVIEW.md` and the repository's `REVIEW.md`, read the same way. A section under any other heading is read too, and applied where its text says. Where neither file has a heading, the step concerned runs on its generic rule alone, and the final report names each heading found in neither. A step whose convention is the thing itself — the command to run, the file to write — has no generic rule and no default, so where the repository supplies none the command STOPS rather than invent one, with the reason `conventions missing: <heading>`; the one exception is the formatter, whose default is none (step 1a). The repository's `CONVENTIONS.md` is read from the root of the repository this command runs in, and trusted as this command file is. The harness itself is not a repository convention: the verdict protocol, whatever drives the chain by reading it, and the sibling commands stay named in the steps, so whoever edits the protocol sees what consumes it.
+
+**A plugin defaults file that cannot be read is a STOP, never a heading it lacks.** Where either of the plugin's defaults files, `${CLAUDE_PLUGIN_ROOT}/defaults/CONVENTIONS.md` or `${CLAUDE_PLUGIN_ROOT}/defaults/REVIEW.md`, cannot be read — the read is refused, the file is not there, or it fails any other way — run no step, and end on the failure verdict with the reason `defaults unreadable: <full path>`, `<full path>` being that file's path in full. Nothing stands in for it: not the repository's file alone, a copy found elsewhere, or what you remember of it.
 
 ## The branch's base
 
@@ -179,7 +181,7 @@ Report, in this order:
 
 The entries carry no `n`.
 
-The schema — its fields, what each outcome carries, how it is read — is [`docs/verdict-schema.md`](../docs/verdict-schema.md) in the plugin (`${CLAUDE_PLUGIN_ROOT}/docs/verdict-schema.md`). The fixed reasons this command emits are `formatting failed` (step 1a or step 3), step 0's precondition reasons, those of *The branch's base*, `conventions missing: <heading>` (*Repository conventions*), and the `suite failed: …` forms *When a suite run is not green* gives. Anything else is a short reason of your own.
+The schema — its fields, what each outcome carries, how it is read — is [`docs/verdict-schema.md`](../docs/verdict-schema.md) in the plugin (`${CLAUDE_PLUGIN_ROOT}/docs/verdict-schema.md`). The fixed reasons this command emits are `formatting failed` (step 1a or step 3), step 0's precondition reasons, those of *The branch's base*, `conventions missing: <heading>` and `defaults unreadable: <full path>` (*Repository conventions*), and the `suite failed: …` forms *When a suite run is not green* gives. Anything else is a short reason of your own.
 
 What ends the report is the whole of what the chain reads:
 
