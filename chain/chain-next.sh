@@ -4,7 +4,7 @@
 #
 # With "stack": true in the settings file, the issue is built on the branch stack.sh, beside this
 # file, picks from the open pull requests of the account gh is signed in as, and a blocking issue
-# whose pull request is below that branch counts as met.
+# whose pull request is that branch's, or below it, counts as met.
 #
 # Each firing reads one settings file (docs/chain.md), as origin's main holds it where the file
 # sits in the clone, picks the lowest-numbered eligible issue of the repository the settings
@@ -197,7 +197,7 @@ select_issue() {
       || die "refused — gh could not say which repository this is; nothing selected."
     prs=$(stack_open_prs "$repo") || die "refused — could not list open pull requests; nothing selected."
     # An issue with a pull request of its own is never selected, so none is passed over here.
-    top=$(stack_top "$prs" "${runner#User:}" "") && met=$(stack_issues "$prs" "$top" "$repo") \
+    top=$(stack_top "$prs" "${runner#User:}" "" "$repo") && met=$(stack_issues "$prs" "$top" "$repo") \
       || die "refused — the open pull request list was unreadable; nothing selected."
     top=${top:-main}
   else
@@ -307,7 +307,7 @@ check_plugin() {
 }
 
 # check_repo — gh, asked with no repository named, must choose the one the tracker skill sends every
-# issue call to: origin's, under its current name. The runner's own gh calls name no repository, so
+# issue call to: origin's, under its current name. The runner's issue calls name no repository, so
 # gh chooses; in a fork clone it chooses upstream (gh repo set-default, or an `upstream` remote), and
 # the runner would select and park upstream's #N while the chain builds origin's. Origin's name is
 # looked up rather than read from its URL, which still works after a rename or transfer but names

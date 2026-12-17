@@ -436,7 +436,7 @@ usage_limit_reason() {
 }
 
 # branch_state — what a stopping run leaves behind: the commits the current branch holds over
-# its base (branch.<branch>.gafferBase; off main, else --base; else main), and whether the tree is dirty.
+# its base (branch.<branch>.gafferBase; off main, else the run's base; else main), and whether the tree is dirty.
 # A base other than main is read at the commit the branch was built on (gafferBaseCommit) while
 # the branch holds it, and otherwise as origin's copy was last fetched: the local one may lag it.
 # Read-only, like everything else the chain does to the repository. Printed *before* fail()'s
@@ -763,7 +763,7 @@ report_records() {
 finish_stack() {
   local note
   if ! note=$(bash "$CHAIN_DIR/stack.sh" settle "$1" </dev/null); then
-    echo "chain: warning — whether $base has merged could not be checked, so $1 was neither given rebase commands nor linked as a GitHub stack."
+    echo "chain: warning — settling $1 against $base failed, as above, so it was not linked as a GitHub stack; check its target and description."
   elif [ -n "$note" ]; then
     printf '%s\n' "$note"
   elif note=$(bash "$CHAIN_DIR/stack.sh" link "$1" 2>&1 </dev/null); then

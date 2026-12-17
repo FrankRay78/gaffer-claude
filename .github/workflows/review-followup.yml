@@ -11,7 +11,7 @@ name: Review Followup
 #
 # As in review-pr.yml, the checkout is the plugin, so it holds the PR's copy of every command,
 # default and rule a round runs on, and none of it is used: the action restores `.claude/` and
-# CLAUDE.md from the base branch (main's, save for a stacked pull request, whose claude_args and
+# CLAUDE.md from the base branch (main's, save for a stacked pull request, where claude_args and the
 # prompt keep the branch below's out), a step below puts main's REVIEW.md and CONVENTIONS.md in
 # place, and the command and its defaults are read from a separate clone of main. A change to the round
 # takes effect on merge — try one beforehand by running /gaffer:review-followup locally.
@@ -156,9 +156,9 @@ jobs:
               rm -f "$file"
             fi
           done
-          # The action restores .claude/ and CLAUDE.md again from the pull request's base branch, so
-          # for a stacked pull request these are not the copies on disk when the agent starts: its
-          # --setting-sources and the prompt's `git show` delta are what hold then.
+          # The action restores .claude/ and CLAUDE.md again, from the pull request's base branch:
+          # main's copies where that is main, and the branch below's for a stacked pull request, where
+          # --setting-sources and the prompt's `git show` delta are what hold.
           rm -rf .claude
           if git cat-file -e origin/main:.claude 2>/dev/null; then
             git restore --source=origin/main --worktree -- .claude

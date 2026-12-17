@@ -75,8 +75,11 @@ STUB
 # request, in `branch-pr`, and its title in `pr-title`; and the one pull request a case's chain
 # raises, its description in pr-body.md, read by `gh pr view` and replaced by
 # `gh pr edit --body-file`. `gh workflow run` keeps
-# the record it was sent in `dispatched`. A lookup the case gave no file for fails. One log line per
-# call to gh-log, so a case can show that nothing reached GitHub. A gh-fail-dispatch file refuses the
+# the record it was sent in `dispatched`. Open pull requests are prs.json, none without it; the
+# login is maintainer; GitHub has no stacks, and each POST to make one is logged to stack-posts;
+# gh-fail-pr-list and gh-fail-stacks fail those lookups. Any other lookup the case gave no file
+# for fails. One log line per call to gh-log, so a case can show that nothing reached GitHub.
+# A gh-fail-dispatch file refuses the
 # dispatch, as GitHub does for a repository with no such workflow. Main's settings, read through the
 # API, are main-settings, or not found where there is none, in a repository that is there; a
 # gh-fail-settings file fails the read. Any other call fails.
@@ -85,12 +88,14 @@ cat > "$SB/bin/gh" <<'STUB'
 { for a in "$@"; do printf '%s|' "$a"; done; printf '\n'; } >> "$STUB_DIR/gh-log"
 args=("$@")
 opt() { local i; for ((i = 0; i < ${#args[@]}; i++)); do [ "${args[i]}" = "$1" ] && printf '%s\n' "${args[i+1]}"; done; }
+asked='def asked: with_entries(select(.key | IN($fields | split(",")[])));'
 case "$1 $2" in
   "repo view") cat "$STUB_DIR/repo" 2>/dev/null ;;
   "pr list")
     [ -f "$STUB_DIR/gh-fail-pr-list" ] && { echo "gh: HTTP 502" >&2; exit 1; }
-    jq -c --arg s "$(opt --state)" --arg h "$(opt --head)" \
-      'map(select(($s == "all" or .state == "OPEN") and ($h == "" or .headRefName == $h)))' "$STUB_DIR/prs.json" 2>/dev/null || echo '[]' ;;
+    [ -f "$STUB_DIR/prs.json" ] || { echo '[]'; exit 0; }
+    jq -c --arg s "$(opt --state)" --arg h "$(opt --head)" --arg fields "$(opt --json)" \
+      "$asked"' map(select(($s == "all" or .state == "OPEN") and ($h == "" or .headRefName == $h)) | asked)' "$STUB_DIR/prs.json" ;;
   "api user") echo maintainer ;;
   "api repos/o/r/stacks"*)
     [ -f "$STUB_DIR/gh-fail-stacks" ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
@@ -98,7 +103,7 @@ case "$1 $2" in
   "api --method") printf '%s %s\n' "$4" "$(jq -c .)" >> "$STUB_DIR/stack-posts" ;;
   "pr view")
     case "$(opt --json)" in
-      number*|baseRefName*) jq -c --arg u "$3" '.[] | select(.url == $u)' "$STUB_DIR/prs.json" ;;
+      number*|baseRefName*) jq -c --arg u "$3" --arg fields "$(opt --json)" "$asked"' .[] | select(.url == $u) | asked' "$STUB_DIR/prs.json" ;;
       url*)
         [ -f "$STUB_DIR/branch-pr" ] || exit 1
         jq -n --arg f "$(opt --json)" --arg u "$(cat "$STUB_DIR/branch-pr")" --rawfile t "$STUB_DIR/pr-title" \
@@ -1649,9 +1654,8 @@ all_ok
 settings '{"stack": true}'
 open_pr 21 feature/11-a main
 open_pr 22 feature/12-b feature/11-a
-# The pull request raise-pr opens, as GitHub lists it once pre-review has marked it ready.
-open_pr 9 feature/13-c feature/12-b
-jq 'map(if .number == 9 then .isDraft = true else . end)' "$STUB_DIR/prs.json" > "$STUB_DIR/prs.tmp" && mv "$STUB_DIR/prs.tmp" "$STUB_DIR/prs.json"
+# The pull request raise-pr opens, a draft until pre-review marks it ready.
+open_pr 9 feature/13-c feature/12-b '{isDraft: true}'
 builds_on feature/12-b
 cat > "$STUB_DIR/act-4" <<'ACT'
 jq 'map(if .number == 9 then .isDraft = false else . end)' "$STUB_DIR/prs.json" > "$STUB_DIR/prs.tmp" && mv "$STUB_DIR/prs.tmp" "$STUB_DIR/prs.json"
@@ -1716,6 +1720,15 @@ builds_on feature/12-b
 touch "$STUB_DIR/gh-fail-stacks"
 chain --base feature/12-b 13
 ok "a stack that cannot be linked is a warning, and the run still succeeds" '[ "$RC" = 0 ] && grep -q "^chain: warning.*not linked as a GitHub stack.*404" <<<"$OUTPUT" && [ "$(last_line)" = "chain: done — https://github.com/o/r/pull/9" ]'
+
+new_case
+all_ok
+open_pr 22 feature/12-b main
+open_pr 9 feature/13-c feature/12-b
+builds_on feature/12-b
+touch "$STUB_DIR/gh-fail-pr-list"
+chain --base feature/12-b 13
+ok "a base that cannot be settled is a warning, nothing is linked, and the run still succeeds" '[ "$RC" = 0 ] && grep -q "^chain: warning — settling .* failed" <<<"$OUTPUT" && [ -z "$(posts)" ] && [ "$(last_line)" = "chain: done — https://github.com/o/r/pull/9" ]'
 
 new_case
 reply 1 "$(failed 'suite red')"

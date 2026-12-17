@@ -4,7 +4,7 @@
 #
 # stack.sh is what the chain and its stage commands ask GitHub about a stack of pull requests:
 # which branch a new issue is built on, what has become of a base's pull request, how to rebase
-# off a base that has merged, and how two pull requests are linked as a GitHub stack. Every case
+# off a base that has merged, and how a pull request is linked as a GitHub stack. Every case
 # runs it in a throwaway git repo under a mktemp sandbox with a stub `gh` first on PATH, so
 # nothing reaches GitHub. Exits non-zero on any failure. Run it after any edit to the script.
 #
@@ -20,10 +20,11 @@ trap 'rm -rf "$SB"' EXIT
 
 # The stub gh. One log line per call. Pull requests live in prs.json, each with number, url,
 # state, headRefName, baseRefName, isDraft, isCrossRepository, author, closingIssuesReferences
-# and body; `pr list` filters by --state and --head as gh does, and `pr edit` and `pr ready`
-# write back. The signed-in login is the `login` file. GitHub's stacks are stacks.json, as the
-# stacks endpoint lists them, and each POST to it is logged to stack-posts as `<path> <body>`.
-# A gh-fail-<first>-<second> file fails that command, and gh-fail-stacks the stacks endpoint.
+# and body; `pr list` filters by --state and --head as gh does, it and `pr view` answer only the
+# --json fields asked for, and `pr edit` and `pr ready` write back. The signed-in login is the
+# `login` file. GitHub's stacks are stacks.json, as the stacks endpoint lists them, and each POST
+# to it is logged to stack-posts as `<path> <body>`. A gh-fail-<first>-<second> file fails that
+# command, gh-fail-stacks the stacks endpoint, and gh-fail-stacks-post the POSTs alone.
 mkdir -p "$SB/bin"
 cat > "$SB/bin/gh" <<'STUB'
 #!/usr/bin/env bash
@@ -33,12 +34,13 @@ args=("$@")
 opt() { local i; for ((i = 0; i < ${#args[@]}; i++)); do [ "${args[i]}" = "$1" ] && { printf '%s' "${args[i+1]}"; return; }; done; }
 prs="$STUB_DIR/prs.json"
 update() { jq "$@" "$prs" > "$prs.tmp" && mv "$prs.tmp" "$prs"; }
+asked='def asked: with_entries(select(.key as $k | $fields | split(",") | index($k)));'
 case "$1 $2" in
   "repo view") echo o/r ;;
   "pr list")
-    jq -c --arg s "$(opt --state)" --arg h "$(opt --head)" \
-      'map(select(($s == "all" or .state == "OPEN") and ($h == "" or .headRefName == $h)))' "$prs" ;;
-  "pr view") jq -c --arg u "$3" '.[] | select(.url == $u)' "$prs" ;;
+    jq -c --arg s "$(opt --state)" --arg h "$(opt --head)" --arg fields "$(opt --json)" \
+      "$asked"' map(select(($s == "all" or .state == "OPEN") and ($h == "" or .headRefName == $h)) | asked)' "$prs" ;;
+  "pr view") jq -c --arg u "$3" --arg fields "$(opt --json)" "$asked"' .[] | select(.url == $u) | asked' "$prs" ;;
   "pr edit")
     if [ -n "$(opt --base)" ]; then update --arg u "$3" --arg b "$(opt --base)" 'map(if .url == $u then .baseRefName = $b else . end)'; fi
     if [ -n "$(opt --body-file)" ]; then update --arg u "$3" --rawfile b "$(opt --body-file)" 'map(if .url == $u then .body = $b else . end)'; fi
@@ -51,7 +53,8 @@ case "$1 $2" in
     jq -c --argjson n "$n" 'map(select([.pull_requests[].number] | index($n)))' "$STUB_DIR/stacks.json" ;;
   "api --method")
     [ ! -f "$STUB_DIR/gh-fail-stacks" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
-    printf '%s %s\n' "$4" "$(jq -c . )" >> "$STUB_DIR/stack-posts" ;;
+    [ ! -f "$STUB_DIR/gh-fail-stacks-post" ] || { echo "gh: Validation Failed (HTTP 422)" >&2; exit 1; }
+    printf '%s %s\n' "$4" "$(jq -c .)" >> "$STUB_DIR/stack-posts" ;;
   *) echo "stub gh: unexpected call: $*" >&2; exit 1 ;;
 esac
 STUB
@@ -67,7 +70,7 @@ reach_origin() {
 git_in() { reach_origin git -C "$REPO" "$@"; }
 
 # A fresh repo with one commit on main, pushed to a bare origin, its origin URL reading as o/r
-# on GitHub, and an empty stub directory, per case.
+# on GitHub, and a stub directory with no pull requests or stacks, per case.
 new_case() {
   cases=$((cases+1))
   local d="$SB/case$cases"
@@ -181,7 +184,7 @@ ok "an unreadable list is an error, not none" '[ "$RC" != 0 ] && [ -z "$OUT" ]'
 
 echo "settle — a base that has merged:"
 # stacked — the parent's branch feature/12-b pushed, and feature/13-c built on it, recording it,
-# with its own commit pushed and pull request 23 open against the parent.
+# with its own commit pushed.
 stacked() {
   git_in checkout -q -b feature/12-b main
   echo parent > "$REPO/parent.txt"; git_in add -A; git_in commit -q -m "parent work"
@@ -256,6 +259,44 @@ stacked
 touch "$STUB_DIR/gh-fail-pr-list"
 run settle "$URL"
 ok "an unreadable base is an error" '[ "$RC" != 0 ] && [ -n "$ERR" ]'
+new_case
+stacked
+pr 22 feature/12-b main '{state: "CLOSED"}'; pr 23 feature/13-c feature/12-b
+run settle "$URL"
+ok "a base closed without merging is an error, and nothing is changed" '[ "$RC" != 0 ] && [ -z "$OUT" ] && [ "$(field 23 .baseRefName)" = feature/12-b ] && [ "$(field 23 .body)" = "Why." ]'
+new_case
+stacked
+pr 23 feature/13-c feature/12-b
+run settle "$URL"
+ok "a base with no pull request: nothing to say, nothing changed" '[ "$RC" = 0 ] && [ -z "$OUT" ] && [ "$(field 23 .baseRefName)" = feature/12-b ] && [ "$(field 23 .body)" = "Why." ]'
+new_case
+stacked
+pr 22 feature/12-b main '{state: "MERGED"}'; pr 23 feature/13-c feature/12-b
+touch "$STUB_DIR/gh-fail-pr-edit"
+run settle "$URL"
+ok "a refused retarget is an error" '[ "$RC" != 0 ] && [ -z "$OUT" ] && grep -qF "could not retarget" <<<"$ERR"'
+new_case
+stacked
+pr 22 feature/12-b main '{state: "MERGED"}'; pr 23 feature/13-c main
+touch "$STUB_DIR/gh-fail-pr-edit"
+run settle "$URL"
+ok "a description that cannot be edited is an error, which still gives the commands" '[ "$RC" != 0 ] && grep -qF "git rebase --onto origin/main $built_on" <<<"$ERR"'
+new_case
+stacked
+git_in config --unset branch.feature/13-c.gafferBaseCommit
+git_in checkout -q feature/12-b
+git_in commit -q --allow-empty -m "a later parent fix"
+git_in push -q origin feature/12-b
+git_in checkout -q feature/13-c
+pr 22 feature/12-b main '{state: "MERGED"}'; pr 23 feature/13-c main
+run settle "$URL"
+ok "with no commit recorded, the rebase starts where the branch left its base" '[ "$RC" = 0 ] && grep -qF "git rebase --onto origin/main $built_on" <<<"$OUT" && ! grep -qF gafferBaseCommit <<<"$OUT"'
+new_case
+stacked
+git_in config branch.feature/13-c.gafferBaseCommit 0000000000000000000000000000000000000000
+pr 22 feature/12-b main '{state: "MERGED"}'; pr 23 feature/13-c main
+run settle "$URL"
+ok "a recorded commit that cannot be read is an error" '[ "$RC" != 0 ] && [ -z "$OUT" ] && [ -n "$ERR" ]'
 
 echo "link — a GitHub stack:"
 new_case
@@ -295,6 +336,14 @@ new_case
 pr 21 feature/11-a main; pr 22 feature/12-b feature/11-a; touch "$STUB_DIR/gh-fail-stacks"
 run link https://github.com/o/r/pull/22
 ok "where stacks are unavailable it fails, saying why" '[ "$RC" != 0 ] && grep -qF 404 <<<"$ERR"'
+new_case
+pr 21 feature/11-a main; pr 22 feature/12-b feature/11-a; touch "$STUB_DIR/gh-fail-stacks-post"
+run link https://github.com/o/r/pull/22
+ok "a refused link is an error, not reported as linked" '[ "$RC" != 0 ] && [ -z "$OUT" ] && grep -qF 422 <<<"$ERR"'
+new_case
+pr 21 feature/11-a main; pr 22 feature/12-b feature/11-a; pr 30 feature/11-a main '{isCrossRepository: true}'
+run link https://github.com/o/r/pull/22
+ok "a fork's pull request from a branch of the same name is no part of the stack" '[ "$RC" = 0 ] && [ "$(posts)" = "repos/o/r/stacks {\"pull_requests\":[21,22]}" ]'
 
 echo ""
 echo "RESULT: $pass passed, $fail failed"

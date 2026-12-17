@@ -11,7 +11,7 @@ name: Review PR
 # This repository is the plugin, so the checkout holds the PR's copy of every command, default and
 # rule the review runs on. None of it is used: on a `pull_request` event the action restores
 # `.claude/` and CLAUDE.md from the base branch before the agent runs (main's, save for a stacked
-# pull request, whose base is the branch below: claude_args says what holds then) — and that event is the only
+# pull request, whose base is the branch below: the criteria step says what holds then) — and that event is the only
 # trigger, because on `workflow_dispatch` the action restores nothing, refuses no fork and runs the
 # checkout's own `.claude/settings.json` hooks with the secrets loaded. A step below puts main's
 # REVIEW.md and CONVENTIONS.md in place — the restore does not reach what CLAUDE.md imports — and
@@ -79,8 +79,8 @@ jobs:
           fetch-depth: 0
 
       # The action restores `.claude/`, CLAUDE.md and a few other config files from the base
-      # branch, but not the files CLAUDE.md imports, so the review criteria the command reads, and
-      # the conventions CLAUDE.md loads, are put in place here from main's copy: the PR head's copy
+      # branch, but not the files CLAUDE.md imports, so the review criteria and conventions the
+      # command reads are put in place here from main's copy: the PR head's copy
       # is the one the review must not judge by. Where main has no such file the PR's is removed,
       # so the review runs on the command's generic rules rather than on text the pull request
       # wrote — said in the log, because the posted review is weaker then. The ref is checked first
@@ -101,9 +101,9 @@ jobs:
               rm -f "$file"
             fi
           done
-          # The action restores .claude/ and CLAUDE.md again from the pull request's base branch, so
-          # for a stacked pull request these are not the copies on disk when the agent starts: its
-          # --setting-sources and the prompt's `git show` delta are what hold then.
+          # The action restores .claude/ and CLAUDE.md again, from the pull request's base branch:
+          # main's copies where that is main, and the branch below's for a stacked pull request, where
+          # --setting-sources and the prompt's `git show` delta are what hold.
           rm -rf .claude
           if git cat-file -e origin/main:.claude 2>/dev/null; then
             git restore --source=origin/main --worktree -- .claude

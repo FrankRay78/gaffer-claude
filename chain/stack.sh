@@ -55,18 +55,20 @@ stack_top() {
   local ref=${3%/}
   ref=${ref##*/}
   ref=${ref##*#}
-  jq -r --arg me "$2" --arg ref "$ref" '
+  jq -r --arg me "$2" --arg ref "$ref" --arg repo "$4" '
     ($ref | ascii_downcase) as $ref
     | [.[] | select(.isDraft == false and .isCrossRepository == false
         and ((.author.login // "") | ascii_downcase) == ($me | ascii_downcase)
         and (.headRefName | test("^feature/([A-Za-z][A-Za-z0-9]*-)?[0-9]+-"))
         and ($ref == "" or ((.headRefName | ascii_downcase | startswith("feature/\($ref)-") | not)
-          and ([.closingIssuesReferences // [] | .[] | .number | tostring] | index($ref) == null))))]
+          and ([.closingIssuesReferences // [] | .[]
+              | select((.url // "") | . == "" or (ascii_downcase | startswith("https://github.com/\($repo | ascii_downcase)/")))
+              | .number | tostring] | index($ref) == null))))]
     | max_by(.number) | .headRefName // empty' <<<"$1"
 }
 
-# stack_below <prs> <branch> — the open pull requests a branch cut from <branch> sits on, bottom
-# first: the one from <branch>, the one from that one's base, and so on until main.
+# stack_below <prs> <branch> — the open pull requests a branch cut from <branch> sits on: the one
+# from <branch>, the one from that one's base, and so on until main. Returned bottom first.
 stack_below() {
   jq -c --arg b "$2" '
     . as $prs
@@ -91,19 +93,29 @@ stack_issues() {
 stack_pick() {
   local repo login prs top
   repo=$(stack_repo) && login=$(stack_login) && prs=$(stack_open_prs "$repo") \
-    && top=$(stack_top "$prs" "$login" "$1") || return 1
+    && top=$(stack_top "$prs" "$login" "$1" "$repo") || return 1
   echo "${top:-main}"
 }
 
 stack_target() {
-  local repo prs
+  local repo prs state into head tip
   repo=$(stack_repo) || return 1
-  prs=$(gh pr list --repo "$repo" --head "$1" --state all --json number,state,isCrossRepository --limit 100 </dev/null) \
+  prs=$(gh pr list --repo "$repo" --head "$1" --state all --json number,state,isCrossRepository,baseRefName,headRefOid --limit 100 </dev/null) \
     || { stack_err "could not read the pull requests from $1"; return 1; }
-  jq -er '[.[] | select(.isCrossRepository == false)]
+  state=$(jq -er '[.[] | select(.isCrossRepository == false)]
     | if any(.state == "OPEN") then "open" elif length == 0 then "none"
-      elif max_by(.number).state == "MERGED" then "merged" else "closed" end' <<<"$prs" \
+      else max_by(.number)
+        | if .state == "MERGED" then "merged \(.baseRefName) \(.headRefOid // "")" else "closed" end
+      end' <<<"$prs") \
     || { stack_err "the pull requests from $1 were unreadable"; return 1; }
+  if [[ $state == "merged "* ]]; then
+    read -r state into head <<<"$state"
+    [ "$into" = main ] || { stack_err "the pull request from $1 was merged into $into, not main"; return 1; }
+    # A long-lived base that has moved on since that merge is not a merged one.
+    tip=$(git rev-parse -q --verify "refs/remotes/origin/$1") && [ "$tip" != "$head" ] \
+      && git merge-base --is-ancestor "$head" "$tip" 2>/dev/null && state=none
+  fi
+  echo "$state"
 }
 
 stack_settle() {
@@ -118,37 +130,40 @@ stack_settle() {
     # A branch that no longer holds the commit has been rebased already.
     [ "$rc" != 1 ] || return 0
     [ "$rc" = 0 ] || { stack_err "the commit recorded for $branch, $recorded, could not be read"; return 1; }
-    commit=$recorded
-  else
-    commit=$(git rev-parse -q --verify "refs/remotes/origin/$base") \
-      || { stack_err "the commit $branch was built on is not recorded, and origin/$base was never fetched"; return 1; }
   fi
   state=$(stack_target "$base") || return 1
+  [ "$state" != closed ] || { stack_err "the pull request from $base was closed without merging, and $url still sits on it"; return 1; }
   [ "$state" = merged ] || return 0
+  # Without a record, only the tracking ref's history shows where the branch left a rewritten base.
+  commit=${recorded:-$(git merge-base --fork-point "refs/remotes/origin/$base" HEAD)}
+  [ -n "$commit" ] \
+    || { stack_err "the commit $branch was built on is not recorded, and origin/$base does not show it; set branch.$branch.gafferBaseCommit"; return 1; }
 
   view=$(gh pr view "$url" --json baseRefName,isDraft,body </dev/null) \
     || { stack_err "could not read $url"; return 1; }
   if [ "$(jq -r .baseRefName <<<"$view")" != main ]; then
     gh pr edit "$url" --base main </dev/null >/dev/null || { stack_err "could not retarget $url to main"; return 1; }
   fi
-  commands="git fetch origin
-git switch $branch
-git rebase --onto origin/main $commit
-git push --force-with-lease origin $branch
-git config --unset branch.$branch.gafferBase"
-  [ -z "$recorded" ] || commands+=$'\n'"git config --unset branch.$branch.gafferBaseCommit"
-  [ "$(jq -r .isDraft <<<"$view")" != true ] || commands+=$'\n'"gh pr ready $url"
+  # Chained, so a failed step stops the push; merge brings a stale local branch up to origin's.
+  commands="git fetch origin &&
+git switch $branch &&
+git merge --ff-only origin/$branch &&
+git rebase --onto origin/main $commit &&
+git push --force-with-lease origin $branch &&
+{ git config --unset branch.$branch.gafferBase || true; }"
+  [ -z "$recorded" ] || commands+=$' &&\n'"{ git config --unset branch.$branch.gafferBaseCommit || true; }"
+  [ "$(jq -r .isDraft <<<"$view")" != true ] || commands+=$' &&\n'"gh pr ready $url"
 
   # One block, replaced on a second run.
-  body=$(jq -r '.body // ""' <<<"$view" \
-    | awk 'index($0, "<!-- gaffer-rebase -->") == 1 { skip = 1 } !skip { print } index($0, "<!-- /gaffer-rebase -->") == 1 { skip = 0 }')
+  body=$(jq -r '.body // "" | gsub("(?<![^\n])<!-- gaffer-rebase -->[\\s\\S]*?\n<!-- /gaffer-rebase -->[^\n]*\n?"; "")' <<<"$view") \
+    || { stack_err "could not read the description of $url"; return 1; }
   file=$(mktemp) || return 1
   printf '%s\n\n<!-- gaffer-rebase -->\n## Rebase needed\n\n`%s` has merged, so this pull request targets `main` and still holds its commits. Rebase it without them:\n\n```bash\n%s\n```\n<!-- /gaffer-rebase -->\n' \
-    "$body" "$base" "$commands" > "$file"
-  gh pr edit "$url" --body-file "$file" </dev/null >/dev/null
+    "$body" "$base" "$commands" > "$file" \
+    && gh pr edit "$url" --body-file "$file" </dev/null >/dev/null
   rc=$?
   rm -f "$file"
-  [ "$rc" = 0 ] || { stack_err "could not put the rebase commands in the description of $url"; return 1; }
+  [ "$rc" = 0 ] || { stack_err "could not put the rebase commands in the description of $url, which now targets main; run them by hand:"$'\n'"$commands"; return 1; }
 
   echo "stack: $base has merged, so $url targets main. It still holds the commits of $base: rebase it without them with"
   sed 's/^/  /' <<<"$commands"

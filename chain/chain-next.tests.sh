@@ -1097,6 +1097,14 @@ ok "so does a blocker of the same number in another repository" 'grep -qF "nothi
 
 new_case
 ready_issues 13
+stack_pr 22 14 feature/14-b main '{closingIssuesReferences: [{number: 12, url: "https://github.com/other/repo/issues/12"}]}'
+blocked 13 12
+stacking
+fire --dry-run
+ok "a pull request closing another repository's issue of that number does not meet the blocker" 'grep -qF "nothing eligible" <<<"$OUTPUT"'
+
+new_case
+ready_issues 13
 stack_pr 22 12 feature/12-b main '{isDraft: true}'
 blocked 13 12
 stacking
