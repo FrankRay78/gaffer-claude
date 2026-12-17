@@ -178,6 +178,18 @@ gh issue view <N> --repo <R> --json number,state,title,url
 
 The command writes the line exactly as given, and no closing line of its own.
 
+### pr-link
+
+`pr-link <ref> <pull request URL>` records the pull request as one that will close the issue, so `view` lists it. GitHub makes that link itself only for a pull request into the default branch. Get both ids, then link them:
+
+```bash
+gh issue view <N> --repo <R> --json id --jq .id
+gh api -f url=<pull request URL> -f query='query($url: URI!) { resource(url: $url) { ... on PullRequest { id } } }' graphql
+gh api -f issue=<issue id> -f pr=<pull request id> -f query='mutation($issue: ID!, $pr: ID!) { addCloseIssueReferences(input: {issueId: $issue, pullRequestIds: [$pr]}) { clientMutationId } }' graphql
+```
+
+A response carrying `errors` is a failed operation.
+
 ### marker
 
 `marker <name>` makes no call: the text is in the table above.

@@ -209,6 +209,7 @@ new_case() {
   cp "$HERE/../defaults/chain.json" "$GAFFER_SEED/defaults/chain.json"
   cp "$RUNNER" "$GAFFER_SEED/chain/chain-next.sh"
   cp "$SB/stub-chain.sh" "$GAFFER_SEED/chain/chain.sh"
+  cp "$HERE/stack.sh" "$GAFFER_SEED/chain/stack.sh"
   commit_all "$GAFFER_SEED" "plugin v1"
   git -C "$GAFFER_SEED" push -q origin main
   git clone -q "$GAFFER_ORIGIN" "$GAFFER"
@@ -1008,6 +1009,131 @@ issues '[{"number":5,"state":"OPEN","labels":["ready"]}]'
 rm -rf "$GAFFER/.git"
 fire
 ok "a copy of the plugin that is not a git checkout is refused, since what it holds cannot be checked" '[ "$RC" != 0 ] && grep -qF "not a git checkout" <<<"$OUTPUT" && [ -z "$(chain_calls)" ]'
+
+echo "The stack setting builds on the author's open pull requests:"
+stacking() { settings "{\"clone\": \"$CLONE\", \"writers\": [\"User:maintainer\"], \"state_dir\": \"$STATE\", \"stack\": ${1:-true}}"; }
+# stack_pr <pr number> <issue> <head> <base> [jq overrides] — an open, ready pull request of the
+# account gh is signed in as, closing <issue>.
+stack_pr() {
+  local f="$STUB_DIR/prs.json"
+  [ -f "$f" ] || echo '[]' > "$f"
+  jq --argjson n "$1" --argjson i "$2" --arg h "$3" --arg b "$4" \
+    ". += [{number: \$n, url: \"https://github.com/o/r/pull/\\(\$n)\", headRefName: \$h, baseRefName: \$b,
+      isDraft: false, isCrossRepository: false, author: {login: \"maintainer\"},
+      closingIssuesReferences: [{number: \$i, url: \"https://github.com/o/r/issues/\\(\$i)\"}]} + (${5:-{\}})]" \
+    "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+}
+# blocked <issue> <blocker> [repository] — <issue> is blocked by the open issue <blocker>.
+blocked() {
+  printf '[{"number": %s, "state": "open", "repository_url": "https://api.github.com/repos/%s"}]' "$2" "${3:-o/r}" \
+    > "$STUB_DIR/blocked-$1.json"
+}
+ready_issues() { issues "$(jq -nc '[$ARGS.positional[] | {number: ., state: "OPEN", labels: ["ready"]}]' --jsonargs "$@")"; }
+
+for bad in '"yes"' '0' 'null'; do
+  new_case
+  ready_issues 13
+  stacking "$bad"
+  fire
+  ok "stack: $bad is refused before anything is selected" '[ "$RC" != 0 ] && [ -z "$(chain_calls)" ] && grep -q "refused.*stack is not true or false" <<<"$OUTPUT"'
+done
+
+new_case
+ready_issues 12 13
+stack_pr 22 12 feature/12-b main
+blocked 13 12
+stacking false
+fire
+ok "stack: false holds back a blocked issue, its blocker's pull request open or not" '[ "$RC" = 0 ] && [ -z "$(chain_calls)" ]'
+new_case
+ready_issues 14
+stack_pr 22 12 feature/12-b main
+stacking false
+fire
+ok "… and hands the chain no base" '[ "$(chain_calls)" = 14 ] && ! grep -qF -- "--base" <<<"$(start_of 1 flags)"'
+
+# SCENARIO: the runner builds an issue whose blocker is in the stack
+new_case
+ready_issues 12 13
+stack_pr 22 12 feature/12-b main
+blocked 13 12
+stacking
+fire
+ok "the blocked issue is built, on its blocker's branch" '[ "$RC" = 0 ] && [ "$(chain_calls)" = 13 ] && grep -qF -- "--base|feature/12-b|" <<<"$(start_of 1 flags)"'
+
+new_case
+ready_issues 13
+stack_pr 21 11 feature/11-a main
+stack_pr 22 12 feature/12-b feature/11-a
+blocked 13 11
+stacking
+fire --dry-run
+ok "a blocker lower in the stack is met too, and the dry run shows the base" '[ "$RC" = 0 ] && grep -qF "would build #13 on feature/12-b" <<<"$OUTPUT"'
+
+new_case
+ready_issues 13
+stack_pr 22 12 feature/12-b main '{closingIssuesReferences: []}'
+blocked 13 12
+stacking
+fire --dry-run
+ok "a pull request not linked to its issue counts by its branch" 'grep -qF "would build #13 on feature/12-b" <<<"$OUTPUT"'
+
+new_case
+ready_issues 13
+stack_pr 21 11 feature/11-a main
+stack_pr 22 12 feature/12-b main
+blocked 13 11
+stacking
+fire --dry-run
+ok "a blocker whose pull request is beside the stack holds the issue back" '[ "$RC" = 0 ] && grep -qF "nothing eligible" <<<"$OUTPUT"'
+
+new_case
+ready_issues 13
+stack_pr 22 12 feature/12-b main
+blocked 13 12 other/repo
+stacking
+fire --dry-run
+ok "so does a blocker of the same number in another repository" 'grep -qF "nothing eligible" <<<"$OUTPUT"'
+
+new_case
+ready_issues 13
+stack_pr 22 12 feature/12-b main '{isDraft: true}'
+blocked 13 12
+stacking
+fire --dry-run
+ok "so does one whose pull request is a draft, which no stack is built on" 'grep -qF "nothing eligible" <<<"$OUTPUT"'
+
+new_case
+ready_issues 14
+stacking
+fire
+ok "with no open pull request the chain is told main" '[ "$(chain_calls)" = 14 ] && grep -qF -- "--base|main|" <<<"$(start_of 1 flags)"'
+
+# SCENARIO: the stack was rewritten between runs
+new_case
+ready_issues 11 12 13
+stacking
+# The runner built 12 on 11; merging 11's pull request then rewrote 12's branch on origin, so the
+# clone's copy of it holds a commit origin's lacks.
+git -C "$CLONE" checkout -q -b feature/12-b
+git -C "$CLONE" commit -q --allow-empty -m "Refs #12: as first built"
+git -C "$CLONE" push -q -u origin feature/12-b
+git -C "$OTHER" fetch -q origin
+git -C "$OTHER" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false checkout -q -B feature/12-b origin/main
+git -C "$OTHER" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m "Refs #12: rebased"
+git -C "$OTHER" push -q -f origin feature/12-b
+git -C "$CLONE" checkout -q main
+stack_pr 22 12 feature/12-b main
+issues '[{"number": 13, "state": "OPEN", "labels": ["ready"]}]'
+fire
+ok "the next issue is built on the branch origin now holds, and is not parked" '[ "$RC" = 0 ] && [ "$(chain_calls)" = 13 ] && grep -qF -- "--base|feature/12-b|" <<<"$(start_of 1 flags)" && [ "$(labels_of 13)" = ready ]'
+
+new_case
+ready_issues 13
+stacking
+touch "$STUB_DIR/gh-fail-pr"
+fire
+ok "open pull requests that cannot be read select nothing and park nothing" '[ "$RC" != 0 ] && [ -z "$(chain_calls)" ] && [ "$(gh_writes)" = 0 ]'
 
 echo ""
 echo "RESULT: $pass passed, $fail failed"
