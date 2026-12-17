@@ -497,9 +497,11 @@ run_stage() {
   # code-simplifier has run past it, ending the stage on a progress message with no verdict. The
   # ceiling is lifted so a stage finishes its own work; the stage time limit stays the stall
   # detector. --plugin-dir loads this checkout, so the /gaffer: command the prompt names resolves
-  # to this checkout's copy whatever else is installed on the machine. --verbose makes the reply the
+  # to this checkout's copy whatever else is installed on the machine. --add-dir lets the stage read
+  # the plugin's defaults, which a headless session is otherwise refused outside its repository; it
+  # takes several values, so an option must follow it. --verbose makes the reply the
   # whole session, whose init message is where the stage's record reads the model it ran on.
-  local -a cmd=(claude -p "$prompt" --plugin-dir "$PLUGIN_ROOT" --model "$model" --effort "$effort" --output-format json --verbose)
+  local -a cmd=(claude -p "$prompt" --plugin-dir "$PLUGIN_ROOT" --add-dir "$PLUGIN_ROOT" --model "$model" --effort "$effort" --output-format json --verbose)
   [ "$skip_permissions" = 0 ] || cmd+=(--dangerously-skip-permissions)
   started=$SECONDS
   reply=$(CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 timeout --kill-after=60 "$limit" "${cmd[@]}" </dev/null)
