@@ -24,6 +24,10 @@ Install the tool; for `gh`, `gh auth login` in the account the remote accepts. A
 
 The command could not read one of the plugin's `defaults/` files, the one the message names, and stopped; `review-pr` and `review-followup` posted nothing. In a headless run that is usually a read denied outside the working directory. `chain.sh` passes the plugin checkout's directory to every stage with `--add-dir`, so this comes from a command run outside the chain: allow the plugin's directory under `permissions.additionalDirectories` in `~/.claude/settings.json`, pass it with `--add-dir`, or bypass permissions. Interactively, accept the prompt ([`unattended.md`](unattended.md)).
 
+## The hook refused a `chmod`
+
+Run the script as `bash script.sh`, or record the bit on a committed file with `git add --chmod=+x <path>`. `GAFFER_ALLOW_CHMOD=1` bypasses the hook for one call and says so; the repository's `ask` rule still applies behind it.
+
 ## A CI review ran green but posted nothing
 
 The action exits green whenever the model finishes. Add the post-condition step ([`unattended.md`](unattended.md), *In CI*), then read the log for the refused tool call — usually a `gh` subcommand missing from `--allowedTools`, or a scratch path under `.claude/`.
