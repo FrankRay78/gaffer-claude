@@ -58,7 +58,12 @@ case "$1 $2" in
   *) echo "stub gh: unexpected call: $*" >&2; exit 1 ;;
 esac
 STUB
-chmod +x "$SB/bin/gh"
+# The stub ssh answers `ssh -G <host>`: github-work is an alias for github.com.
+cat > "$SB/bin/ssh" <<'STUB'
+#!/usr/bin/env bash
+[ "$2" = github-work ] && echo "hostname github.com" || echo "hostname $2"
+STUB
+chmod +x "$SB/bin/gh" "$SB/bin/ssh"
 
 pass=0; fail=0; cases=0
 ok() { if eval "$2"; then echo "  ok   $1"; pass=$((pass+1)); else echo "  FAIL $1 -- rc=$RC out:[$OUT] err:[$ERR]"; fail=$((fail+1)); fi; }
@@ -151,6 +156,10 @@ new_case
 git -C "$REPO" remote set-url origin https://example.invalid/o/r.git
 run pick 13
 ok "an origin that is not on GitHub names no base" '[ "$RC" != 0 ] && [ -z "$OUT" ]'
+new_case
+git -C "$REPO" remote set-url origin git@github-work:o/r.git
+run pick 13
+ok "an SSH host alias for GitHub is read as GitHub" '[ "$RC" = 0 ] && [ "$OUT" = main ]'
 
 echo "target — what has become of a base's pull request:"
 new_case
@@ -177,6 +186,14 @@ new_case
 pr 21 feature/11-a main '{state: "CLOSED", isCrossRepository: true}'
 run target feature/11-a
 ok "none, a fork's pull request from a branch of that name aside" '[ "$RC" = 0 ] && [ "$OUT" = none ]'
+new_case
+pr 21 feature/11-a main '{state: "MERGED"}'; pr 22 feature/12-b feature/11-a '{state: "MERGED"}'
+run target feature/12-b
+ok "merged, where a stack merge left the branch below as its base" '[ "$RC" = 0 ] && [ "$OUT" = merged ]'
+new_case
+pr 21 feature/11-a release '{state: "MERGED"}'
+run target feature/11-a
+ok "merged into a branch that never reached main is an error" '[ "$RC" != 0 ] && [ -z "$OUT" ] && grep -qF "merged into release, not main" <<<"$ERR"'
 new_case
 touch "$STUB_DIR/gh-fail-pr-list"
 run target feature/11-a
@@ -298,6 +315,24 @@ pr 22 feature/12-b main '{state: "MERGED"}'; pr 23 feature/13-c main
 run settle "$URL"
 ok "a recorded commit that cannot be read is an error" '[ "$RC" != 0 ] && [ -z "$OUT" ] && [ -n "$ERR" ]'
 
+new_case
+stacked
+pr 22 feature/12-b main "{state: \"MERGED\", headRefOid: \"$built_on\"}"
+run target feature/12-b
+ok "a branch still at its merged head is merged" '[ "$RC" = 0 ] && [ "$OUT" = merged ]'
+git_in checkout -q feature/12-b
+git_in commit -q --allow-empty -m "work after the merge"
+git_in push -q origin feature/12-b
+run target feature/12-b
+ok "a long-lived base that has moved on since its merge is not a merged one" '[ "$RC" = 0 ] && [ "$OUT" = none ]'
+new_case
+stacked
+git_in config --unset branch.feature/13-c.gafferBaseCommit
+git_in update-ref -d refs/remotes/origin/feature/12-b
+pr 22 feature/12-b main '{state: "MERGED"}'; pr 23 feature/13-c feature/12-b
+run settle "$URL"
+ok "with no commit recorded and no fork point, it is an error and nothing is changed" '[ "$RC" != 0 ] && [ -z "$OUT" ] && grep -qF "is not recorded" <<<"$ERR" && [ "$(field 23 .baseRefName)" = feature/12-b ] && [ "$(field 23 .body)" = "Why." ]'
+
 echo "link — a GitHub stack:"
 new_case
 pr 21 feature/11-a main; pr 22 feature/12-b feature/11-a
@@ -316,6 +351,11 @@ echo '[{"number": 8, "open": true, "pull_requests": [{"number": 21}, {"number": 
 rm "$STUB_DIR/stack-posts"
 run link https://github.com/o/r/pull/22
 ok "one already in it is left alone" '[ "$RC" = 0 ] && [ -z "$(posts)" ]'
+new_case
+pr 20 feature/10-z main; pr 21 feature/11-a feature/10-z; pr 22 feature/12-b feature/11-a; pr 23 feature/13-c feature/12-b
+echo '[{"number": 8, "open": true, "pull_requests": [{"number": 20}, {"number": 21}]}]' > "$STUB_DIR/stacks.json"
+run link https://github.com/o/r/pull/23
+ok "a stack further down is extended with the unlinked ones above it" '[ "$RC" = 0 ] && [ "$(posts)" = "repos/o/r/stacks/8/add {\"pull_requests\":[22,23]}" ]'
 new_case
 pr 21 feature/11-a main; pr 22 feature/12-b feature/11-a '{isDraft: true}'
 run link https://github.com/o/r/pull/22

@@ -41,7 +41,7 @@ Every STOP below is a **failure**, so each ends its report with step 7's failure
 2. **Find the base, then check for commits.** The base is the branch this one was built on: `main`, unless the branch is stacked on another. Read it with `git config --get "branch.<branch>.gafferBase"`. Below, `<base>` is the branch's name and `<base-ref>` the revision to compare against.
 
    - **It prints nothing (exit 1), or `main`:** both are `main`, the local branch, unfetched.
-   - **It names any other branch, and the branch still holds the commit it was built on:** that commit is `<base-ref>`. The commit is what `git config --get "branch.<branch>.gafferBaseCommit"` prints, and the branch holds it where `git merge-base --is-ancestor <commit> HEAD` exits 0.
+   - **It names any other branch, and the branch still holds the commit it was built on:** that commit is `<base-ref>`. The commit is what `git config --get "branch.<branch>.gafferBaseCommit"` prints, and the branch holds it where `git merge-base --is-ancestor <commit> HEAD` exits 0 and `git rev-list --merges <commit>..HEAD` prints nothing: what was merged in since is not the branch's work.
    - **It names any other branch, and no such commit:** fetch origin's copy with `git fetch origin "+refs/heads/<base>:refs/remotes/origin/<base>"`. `<base-ref>` is `origin/<base>`.
 
    Where the base cannot be had, stop before anything else, and never fall back to `main`. A fetch that couldn't find the remote ref: reason `base branch <base> not found on origin`. A fetch that fails any other way, quoting git: reason `base branch <base> could not be fetched`. `git config` exiting with anything but 0 or 1, quoting git: reason `the branch's base could not be read`.

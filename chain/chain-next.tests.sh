@@ -1117,7 +1117,6 @@ stacking
 fire
 ok "with no open pull request the chain is told main" '[ "$(chain_calls)" = 14 ] && grep -qF -- "--base|main|" <<<"$(start_of 1 flags)"'
 
-# SCENARIO: the stack was rewritten between runs
 new_case
 ready_issues 11 12 13
 stacking

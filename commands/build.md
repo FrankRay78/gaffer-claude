@@ -110,7 +110,7 @@ Two named exceptions, because the project reserves them for discussion. `CONVENT
 4. **Branch, and commit any setup.** Off the latest `<base>`, named for the issue:
 
    ```bash
-   git checkout -b feature/<N>-<short-slug> "origin/<base>"
+   git checkout --no-track -b feature/<N>-<short-slug> "origin/<base>"
    ```
 
    **With a base other than `main`**, record it on the new branch straight away, with the commit of it the branch starts at, so every later stage measures against that commit even after `<base>` is rewritten or deleted:

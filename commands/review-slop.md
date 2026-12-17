@@ -13,7 +13,7 @@ $ARGUMENTS
 Optionally the branch to review against. Where it is empty, the base is the branch `git config --get "branch.<branch>.gafferBase"` names, `<branch>` being the checked-out branch, or `main` where that prints nothing (exit 1).
 
 - **The base is `main`:** review the diff against `main`, the local branch, unfetched.
-- **The base came from the branch's config, and the branch still holds the commit it was built on** — the one `git config --get "branch.<branch>.gafferBaseCommit"` prints, where `git merge-base --is-ancestor <commit> HEAD` exits 0: review `git diff <commit>...HEAD`, fetching nothing.
+- **The base came from the branch's config, and the branch still holds the commit it was built on** — the one `git config --get "branch.<branch>.gafferBaseCommit"` prints, where `git merge-base --is-ancestor <commit> HEAD` exits 0 and `git rev-list --merges <commit>..HEAD` prints nothing: review `git diff <commit>...HEAD`, fetching nothing.
 - **Any other branch:** fetch origin's copy with `git fetch origin "+refs/heads/<base>:refs/remotes/origin/<base>"` and review `git diff origin/<base>...HEAD`.
 
 Where the base cannot be had, review nothing, never fall back to `main`, and output one line only: `base branch <base> not found on origin` where the fetch couldn't find the remote ref, and otherwise a line quoting git's error.

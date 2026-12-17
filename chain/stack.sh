@@ -22,11 +22,17 @@ STACK_PR_FIELDS=number,url,headRefName,baseRefName,isDraft,isCrossRepository,aut
 stack_err() { echo "stack: $*" >&2; }
 
 stack_repo() {
-  local url named repo
+  local url named repo host path
   url=$(git remote get-url origin) || return 1
   url=${url%/}
+  # An SSH host alias stands for the host ssh's config gives it, as gh reads it.
+  if [[ $url =~ ^(ssh://)?([^/@]+@)?([^/:]+)([:/].+)$ ]]; then
+    host=${BASH_REMATCH[3]} path=${BASH_REMATCH[4]}
+    [[ $(ssh -G "$host" 2>/dev/null </dev/null | sed -n 's/^hostname //p') =~ ^(ssh\.)?github\.com$ ]] \
+      && url="github.com$path"
+  fi
   [[ $url =~ github\.com(:[0-9]+)?[:/]([^/]+)/([^/]+)$ ]] \
-    || { stack_err "origin ($url) is not a GitHub repository"; return 1; }
+    || { stack_err "origin is not a GitHub repository"; return 1; }
   named="${BASH_REMATCH[2]}/${BASH_REMATCH[3]%.git}"
   repo=$(gh repo view "$named" --json nameWithOwner --jq .nameWithOwner </dev/null) && [ -n "$repo" ] \
     || { stack_err "gh could not look up origin's repository, $named"; return 1; }
@@ -49,7 +55,7 @@ stack_open_prs() {
   echo "$prs"
 }
 
-# stack_top <prs> <login> <issue> — the head of the pull request a new issue is built on, or
+# stack_top <prs> <login> <issue> <repo> — the head of the pull request a new issue is built on, or
 # nothing. <issue> may be empty. A head's <N> is a number, or a key such as ABC-12.
 stack_top() {
   local ref=${3%/}
@@ -98,7 +104,7 @@ stack_pick() {
 }
 
 stack_target() {
-  local repo prs state into head tip
+  local repo prs state into head tip seen=${2-}
   repo=$(stack_repo) || return 1
   prs=$(gh pr list --repo "$repo" --head "$1" --state all --json number,state,isCrossRepository,baseRefName,headRefOid --limit 100 </dev/null) \
     || { stack_err "could not read the pull requests from $1"; return 1; }
@@ -110,10 +116,15 @@ stack_target() {
     || { stack_err "the pull requests from $1 were unreadable"; return 1; }
   if [[ $state == "merged "* ]]; then
     read -r state into head <<<"$state"
-    [ "$into" = main ] || { stack_err "the pull request from $1 was merged into $into, not main"; return 1; }
     # A long-lived base that has moved on since that merge is not a merged one.
     tip=$(git rev-parse -q --verify "refs/remotes/origin/$1") && [ "$tip" != "$head" ] \
       && git merge-base --is-ancestor "$head" "$tip" 2>/dev/null && state=none
+    # A stack merge leaves the branch below as a pull request's base, though its commits reached
+    # main with that branch's own.
+    if [ "$state" = merged ] && [ "$into" != main ]; then
+      [[ " $seen " != *" $into "* ]] && [ "$(stack_target "$into" "$seen $1")" = merged ] \
+        || { stack_err "the pull request from $1 was merged into $into, not main"; return 1; }
+    fi
   fi
   echo "$state"
 }
@@ -170,7 +181,7 @@ git push --force-with-lease origin $branch &&
 }
 
 stack_link() {
-  local repo view number prs below parent stacks stack draft path payload
+  local repo view number prs below parent held stacks stack above draft path payload
   repo=$(stack_repo) || return 1
   view=$(gh pr view "$1" --json number,baseRefName,isDraft </dev/null) || { stack_err "could not read $1"; return 1; }
   number=$(jq -r .number <<<"$view")
@@ -179,20 +190,25 @@ stack_link() {
   [ "$below" != "[]" ] || return 0
   [ "$(jq -r .isDraft <<<"$view")" = false ] || { stack_err "#$number is still a draft"; return 1; }
   parent=$(jq '.[-1].number' <<<"$below")
-  stacks=$(gh api "repos/$repo/stacks?pull_request=$parent" </dev/null) \
-    || { stack_err "could not read GitHub's stacks"; return 1; }
-  stack=$(jq -r '[.[] | select(.open != false)][0].number // empty' <<<"$stacks") \
-    || { stack_err "GitHub's stacks were unreadable"; return 1; }
+  # The nearest one below that is in a stack: those above it were never linked.
+  for held in $(jq 'reverse | .[].number' <<<"$below"); do
+    stacks=$(gh api "repos/$repo/stacks?pull_request=$held" </dev/null) \
+      || { stack_err "could not read GitHub's stacks"; return 1; }
+    stack=$(jq -r '[.[] | select(.open != false)][0].number // empty' <<<"$stacks") \
+      || { stack_err "GitHub's stacks were unreadable"; return 1; }
+    [ -z "$stack" ] || break
+  done
   if [ -n "$stack" ]; then
     ! jq -e --argjson n "$number" '[.[].pull_requests[].number] | index($n)' <<<"$stacks" >/dev/null || return 0
+    above=$(jq -c --argjson h "$held" '.[(map(.number) | index($h)) + 1:]' <<<"$below")
     path="repos/$repo/stacks/$stack/add"
-    payload="{\"pull_requests\":[$number]}"
   else
-    draft=$(jq -r '[.[] | select(.isDraft != false) | .number][0] // empty' <<<"$below")
-    [ -z "$draft" ] || { stack_err "#$draft below it is a draft"; return 1; }
+    above=$below
     path="repos/$repo/stacks"
-    payload=$(jq -c --argjson n "$number" '{pull_requests: (map(.number) + [$n])}' <<<"$below")
   fi
+  draft=$(jq -r '[.[] | select(.isDraft != false) | .number][0] // empty' <<<"$above")
+  [ -z "$draft" ] || { stack_err "#$draft below it is a draft"; return 1; }
+  payload=$(jq -c --argjson n "$number" '{pull_requests: (map(.number) + [$n])}' <<<"$above")
   gh api --method POST "$path" --input - <<<"$payload" >/dev/null \
     || { stack_err "GitHub refused to link #$number onto #$parent"; return 1; }
   echo "stack: linked #$number onto #$parent as a GitHub stack"
