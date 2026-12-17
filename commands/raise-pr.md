@@ -1,5 +1,5 @@
 ---
-description: Raise a PR for the current feature branch — composes a PR body sized to the change and pushes. The review-pr workflow reviews the PR once it is opened ready, or marked ready.
+description: Raise a PR for the current feature branch — composes a PR body sized to the change and pushes. Where the repository runs a review in CI, it reviews the PR once it is opened ready, or marked ready (`REVIEW.md` → *Where it runs*).
 argument-hint: "[--draft] [issue reference]"
 ---
 

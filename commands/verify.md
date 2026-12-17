@@ -10,7 +10,7 @@ Read `CLAUDE.md` for project context, and the conventions as *Repository convent
 
 **The full test suite gates everything downstream, and no review happens unless it is green** (save the one carry-on *When a suite run is not green* allows). The gate is structural: the review step is downstream of the step-1 exit code. Do not add a hook to police this ordering; the exit code *is* the gate. The one step that precedes the suite is formatting (step 1a), which the gate then covers.
 
-**The review is one round, and its fix is read on the pull request.** A fix written in response to a review is new code, and someone who did not write it should read it. That reader is Review B — the `/gaffer:review-pr` review that runs when the PR is opened ready or marked ready, which reads the whole PR diff, fix commit included — not a further round here. Re-reviewing the fix inside `/gaffer:verify` was tried and fed itself (step 2 says how), so step 2 runs once and step 3 commits what it led to.
+**The review is one round, and its fix is read on the pull request.** A fix written in response to a review is new code, and someone who did not write it should read it. That reader is Review B — the `/gaffer:review-pr` review on the pull request (`REVIEW.md` → *Where it runs* says how it is run), which reads the whole PR diff, fix commit included — not a further round here. Re-reviewing the fix inside `/gaffer:verify` was tried and fed itself (step 2 says how), so step 2 runs once and step 3 commits what it led to.
 
 `/gaffer:verify` runs to completion **without prompting**, so an automated loop can drive it. Reflection (`/gaffer:capture-learnings`) is **not** a step: it needs human curation, so it belongs at a supervised checkpoint after a batch — not inside each verify, where it would either block the loop or be auto-skipped to nothing. Nor is raising the pull request: it is the first irreversible act in the chain, and everything `/gaffer:verify` does is safe to re-run.
 
@@ -149,7 +149,7 @@ A run of the build-and-test command that is not green comes here, from this comm
 ## The two reviews (Review A vs Review B)
 
 - **Review A** — steps 2 and 3, synchronous, in-`/gaffer:verify`: the clean-context `pr-review-toolkit` subagents plus `/gaffer:review-slop`, run once over the branch diff. Its findings drive the step-2 fixes, which step 3 commits.
-- **Review B** — asynchronous, on the PR: `/gaffer:review-pr`, which the project runs when the PR is opened ready or marked ready — `REVIEW.md` → *Where it runs* says how, and names any gate on it. It reads the whole PR diff, so it is what reads the commit step 3 made; it is handed none of Review A's findings. It is outside `/gaffer:verify` entirely, and nothing here waits on it.
+- **Review B** — asynchronous, on the PR: `/gaffer:review-pr`, which the project runs on the PR — `REVIEW.md` → *Where it runs* says how and when, and names any gate on it. It reads the whole PR diff, so it is what reads the commit step 3 made; it is handed none of Review A's findings. It is outside `/gaffer:verify` entirely, and nothing here waits on it.
 
 ## Final report
 

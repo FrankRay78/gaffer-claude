@@ -11,7 +11,7 @@
 # non-zero on any failure. Run it after any edit to the runner.
 #
 # The stub chain stands in for chain.sh: it records the flags it was handed, refuses to start
-# anywhere but a clean main and, standing in for /build's stop on an uninspected earlier branch,
+# anywhere but a clean main and, standing in for /gaffer:build's stop on an uninspected earlier branch,
 # fails at build when a feature/<N>-* branch is already present. A limit-<N> file makes it stop
 # the way the real chain stops when the account's usage limit cut a stage off: that closing line,
 # and the chain's own usage-limit exit code rather than its ordinary 1. That is what makes "the
@@ -702,7 +702,6 @@ ok "an unknown argument exits 1 with usage, starting nothing" '[ "$RC" = 1 ] && 
 OUTPUT="$(cd "$SB" && PATH="$SB/bin:$PATH" bash "$GAFFER/chain/chain-next.sh" </dev/null 2>&1)"; RC=$?
 ok "no settings file named exits 1 with usage" '[ "$RC" = 1 ] && grep -q usage <<<"$OUTPUT"'
 
-# SCENARIO: The runner brings the plugin clone up to date before a firing
 echo "The settings file is read before anything else:"
 new_case
 issues '[{"number":5,"state":"OPEN","labels":["ready"]}]'

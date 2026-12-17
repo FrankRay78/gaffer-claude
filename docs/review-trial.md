@@ -119,8 +119,8 @@ Start with A against B on one PR. If B fails, stop and report. Add further arms 
 
 One row per run:
 
-| PR | Arm | Arm commit | Run | Cost ($) | Duration (min) | Critical | Major | Minor findings | Notes | Verifier runs |
-|---|---|---|---|---|---|---|---|---|---|---|
+| PR | Arm | Arm commit | Run | Cost ($) | Duration (min) | Critical | Major | Notes | Verifier runs |
+|---|---|---|---|---|---|---|---|---|---|
 
 Under step 5's command, a run of an arm that has `--with-notes` verifies and prints no notes, so its Notes figure is 0. An arm at a commit from before that flag prints notes either way. Compare Notes, and verifier runs, across arms only where every arm treats notes the same way.
 

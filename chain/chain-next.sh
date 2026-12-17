@@ -25,7 +25,7 @@
 # a real pull request. An empty firing costs a few gh calls and changes nothing but the clone's
 # remote-tracking refs.
 #
-# THE RESET IS DESTRUCTIVE: `git checkout -f`, `reset --hard` and `clean -fdx`. It runs only in a
+# THE RESET IS DESTRUCTIVE: `git checkout -f -B main origin/main` and `git clean -fdx`. It runs only in a
 # clone marked `git config chain-next.dedicated true`, never in a worktree, and only once an issue
 # has been selected. Logs and the lock live outside the clone, or `clean -fdx` would delete them.
 #
@@ -248,9 +248,9 @@ branch_exists() { git rev-parse -q --verify "refs/heads/$1" >/dev/null; }
 log_exists() { [ -e "$1.log" ]; }
 
 # keep_attempts <n> — rename every local feature/<n>-* branch to attempt/<n>-<stamp>, printing
-# the new names. /build stops when the issue's branch already exists with commits it has not
+# the new names. /gaffer:build stops when the issue's branch already exists with commits it has not
 # inspected, so a branch left by a failed or killed run would park the issue again on retry.
-# Renaming keeps the work for diagnosis and lets the next /build start clean. Nothing is pushed.
+# Renaming keeps the work for diagnosis and lets the next /gaffer:build start clean. Nothing is pushed.
 keep_attempts() {
   local n=$1 b kept
   for b in $(git for-each-ref --format='%(refname:short)' "refs/heads/feature/$n-*"); do
