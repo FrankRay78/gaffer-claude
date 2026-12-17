@@ -36,6 +36,7 @@ Every operation is required. No command carries a fallback for a missing one: wh
 | `link` | `<ref> <other ref>` | A record on the first issue that it relates to the other. |
 | `close` | `<ref> <file>` | The issue closed, with the file as its closing note. |
 | `pr-reference` | `<ref>` | What a pull request body may write about the issue: see below. |
+| `pr-link` | `<ref> <pull request URL>` | The pull request recorded as one that will close the issue, so `view` lists it. `raise-pr` calls it for a pull request into a branch other than `main`, and stops if it fails. Where `view` already finds open pull requests some other way, it may do nothing. |
 | `marker` | `<name>` | The text of the marker. |
 | `search-title` | `<text>` | The issues, open or closed, whose title matches. |
 
@@ -79,6 +80,7 @@ With this plugin's file, those calls are:
 | `gh issue create`, `gh issue edit`, `gh issue comment`, `gh issue close`, `gh api` writing an issue or a comment, `jq` | `create`, `state-add`, `state-remove`, `comment-post`, `comment-edit`, `comment-delete`, `body-set`, `link`, `close` | `draftissue`, `reviewissue`, `confirmissue`, `graft`, `audit-codebase` |
 | `gh issue list` | `search-title` | `audit-codebase` |
 | `gh label list` | `states` | `init` |
+| `gh api … graphql`, `gh issue view` | `pr-link` | `raise-pr`, on a branch stacked on another |
 
 `verify` uses only `ref` and `branch-ref`, which make no call. `pre-review`'s own calls are those two as well, but the `/gaffer:review-pr --dry-run` it runs in the same session calls `view`, so the stage needs `gh issue view` allowed. A rule that allows `gh api` by prefix allows every `gh api` call, writes and deletes included; a stage that only reads needs a rule for the comments path alone. Loading the skill needs no rule of its own. A replacement file that reaches its tracker through an MCP connector needs that connector's tools allowed instead.
 
