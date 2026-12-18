@@ -35,6 +35,10 @@ This repository is mostly prose: the commands, skills, defaults, templates and d
 - **The interfaces between the plugin and a repository** — [`docs/interfaces.md`](docs/interfaces.md), and the verdict schema in [`docs/verdict-schema.md`](docs/verdict-schema.md).
 - **Versioning stance** — [`docs/contributing.md`](docs/contributing.md) → *What a change must keep to*: pre-1.0, breaking changes need no approval, and each pull request says what breaks and for whom.
 
+## Commit messages
+
+- **Squash-merge subjects on `main` are pull-request titles** and are not held to the commit rule's imperative mood.
+
 ## Documentation
 
 - **Where an interface change is documented** — [`docs/contributing.md`](docs/contributing.md) → *What a change must keep to*: a heading, combination rule or assumed convention in [`docs/interfaces.md`](docs/interfaces.md); a verdict field in [`docs/verdict-schema.md`](docs/verdict-schema.md); a new command in the [`README.md`](README.md) table; an unattended command's outward-facing act or post-condition in [`docs/unattended.md`](docs/unattended.md).
