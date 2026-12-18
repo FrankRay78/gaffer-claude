@@ -1,5 +1,6 @@
 {
   "clone": "~/Repos/gaffer-claude-runner",
   "writers": ["User:FrankRay78"],
-  "skip_permissions": true
+  "skip_permissions": true,
+  "stack": true
 }
