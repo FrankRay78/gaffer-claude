@@ -36,13 +36,14 @@ How Review B runs is named by `REVIEW.md` → *Where it runs* — the plugin's `
 The base is the branch this one was built on: `main`, unless the branch is stacked on another. Read it from local git config with `git config --get "branch.<branch>.gafferBase"`, `<branch>` being the checked-out branch. Below, `<base>` is the branch's name and `<base-ref>` the revision to compare against.
 
 - **It prints nothing (exit 1), or `main`:** both are `main`, the local branch, unfetched.
-- **It names any other branch:** fetch origin's copy with `git fetch origin "+refs/heads/<base>:refs/remotes/origin/<base>"`. `<base-ref>` is `origin/<base>`.
+- **It names any other branch, and the branch still holds the commit it was built on:** that commit is `<base-ref>`, and nothing is fetched, so a `<base>` rewritten or deleted since changes nothing. The commit is what `git config --get "branch.<branch>.gafferBaseCommit"` prints, and the branch holds it where `git merge-base --is-ancestor <commit> HEAD` exits 0 and `git rev-list --merges <commit>..HEAD` prints nothing: what was merged in since is not the branch's work.
+- **It names any other branch, and no such commit:** none is recorded, or the branch does not hold it. Fetch origin's copy with `git fetch origin "+refs/heads/<base>:refs/remotes/origin/<base>"`. `<base-ref>` is `origin/<base>`.
 
 Where the base cannot be had, STOP: never fall back to `main`.
 
 - The fetch says it couldn't find the remote ref. Reason: `base branch <base> not found on origin`.
 - The fetch fails any other way: quote git above the verdict. Reason: `base branch <base> could not be fetched`.
-- `git config` exits with anything but 0 or 1: quote git above the verdict. Reason: `the branch's base could not be read`.
+- `git config --get`, of either key, exits with anything but 0 or 1: quote git above the verdict. Reason: `the branch's base could not be read`.
 
 ## Steps
 

@@ -75,8 +75,11 @@ STUB
 # request, in `branch-pr`, and its title in `pr-title`; and the one pull request a case's chain
 # raises, its description in pr-body.md, read by `gh pr view` and replaced by
 # `gh pr edit --body-file`. `gh workflow run` keeps
-# the record it was sent in `dispatched`. A lookup the case gave no file for fails. One log line per
-# call to gh-log, so a case can show that nothing reached GitHub. A gh-fail-dispatch file refuses the
+# the record it was sent in `dispatched`. Open pull requests are prs.json, none without it; the
+# login is maintainer; GitHub has no stacks, and each POST to make one is logged to stack-posts;
+# gh-fail-pr-list and gh-fail-stacks fail those lookups. Any other lookup the case gave no file
+# for fails. One log line per call to gh-log, so a case can show that nothing reached GitHub.
+# A gh-fail-dispatch file refuses the
 # dispatch, as GitHub does for a repository with no such workflow. Main's settings, read through the
 # API, are main-settings, or not found where there is none, in a repository that is there; a
 # gh-fail-settings file fails the read. Any other call fails.
@@ -85,10 +88,22 @@ cat > "$SB/bin/gh" <<'STUB'
 { for a in "$@"; do printf '%s|' "$a"; done; printf '\n'; } >> "$STUB_DIR/gh-log"
 args=("$@")
 opt() { local i; for ((i = 0; i < ${#args[@]}; i++)); do [ "${args[i]}" = "$1" ] && printf '%s\n' "${args[i+1]}"; done; }
+asked='def asked: with_entries(select(.key | IN($fields | split(",")[])));'
 case "$1 $2" in
   "repo view") cat "$STUB_DIR/repo" 2>/dev/null ;;
+  "pr list")
+    [ -f "$STUB_DIR/gh-fail-pr-list" ] && { echo "gh: HTTP 502" >&2; exit 1; }
+    [ -f "$STUB_DIR/prs.json" ] || { echo '[]'; exit 0; }
+    jq -c --arg s "$(opt --state)" --arg h "$(opt --head)" --arg fields "$(opt --json)" \
+      "$asked"' map(select(($s == "all" or .state == "OPEN") and ($h == "" or .headRefName == $h)) | asked)' "$STUB_DIR/prs.json" ;;
+  "api user") echo maintainer ;;
+  "api repos/o/r/stacks"*)
+    [ -f "$STUB_DIR/gh-fail-stacks" ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    echo '[]' ;;
+  "api --method") printf '%s %s\n' "$4" "$(jq -c .)" >> "$STUB_DIR/stack-posts" ;;
   "pr view")
     case "$(opt --json)" in
+      number*|baseRefName*) jq -c --arg u "$3" --arg fields "$(opt --json)" "$asked"' .[] | select(.url == $u) | asked' "$STUB_DIR/prs.json" ;;
       url*)
         [ -f "$STUB_DIR/branch-pr" ] || exit 1
         jq -n --arg f "$(opt --json)" --arg u "$(cat "$STUB_DIR/branch-pr")" --rawfile t "$STUB_DIR/pr-title" \
@@ -1594,6 +1609,142 @@ done
 new_case
 chain --base
 ok "--base with no value exits 1 with usage" '[ "$RC" = 1 ] && [ "$(calls)" = 0 ] && grep -q "usage:.*--base <branch>" <<<"$OUTPUT"'
+
+echo "The stack setting builds on the author's open pull requests:"
+# open_pr <number> <head> <base> [jq overrides] — a pull request GitHub lists, open, ready and the
+# author's own unless overridden.
+open_pr() {
+  local f="$STUB_DIR/prs.json"
+  [ -f "$f" ] || echo '[]' > "$f"
+  jq --argjson n "$1" --arg h "$2" --arg b "$3" \
+    ". += [{number: \$n, url: \"https://github.com/o/r/pull/\\(\$n)\", state: \"OPEN\", headRefName: \$h, baseRefName: \$b,
+      isDraft: false, isCrossRepository: false, author: {login: \"maintainer\"}, closingIssuesReferences: [], body: \"Why.\"} + (${4:-{\}})]" \
+    "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+}
+# builds_on <base> — the build stage leaves the issue's branch, recording <base> and the commit of
+# it the branch was made from, with one commit of its own.
+builds_on() {
+  cat > "$STUB_DIR/act-1" <<ACT
+git update-ref refs/remotes/origin/$1 HEAD
+git checkout -q -b feature/13-c
+git config branch.feature/13-c.gafferBase $1
+git config branch.feature/13-c.gafferBaseCommit "\$(git rev-parse HEAD)"
+git commit -q --allow-empty -m "Refs #13: the new work"
+ACT
+}
+pr_lists() { grep -c '^pr|list|' "$STUB_DIR/gh-log" 2>/dev/null || true; }
+posts() { cat "$STUB_DIR/stack-posts" 2>/dev/null; }
+
+for bad in '"true"' '1' 'null' '{}'; do
+  new_case
+  settings "{\"stack\": $bad}"
+  chain 13
+  ok "stack: $bad is refused before anything runs" '[ "$RC" = 78 ] && [ "$(calls)" = 0 ] && grep -q "refused.*stack is not true or false" <<<"$OUTPUT"'
+  chain --dry-run 13
+  ok "… and by a dry run too" '[ "$RC" = 78 ]'
+done
+
+new_case
+all_ok
+settings '{"stack": false}'
+open_pr 22 feature/12-b main
+chain 13
+ok "stack: false chooses no base from the open pull requests" '[ "$RC" = 0 ] && prompt_is 1 "/gaffer:build 13" && [ "$(pr_lists)" = 0 ]'
+
+# SCENARIO: a hand run stacks on the open pull request
+new_case
+all_ok
+settings '{"stack": true}'
+open_pr 21 feature/11-a main
+open_pr 22 feature/12-b feature/11-a
+# The pull request raise-pr opens, a draft until pre-review marks it ready.
+open_pr 9 feature/13-c feature/12-b '{isDraft: true}'
+builds_on feature/12-b
+cat > "$STUB_DIR/act-4" <<'ACT'
+jq 'map(if .number == 9 then .isDraft = false else . end)' "$STUB_DIR/prs.json" > "$STUB_DIR/prs.tmp" && mv "$STUB_DIR/prs.tmp" "$STUB_DIR/prs.json"
+ACT
+chain 13
+ok "the build stage is given the top pull request's branch as its base" '[ "$RC" = 0 ] && [ "$(calls)" = 4 ] && prompt_is 1 "/gaffer:build 13 --base feature/12-b"'
+ok "the finished pull request is linked onto the stack below it" '[ "$(posts)" = "repos/o/r/stacks {\"pull_requests\":[21,22,9]}" ]'
+ok "and the run still ends on its pull request" '[ "$(last_line)" = "chain: done — https://github.com/o/r/pull/9" ]'
+
+new_case
+all_ok
+settings '{"stack": true}'
+chain 13
+ok "stack: true with no open pull request builds on main" '[ "$RC" = 0 ] && prompt_is 1 "/gaffer:build 13"'
+
+new_case
+all_ok
+settings '{"stack": true}'
+open_pr 22 feature/12-b main
+chain --base main 13
+ok "--base main overrides the setting" '[ "$RC" = 0 ] && prompt_is 1 "/gaffer:build 13" && [ "$(pr_lists)" = 0 ]'
+new_case
+all_ok
+settings '{"stack": true}'
+open_pr 22 feature/12-b main
+builds_on feature/11-a
+chain --base feature/11-a 13
+ok "--base <branch> overrides it too" '[ "$RC" = 0 ] && prompt_is 1 "/gaffer:build 13 --base feature/11-a"'
+
+new_case
+all_ok
+settings '{"stack": true}'
+touch "$STUB_DIR/gh-fail-pr-list"
+before="$(repo_state)"
+chain 13
+ok "open pull requests that cannot be read stop the run before any stage" '[ "$RC" != 0 ] && [ "$(calls)" = 0 ] && grep -q "refused.*open pull requests" <<<"$OUTPUT" && [ "$(repo_state)" = "$before" ]'
+chain --dry-run 13
+ok "… and a dry run says so" '[ "$RC" != 0 ] && grep -q "refused.*open pull requests" <<<"$OUTPUT"'
+
+new_case
+settings '{"stack": true}'
+open_pr 22 feature/12-b main
+chain --dry-run 13
+ok "the dry run shows the base the setting picks" '[ "$RC" = 0 ] && [ "$(calls)" = 0 ] && grep -qxF "  base: feature/12-b" <<<"$OUTPUT" && grep -qF "1. build: /gaffer:build 13 --base feature/12-b" <<<"$OUTPUT"'
+settings '{"stack": false}'
+chain --dry-run 13
+ok "… and main without it" 'grep -qxF "  base: main" <<<"$OUTPUT"'
+
+new_case
+all_ok
+open_pr 22 feature/12-b main '{state: "MERGED"}'
+open_pr 9 feature/13-c main '{isDraft: true}'
+builds_on feature/12-b
+chain --base feature/12-b 13
+ok "a base that merged during the run ends it with the rebase commands, the pull request last" '[ "$RC" = 0 ] && grep -qF "git rebase --onto origin/main" <<<"$OUTPUT" && [ "$(last_line)" = "chain: done — https://github.com/o/r/pull/9" ] && [ -z "$(posts)" ]'
+
+new_case
+all_ok
+open_pr 22 feature/12-b main
+open_pr 9 feature/13-c feature/12-b
+builds_on feature/12-b
+touch "$STUB_DIR/gh-fail-stacks"
+chain --base feature/12-b 13
+ok "a stack that cannot be linked is a warning, and the run still succeeds" '[ "$RC" = 0 ] && grep -q "^chain: warning.*not linked as a GitHub stack.*404" <<<"$OUTPUT" && [ "$(last_line)" = "chain: done — https://github.com/o/r/pull/9" ]'
+
+new_case
+all_ok
+open_pr 22 feature/12-b main
+open_pr 9 feature/13-c feature/12-b
+builds_on feature/12-b
+touch "$STUB_DIR/gh-fail-pr-list"
+chain --base feature/12-b 13
+ok "a base that cannot be settled is a warning, nothing is linked, and the run still succeeds" '[ "$RC" = 0 ] && grep -q "^chain: warning — settling .* failed" <<<"$OUTPUT" && [ -z "$(posts)" ] && [ "$(last_line)" = "chain: done — https://github.com/o/r/pull/9" ]'
+
+new_case
+reply 1 "$(failed 'suite red')"
+cat > "$STUB_DIR/act-1" <<'ACT'
+git checkout -q -b feature/11-a
+git commit -q --allow-empty -m "Refs #11: the parent's work"
+git checkout -q -b feature/12-b
+git config branch.feature/12-b.gafferBase feature/11-a
+git config branch.feature/12-b.gafferBaseCommit "$(git rev-parse HEAD)"
+git commit -q --allow-empty -m "Refs #12: the new work"
+ACT
+chain --base feature/11-a 12
+ok "a stopped run counts over the recorded commit, the base branch gone" '[ "$RC" = 1 ] && grep -qF "feature/12-b holds 1 commit(s) over feature/11-a" <<<"$OUTPUT" && ! grep -qE "the parent.s work" <<<"$OUTPUT"'
 
 echo ""
 echo "RESULT: $pass passed, $fail failed"

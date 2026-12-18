@@ -13,7 +13,10 @@
 # stage, its position and the reason.
 #
 # With --base <branch> the issue is built on that branch instead, and the pull request is stacked
-# on it; the run still starts from main.
+# on it; the run still starts from main. With "stack": true in the settings file and no --base,
+# the branch is the one stack.sh beside this file picks from the open pull requests. A pull
+# request so stacked is, once the last stage has succeeded, linked as a GitHub stack, or, where
+# its base has merged meanwhile, given the commands that rebase it.
 #
 # WHY. Typed by hand, the chain spends most of its wall-clock waiting for someone to read one
 # stage's report and start the next. The ordering is enforced here, outside the model, so no
@@ -31,7 +34,8 @@
 # one named issue. The chain itself never resets, cleans, stashes, checks out or pushes, and
 # writes no file in the repository; the branch and working tree are always exactly as the last
 # stage left them, unless a stalled stage left background work of its own still running (see the
-# time-limit note below). Its one write of its own is the record dispatch (see RECORDS).
+# time-limit note below). Its own writes are the record dispatch (see RECORDS) and, on a stacked
+# run, what stack.sh does to the finished pull request (above).
 #
 # RECORDS. Each stage's reply carries the tokens and API cost of its run, and the verify and
 # pre-review verdicts their findings counts. Where raise-pr's verdict named the pull request it
@@ -62,13 +66,14 @@
 # which names every stage there is and gives each both. The target repository may carry
 # .gaffer/chain.json (docs/chain.md), or `--settings <file>` names another; a row there is read
 # over the plugin's field by field, and a run with neither runs on the plugin's rows alone. Of the
-# repository's file the chain reads two keys: `stages` — rows for the stages a workflow starts sit
-# there too, for stage-flags.sh, and change nothing here — and `skip_permissions` (see
-# PERMISSIONS). It refuses a file that still names `pre_review`, the opt-in that made the
+# repository's file the chain reads three keys: `stages` — rows for the stages a workflow starts sit
+# there too, for stage-flags.sh, and change nothing here — `skip_permissions` (see PERMISSIONS)
+# and `stack` (above). It refuses a file that still names `pre_review`, the opt-in that made the
 # pre-review stage optional: every run now includes it, and a file that says otherwise is one whose
 # author expects something else.
-# THE ISSUE is named however the repository's tracker names it, and this script never reads the
-# reference: it is handed to the stages as typed. Reading it is an operation of the tracker skill
+# THE ISSUE is named however the repository's tracker names it, and is handed to the stages as
+# typed: this script never looks it up, and reads it only to keep the issue's own pull request
+# from being chosen as its base. Reading it is an operation of the tracker skill
 # (skills/tracker/SKILL.md, which every stage command loads), so the build stage's first read of
 # the issue is what stops a reference the tracker does not recognise, before anything changes.
 # Overrides: CHAIN_MODEL replaces every stage's model; the effort stays as configured.
@@ -109,10 +114,10 @@ CONFIG_EXIT=78
 usage() {
   echo "usage: chain.sh [--dry-run] [--skip-permissions] [--settings <file>] [--base <branch>] <issue>" >&2
   echo "  <issue>: one issue, as the repository's tracker names it; it is handed to the stages as typed" >&2
-  echo "  --base <branch>: build the issue on this branch, as origin holds it, instead of main" >&2
+  echo "  --base <branch>: build the issue on this branch, as origin holds it, instead of main or the branch the stack setting picks" >&2
   echo "  --dry-run: list the stages that would run, and run nothing" >&2
   echo "  --skip-permissions: run every stage with --dangerously-skip-permissions (see docs/chain.md)" >&2
-  echo "  --settings <file>: the settings file read over the plugin's for stage models, and for skip_permissions (default .gaffer/chain.json, if present)" >&2
+  echo "  --settings <file>: the settings file read over the plugin's for stage models, and for skip_permissions and stack (default .gaffer/chain.json, if present)" >&2
 }
 
 dry_run=0
@@ -167,8 +172,9 @@ done
 # The repository's file, when there is one. A file that cannot be read at all, or that names
 # `pre_review`, is refused before report mode, so a dry run refuses what a real run would. So is a
 # `skip_permissions` that is not true, false or null, which is read here so the dry run reports the
-# permissions a real run would use.
+# permissions a real run would use, and a `stack` that is neither true nor false.
 REPO_STAGES='{}'
+STACK=false
 settings_shown="$PLUGIN_SETTINGS"
 if [ -n "$settings_file" ]; then
   settings_shown="$settings_file, over $PLUGIN_SETTINGS"
@@ -181,6 +187,8 @@ if [ -n "$settings_file" ]; then
   file_skip=$(jq -r 'if .skip_permissions == null then false elif (.skip_permissions | type) == "boolean" then .skip_permissions else error("x") end' "$settings_file" 2>/dev/null) \
     || config_refused "in $settings_file, skip_permissions is not true or false"
   [ "$file_skip" != true ] || skip_permissions=1
+  STACK=$(jq -r 'if has("stack") | not then false elif (.stack | type) == "boolean" then .stack else error("x") end' "$settings_file" 2>/dev/null) \
+    || config_refused "in $settings_file, stack is not true or false"
   REPO_STAGES=$(jq -e 'if .stages == null then {} elif (.stages | type) == "object" then .stages else error("x") end' "$settings_file" 2>/dev/null) \
     || config_refused "in $settings_file, \"stages\" is not an object"
   unknown=$(jq -r --argjson p "$PLUGIN_STAGES" 'keys - ($p | keys) | .[]' <<<"$REPO_STAGES" | paste -sd' ')
@@ -214,20 +222,32 @@ RAISE_PR_MODEL_EFFORT=$(stage_model_effort raise-pr) || exit "$CONFIG_EXIT"
 PRE_REVIEW_MODEL_EFFORT=$(stage_model_effort pre-review) || exit "$CONFIG_EXIT"
 
 STAGE_COUNT=4
-# Only the build stage is told the base: it records it on the branch it creates, and the later
-# stages read it from there.
-BUILD_PROMPT="/gaffer:build $issue"
-if [ -n "$base" ] && [ "$base" != main ]; then BUILD_PROMPT="$BUILD_PROMPT --base $base"; fi
+# choose_base — with the stack setting on and no --base, settle $base from the open pull
+# requests, and never by guess; then write the build stage's prompt. Only the build stage is told
+# the base: it records it on the branch it creates, and the later stages read it from there.
+choose_base() {
+  if [ -z "$base" ] && [ "$STACK" = true ]; then
+    base=$(bash "$CHAIN_DIR/stack.sh" pick "$issue" </dev/null) || {
+      echo "chain: refused — the open pull requests could not be read, so no base was chosen; no stage was started."
+      exit 1
+    }
+  fi
+  BUILD_PROMPT="/gaffer:build $issue"
+  if [ -n "$base" ] && [ "$base" != main ]; then BUILD_PROMPT="$BUILD_PROMPT --base $base"; fi
+}
 RAISE_PR_PROMPT="/gaffer:raise-pr --draft $issue"
 
-# Report mode reaches no git or claude command, so it cannot change anything.
+# Report mode reaches no claude command and writes nothing. It reaches git and gh only where the
+# stack setting has a base to read.
 if [ "$dry_run" = 1 ]; then
+  choose_base
   echo "chain: dry run for issue $issue — nothing will be run"
   shown() { local m e; read -r m e <<<"$1"; echo "($m, $e)"; }
   echo "  1. build: $BUILD_PROMPT $(shown "$BUILD_MODEL_EFFORT")"
   echo "  2. verify: /gaffer:verify $(shown "$VERIFY_MODEL_EFFORT")"
   echo "  3. raise-pr: $RAISE_PR_PROMPT $(shown "$RAISE_PR_MODEL_EFFORT")"
   echo "  4. pre-review: /gaffer:pre-review $(shown "$PRE_REVIEW_MODEL_EFFORT")"
+  echo "  base: ${base:-main}"
   echo "  plugin: $PLUGIN_ROOT"
   echo "  settings: $settings_shown"
   if [ "$skip_permissions" = 1 ]; then echo "  permissions: skipped"; else echo "  permissions: the repository's rules"; fi
@@ -417,13 +437,14 @@ usage_limit_reason() {
 }
 
 # branch_state — what a stopping run leaves behind: the commits the current branch holds over
-# its base (branch.<branch>.gafferBase; off main, else --base; else main), and whether the tree is dirty.
-# A base other than main is read as origin's copy was last fetched: the local one may lag it.
+# its base (branch.<branch>.gafferBase; off main, else the run's base; else main), and whether the tree is dirty.
+# A base other than main is read at the commit the branch was built on (gafferBaseCommit) while
+# the branch holds it, and otherwise as origin's copy was last fetched: the local one may lag it.
 # Read-only, like everything else the chain does to the repository. Printed *before* fail()'s
 # closing lines, not after, so the two closing lines stay the last thing in the output:
 # chain.tests.sh reads them from the tail, and so does a person.
 branch_state() {
-  local branch over ref commits status
+  local branch over ref built_on commits status
   if ! branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null) || [ -z "$branch" ]; then
     echo "chain: the branch state could not be read; git did not name a branch."
   else
@@ -431,7 +452,11 @@ branch_state() {
     [ "$branch" = main ] || over=${over:-$base}
     over=${over:-main}
     ref=$over
-    [ "$over" = main ] || ref="refs/remotes/origin/$over"
+    if [ "$over" != main ]; then
+      ref="refs/remotes/origin/$over"
+      built_on=$(git config --get "branch.$branch.gafferBaseCommit" 2>/dev/null)
+      if [ -n "$built_on" ] && git merge-base --is-ancestor "$built_on" HEAD 2>/dev/null; then ref=$built_on; fi
+    fi
     if ! commits=$(git log "$ref..HEAD" --oneline 2>/dev/null); then
       echo "chain: the commits $branch holds over $over could not be read."
     elif [ -z "$commits" ]; then
@@ -735,6 +760,22 @@ report_records() {
   STAGE_ROW=()
 }
 
+# finish_stack <url> — the last word on a pull request stacked on $base, once every stage has
+# succeeded. A base that merged during the run leaves it needing a rebase; otherwise it is linked
+# onto the stack below it, last, so that no draft is linked. Neither changes the run's outcome.
+finish_stack() {
+  local note
+  if ! note=$(bash "$CHAIN_DIR/stack.sh" settle "$1" </dev/null); then
+    echo "chain: warning — settling $1 against $base failed, as above, so it was not linked as a GitHub stack; check its target and description."
+  elif [ -n "$note" ]; then
+    printf '%s\n' "$note"
+  elif note=$(bash "$CHAIN_DIR/stack.sh" link "$1" 2>&1 </dev/null); then
+    [ -z "$note" ] || printf '%s\n' "$note"
+  else
+    echo "chain: warning — $1 was not linked as a GitHub stack, so merging the pull request below it will not rebase it: $(tr -s '[:space:]' ' ' <<<"$note")"
+  fi
+}
+
 # Only the starting point is checked here: /gaffer:build checks the fetch, unpushed commits and the
 # issue itself. git's own exit code is tested, so an unreadable repository says so rather than
 # passing the clean-tree test on empty output and refusing on a blank branch name.
@@ -758,6 +799,8 @@ fi
 COST_DIR=$(mktemp -d) || { echo "chain: refused — mktemp failed; no stage was started."; exit 1; }
 trap 'rm -rf "$COST_DIR"' EXIT
 
+choose_base
+
 run_stage 1 build "$BUILD_PROMPT" ready "$BUILD_LIMIT" "$BUILD_MODEL_EFFORT"
 # A later stage reads an unrecorded base as main, and would open the pull request against it.
 if [ -n "$base" ] && [ "$base" != main ]; then
@@ -779,6 +822,7 @@ if [ "$STAGE_PAYLOAD" != "$raised_pr" ]; then
   fail 4 pre-review "the pre-review verdict names $STAGE_PAYLOAD, not the pull request raise-pr opened ($raised_pr)"
 fi
 
+if [ -n "$base" ] && [ "$base" != main ]; then finish_stack "$raised_pr"; fi
 report_records
 # The payload the last stage's verdict was accepted on, so the URL reported is demonstrably the
 # one this script just checked against the pull request shape.

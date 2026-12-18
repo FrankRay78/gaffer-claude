@@ -2,6 +2,10 @@
 #
 # chain-next.sh — build the next ready issue to a pull request, from a timer, unattended.
 #
+# With "stack": true in the settings file, the issue is built on the branch stack.sh, beside this
+# file, picks from the open pull requests of the account gh is signed in as, and a blocking issue
+# whose pull request is that branch's, or below it, counts as met.
+#
 # Each firing reads one settings file (docs/chain.md), as origin's main holds it where the file
 # sits in the clone, picks the lowest-numbered eligible issue of the repository the settings
 # name — open, carrying the ready label, not the parked label, with no open pull request linked
@@ -61,6 +65,8 @@ CHAIN_CONFIG_EXIT=78
 
 say() { echo "chain-next: $*"; }
 die() { echo "chain-next: $*" >&2; exit 1; }
+# shellcheck source=stack.sh
+source "$CHAIN_DIR/stack.sh" || die "refused — $CHAIN_DIR/stack.sh could not be loaded; nothing was run."
 
 # expand_home <path> — a leading `~/` as the current user's home, so a committed settings file can
 # name a path without naming the machine's user.
@@ -108,7 +114,7 @@ read_settings() {
     || die "refused — the settings file $f is not a JSON object; nothing was run."
   ! jq -e 'has("pre_review")' <<<"$s" >/dev/null \
     || die "refused — $f names pre_review, a setting that no longer exists: every chain run includes the pre-review, so remove the key. Nothing was run."
-  unknown=$(jq -r 'keys - ["clone", "writers", "labels", "stages", "skip_permissions", "state_dir", "stats"] | .[]' <<<"$s" | paste -sd' ')
+  unknown=$(jq -r 'keys - ["clone", "writers", "labels", "stages", "skip_permissions", "stack", "state_dir", "stats"] | .[]' <<<"$s" | paste -sd' ')
   [ -z "$unknown" ] || die "refused — $f names a setting this runner does not know: $unknown. Nothing was run."
   # stats (docs/chain.md → The settings file) is for shipping records, which the runner never
   # does; its shape is checked here all the same, as every key's is.
@@ -160,21 +166,44 @@ read_settings() {
   # is refused before anything is selected.
   jq -e '.skip_permissions == null or (.skip_permissions | type) == "boolean"' <<<"$s" >/dev/null 2>&1 \
     || die "refused — in $f, skip_permissions is not true or false; nothing was run."
+  STACK=$(jq -r 'if has("stack") | not then false elif (.stack | type) == "boolean" then .stack else error("x") end' <<<"$s" 2>/dev/null) \
+    || die "refused — in $f, stack is not true or false; nothing was run."
   STATE=$(jq -r --arg d "${XDG_STATE_HOME:-$HOME/.local/state}/gaffer-chain/$(basename "$CLONE")" \
       'if .state_dir == null then $d elif (.state_dir | type) == "string" and (.state_dir | length) > 0 then .state_dir else error("x") end' <<<"$s" 2>/dev/null) \
     || die "refused — in $f, state_dir is not a non-empty string; nothing was run."
   STATE=$(expand_home "$STATE")
 }
 
-# select_issue — print the number of the lowest-numbered eligible issue, or nothing. Fails closed:
+# read_runner — the account gh is signed in as, into $runner as "User:<login>". `gh api user`
+# needs a user's token: an app or Actions token is refused, and so is the firing.
+read_runner() {
+  runner=$(gh api user --jq .login) && [ -n "$runner" ] \
+    || die "refused — could not read which account gh is signed in as; nothing selected."
+  runner="User:$runner"
+}
+
+# select_issue — print the number of the lowest-numbered eligible issue, or nothing; with the
+# stack setting on, followed by the branch it would be built on. Fails closed:
 # any GitHub query that fails or returns something unreadable ends the firing with an error
 # rather than guessing, because a guess in either direction builds the wrong thing or nothing.
 select_issue() {
-  local issues prs raised candidates n blockers open writers why runner=
+  local issues prs raised candidates n blockers open writers why runner= repo= top= met='[]'
   issues=$(gh issue list --state open --label "$READY_LABEL" --json number,labels --limit 1000) \
     || die "refused — could not list $READY_LABEL issues; nothing selected."
-  prs=$(gh pr list --state open --json number,headRefName,closingIssuesReferences --limit 1000) \
-    || die "refused — could not list open pull requests; nothing selected."
+  if [ "$STACK" = true ]; then
+    read_runner
+    # The repository gh resolves the clone to, which check_repo holds to be origin's.
+    repo=$(gh repo view --json nameWithOwner -q .nameWithOwner) && [ -n "$repo" ] \
+      || die "refused — gh could not say which repository this is; nothing selected."
+    prs=$(stack_open_prs "$repo") || die "refused — could not list open pull requests; nothing selected."
+    # An issue with a pull request of its own is never selected, so none is passed over here.
+    top=$(stack_top "$prs" "${runner#User:}" "" "$repo") && met=$(stack_issues "$prs" "$top" "$repo") \
+      || die "refused — the open pull request list was unreadable; nothing selected."
+    top=${top:-main}
+  else
+    prs=$(gh pr list --state open --json number,headRefName,closingIssuesReferences --limit 1000) \
+      || die "refused — could not list open pull requests; nothing selected."
+  fi
   # An issue is already raised when an open pull request closes it, or — the fallback for a
   # pull request opened without the closing keyword — when its branch is feature/<N>-…, the name
   # /gaffer:build gives it.
@@ -188,17 +217,15 @@ select_issue() {
   for n in $candidates; do
     blockers=$(gh api --paginate "repos/{owner}/{repo}/issues/$n/dependencies/blocked_by") \
       || die "refused — could not read what blocks #$n; nothing selected."
-    open=$(jq -s '[.[][] | select(.state == "open")] | length' <<<"$blockers") \
+    # A blocker counts as met where it is this repository's and its pull request is in the stack.
+    open=$(jq -s --argjson met "$met" --arg repo "$repo" '[.[][] | select(.state == "open")
+        | select((((.repository_url // "") | ascii_downcase | endswith("/repos/\($repo | ascii_downcase)"))
+            and (.number as $b | $met | index($b) != null)) | not)] | length' <<<"$blockers") \
       || die "refused — the blocker list for #$n was unreadable; nothing selected."
     [ "$open" = 0 ] || continue
     # The runner's own account, read once: its park comments do not count against the issue.
     # Only its comments are exempt; an issue it raised, edited, retitled or labelled still counts.
-    # `gh api user` needs a user's token: an app or Actions token is refused, and so is the firing.
-    if [ -z "$runner" ]; then
-      runner=$(gh api user --jq .login) && [ -n "$runner" ] \
-        || die "refused — could not read which account gh is signed in as; nothing selected."
-      runner="User:$runner"
-    fi
+    [ -n "$runner" ] || read_runner
     # Who has written on the issue, as type and login: who raised it, edited its body, changed its
     # title, last added the ready label, or commented. The type matters because GraphQL names a
     # bot by a login an unrelated person can also hold. Deleted comments count: GitHub records
@@ -232,7 +259,7 @@ select_issue() {
       say "skipped #$n — $why" >&2
       continue
     fi
-    echo "$n"; return 0
+    echo "$n${top:+ $top}"; return 0
   done
 }
 
@@ -280,7 +307,7 @@ check_plugin() {
 }
 
 # check_repo — gh, asked with no repository named, must choose the one the tracker skill sends every
-# issue call to: origin's, under its current name. The runner's own gh calls name no repository, so
+# issue call to: origin's, under its current name. The runner's issue calls name no repository, so
 # gh chooses; in a fork clone it chooses upstream (gh repo set-default, or an `upstream` remote), and
 # the runner would select and park upstream's #N while the chain builds origin's. Origin's name is
 # looked up rather than read from its URL, which still works after a rename or transfer but names
@@ -385,7 +412,7 @@ park() {
 }
 
 main() {
-  local dry_run=0 settings n log rc kept attempts top git_dir common_dir
+  local dry_run=0 settings selected n base log rc kept attempts top git_dir common_dir
   local -a chain_flags
   if [ "${1:-}" = --dry-run ]; then dry_run=1; shift; fi
   if [ $# -ne 1 ]; then usage; exit 1; fi
@@ -418,8 +445,9 @@ main() {
   check_repo
 
   if [ "$dry_run" = 1 ]; then
-    n=$(select_issue) || exit 1
-    if [ -n "$n" ]; then say "would build #$n"; else say "nothing eligible — the next firing would do nothing"; fi
+    selected=$(select_issue) || exit 1
+    read -r n base <<<"$selected"
+    if [ -n "$n" ]; then say "would build #$n on ${base:-main}"; else say "nothing eligible — the next firing would do nothing"; fi
     exit 0
   fi
 
@@ -430,11 +458,12 @@ main() {
   exec 9>>"$STATE/lock" || die "could not open the lock $STATE/lock."
   if ! flock -n 9; then say "a run is already in progress; nothing started."; exit 0; fi
 
-  n=$(select_issue) || exit 1
+  selected=$(select_issue) || exit 1
+  read -r n base <<<"$selected"
   if [ -z "$n" ]; then say "nothing eligible."; exit 0; fi
 
   STAMP=$(date -u +%Y%m%dT%H%M%SZ)
-  say "building #$n in $CLONE"
+  say "building #$n in $CLONE${base:+ on $base}"
   say "gaffer at $(git -C "$PLUGIN_ROOT" rev-parse --short HEAD) in $PLUGIN_ROOT"
   reset_clone
   attempts=$(keep_attempts "$n") || die "could not set aside an earlier attempt at #$n; nothing was run."
@@ -442,6 +471,8 @@ main() {
   log=$(free_name "$STATE/logs/$n-$STAMP" log_exists).log
   # The chain reads skip_permissions from the settings file itself.
   chain_flags=(--settings "$settings")
+  # The base the blockers were judged against, main included, so the chain picks no other.
+  [ -z "$base" ] || chain_flags+=(--base "$base")
   # Started from the freshly reset main. Its stdin is /dev/null and its descriptor 9 is closed, so
   # no stage can hold the lock after the firing ends.
   bash "$CHAIN_DIR/chain.sh" "${chain_flags[@]}" "$n" </dev/null 9>&- 2>&1 | tee "$log"

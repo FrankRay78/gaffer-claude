@@ -65,7 +65,7 @@ A section under any other heading is read too, and applied where its text says. 
 
    - **The no-added-complexity test.** A mechanical note's fix adds no complexity likely to cause further findings: no new branch, guard, helper, option or test case added just to satisfy the note. A mechanical note whose fix would fail it is **Left**. This is not re-rating the note: it stays mechanical, and the report names it as left for this reason.
    - **Fix it** — fix it in the working tree with the smallest change that removes the defect: correct the one fact, change the lines that misbehave, add the missing test where the finding is that a test is missing. Hold every comment the fix adds or changes to the comment rule (`CONVENTIONS.md` → *Code quality*): say what is true at no greater length than that needs, or delete the comment where a competent reader would not miss it, and carry reasoning a comment would argue into the step 3 commit message body. Do not restructure around it; anything larger belongs in an issue of its own. Findings and notes were both verified by the review, so do not re-judge either, and do not re-rate a finding down or a mechanical note up to Minor. Mechanical notes are fixed alongside the findings, in step 3's one fix commit, never in a commit of their own. If one that must be fixed genuinely cannot be, STOP, naming it, and say that the edits already in the tree are uncommitted and unverified and that discarding them is the recovery.
-   - **A finding or mechanical note about the pull request body** — missing evidence, an unstated breaking change, a body that disagrees with the diff — is fixed in the body, not the code: write the corrected body in full and hold it for step 4. Correct what the finding or note names and nothing else, and leave no trace of this review in it.
+   - **A finding or mechanical note about the pull request body** — missing evidence, an unstated breaking change, a body that disagrees with the diff — is fixed in the body, not the code: write the corrected body in full and hold it for step 4. Correct what the finding or note names and nothing else, keep any block between `<!-- gaffer-rebase -->` and `<!-- /gaffer-rebase -->` as it is, and leave no trace of this review in it.
    - **Left** — not fixed and not carried anywhere: a Minor note needs the author's judgement, and a Pre-existing item is work the branch did not cause, so fixing it would fold an unrelated mission into the branch. Name each in the report.
 
    If a subagent this step starts errors, STOP.
@@ -80,13 +80,15 @@ A section under any other heading is read too, and applied where its text says. 
 
 4. **Correct the body**, where step 2 held a corrected body. Write it to `pre-review-body.md` in the scratch directory (`CONVENTIONS.md` → *Scratch files*) with the native `Write` tool, never a shell heredoc, and run `gh pr edit <number> --repo <R> --body-file <scratch file>`. A failure ⇒ STOP; say what was pushed.
 
-5. **Mark it ready**, only if step 0 found a draft: `gh pr ready <number> --repo <R>`. A failure ⇒ STOP, saying the fix is pushed and the pull request is still a draft. A pull request that was already ready is left alone.
+5. **Settle the base, then mark it ready.** Where the branch is stacked — `git config --get "branch.<branch>.gafferBase"` names a branch other than `main` — first run `bash "${CLAUDE_PLUGIN_ROOT}/chain/stack.sh" settle <url>`. Where the base's pull request has merged, it puts the commands that rebase the branch onto `main` into the description and prints them: give them in the final report as printed, and **do not mark the pull request ready**, since its diff on GitHub holds the base's commits too until the branch is rebased. That is not a failure. A failure of the command ⇒ STOP; say what was pushed. It prints nothing where the base has not merged.
+
+   Otherwise mark it ready, only if step 0 found a draft: `gh pr ready <number> --repo <R>`. A failure ⇒ STOP, saying the fix is pushed and the pull request is still a draft. A pull request that was already ready is left alone.
 
 ## Final report
 
 Report, in this order:
 
-- The pull request, and whether it was a draft and is now ready.
+- The pull request, and whether it was a draft and is now ready. Where step 5 left it a draft because its base has merged, say so, with the commands it printed.
 - What the review found: the counts of findings by severity, of Minor notes and of mechanical notes, and the risk tier and human-review level it gave.
 - What was fixed: each finding and mechanical note fixed, by `file:line` and claim; the fix commit, and the suite's result against it: green, or carried on past as the next bullet records; and whether the body was corrected. Or that there was nothing to fix and no commit was added.
 - For any suite run that was not green, stop or carry-on, what *When a suite run is not green* says the report must: each failing test, its count, and whether the branch or the fix touched it or the link was not determined. This report is the only place a failure carried on past is recorded — not the pull request body, a comment, a review or the commit message.
@@ -95,7 +97,7 @@ Report, in this order:
 
 **Close the report with the verdict as its last line** — one JSON object on one line, at column 1, nothing else on that line and nothing after it. Exactly one of:
 
-- `{"schema": 1, "outcome": "pre-reviewed", "pr": "<url>", "findings": {"critical": <n>, "major": <n>, "minor": <n>, "mechanical": <n>, "fixed": <n>, "left": <n>, "items": [<entries>]}}` — the review ran, every item the table says to fix is fixed and pushed over a green suite or one step 3 carried on past, and the pull request is ready for review.
+- `{"schema": 1, "outcome": "pre-reviewed", "pr": "<url>", "findings": {"critical": <n>, "major": <n>, "minor": <n>, "mechanical": <n>, "fixed": <n>, "left": <n>, "items": [<entries>]}}` — the review ran, every item the table says to fix is fixed and pushed over a green suite or one step 3 carried on past, and the pull request is ready for review, or left a draft because its base has merged (step 5).
 - `{"schema": 1, "outcome": "failed", "reason": "<short reason>"}` — on any failure.
 
 `findings` may also carry `items`, the review's entries ([`docs/chain.md`](../docs/chain.md) → *What a finding entry holds*), which the run's own record keeps and derives its counts from. Give one for every entry on the review's own findings line, except any about the pull request's title, with the `outcome` this command settled: `fixed` for each item step 2 fixed, in the code or the body; otherwise `left`, with the reason `out-of-scope` for a Pre-existing item, `deferred` for a Minor note and `not-worth-fixing` for a mechanical note that failed the no-added-complexity test, and the outcome `no-change-needed` for a mechanical note whose claim did not hold. A candidate the review rejected or dropped unverified keeps the verdict and outcome the review gave it. The entries carry no `n`, and are given from the same decisions as the counts.
@@ -104,4 +106,4 @@ Report, in this order:
 
 The schema is [`docs/verdict-schema.md`](../docs/verdict-schema.md) in the plugin (`${CLAUDE_PLUGIN_ROOT}/docs/verdict-schema.md`). Whatever drives the chain reads only what ends the report: nothing may follow the verdict; the `pr` URL must be bare, not an autolink or a markdown link; and nothing else may share the line. A code fence around the verdict is tolerated, a sentence after the fence is not.
 
-Never report `pre-reviewed` over a red suite — save a failure step 3 carried on past, which the report names — an unfixed item the table says to fix, an unpushed commit, or a pull request still a draft.
+Never report `pre-reviewed` over a red suite — save a failure step 3 carried on past, which the report names — an unfixed item the table says to fix, an unpushed commit, or a pull request still a draft — save one step 5 leaves a draft because its base has merged.
