@@ -20,9 +20,9 @@ It checks its starting point first: nothing uncommitted but the setup files `/ga
 
 Install the tool; for `gh`, `gh auth login` in the account the remote accepts. A scheduled job starts with a minimal `PATH`, so name where each tool lives.
 
-## A read was denied outside the working directory
+## `defaults unreadable: <full path>`
 
-A headless run denied the read of the plugin's defaults. Pass `--add-dir <plugin directory>`, or run interactively and accept the prompt ([`unattended.md`](unattended.md)).
+The command could not read one of the plugin's `defaults/` files, the one the message names, and stopped; `review-pr` and `review-followup` posted nothing. In a headless run that is usually a read denied outside the working directory. `chain.sh` passes the plugin checkout's directory to every stage with `--add-dir`, so this comes from a command run outside the chain: allow the plugin's directory under `permissions.additionalDirectories` in `~/.claude/settings.json`, pass it with `--add-dir`, or bypass permissions. Interactively, accept the prompt ([`unattended.md`](unattended.md)).
 
 ## The hook refused a `chmod`
 

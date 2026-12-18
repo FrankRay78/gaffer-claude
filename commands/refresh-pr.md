@@ -32,6 +32,8 @@ The steps in this file are generic. The conventions they run on live in two file
 
 A section under any other heading is read too, and applied where its text says. Where neither file has a heading, the step concerned runs on its generic rule alone, and the final report names each heading found in neither. Where the repository supplies no build-and-test command, STOP rather than invent one, with the reason `conventions missing: Build, test and format`. Where `CONVENTIONS.md` is itself one of the conflicted files, read the repository's sections from `main`'s copy, `git show MERGE_HEAD:CONVENTIONS.md`.
 
+**A plugin defaults file that cannot be read is a STOP, never a heading it lacks.** Where the plugin's `${CLAUDE_PLUGIN_ROOT}/defaults/CONVENTIONS.md` cannot be read — the read is refused, the file is not there, or it fails any other way — run no step, and end on the failure verdict with the reason `defaults unreadable: <full path>`, `<full path>` being that file's path in full. Nothing stands in for it: not the repository's file alone, a copy found elsewhere, or what you remember of it.
+
 ## Steps
 
 **Every STOP below ends its report with the failure verdict, and nothing after it.** Where a step names the reason, report it verbatim; where it does not, write a short reason of your own naming the file or the failing step. The reason is quoted in a comment on the pull request, so make it one line a maintainer can act on. Leave the merge as it is when you stop: never `git merge --abort`, reset or clean.
