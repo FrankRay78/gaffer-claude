@@ -88,6 +88,10 @@ gh pr list --repo <R> --state open --json number,url,headRefName,body --limit 10
 
 `body-set <ref> <file>` calls `editJiraIssue` with `fields` `{"description": "<the file's text>"}`.
 
+### title-set
+
+`title-set <ref> <title>` sets the issue's title, and yields the title it replaced. Read it first with `getJiraIssue` (`fields` `summary`), then call `editJiraIssue` with `fields` `{"summary": "<title>"}`. A title over 255 characters fails before the call.
+
 ### state-add
 
 `state-add <ref> <state>` adds the state's label. `editJiraIssue` replaces the whole label set, so read the labels with `getJiraIssue` (`fields` `labels`), add the label if it is missing, and write the full list back as `fields` `{"labels": [...]}`. A label already there is no error.
