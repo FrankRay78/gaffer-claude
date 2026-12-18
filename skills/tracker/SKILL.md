@@ -98,6 +98,17 @@ jq -n --rawfile b <file> '{body: $b}' > <file>.json
 gh api --method PATCH repos/<R>/issues/<N> --input <file>.json --jq .html_url
 ```
 
+### title-set
+
+`title-set <ref> <title>` sets the issue's title, and yields the title it replaced, which the first call reads:
+
+```bash
+gh issue view <N> --repo <R> --json title --jq .title
+gh issue edit <N> --repo <R> --title "<title>"
+```
+
+Inside those double quotes, put a `\` before each `"`, `` ` ``, `$` and `\`, so the shell passes the title unchanged.
+
 ### state-add
 
 `state-add <ref> <state>` adds the state's label. A label the issue already has is no error.

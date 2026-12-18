@@ -144,13 +144,13 @@ When no gap is open, go to step 5.
 
 Spawn one clean-context `general-purpose` subagent with this prompt, placeholders filled:
 
-> Apply the command file `<absolute path of ${CLAUDE_PLUGIN_ROOT}>/commands/confirmissue.md` as written, with `$ARGUMENTS` set to `<ref>`, the issue reference from step 1, or from step 2's `create`. Where it says `${CLAUDE_PLUGIN_ROOT}`, read `<absolute path of ${CLAUDE_PLUGIN_ROOT}>`. You are running in the repository at `<working directory>`. Report as the file's *Output to the user* says, and where it stops, name the step and each gap or passage concerned.
+> Apply the command file `<absolute path of ${CLAUDE_PLUGIN_ROOT}>/commands/confirmissue.md` as written, with `$ARGUMENTS` set to `<ref>`, the issue reference from step 1, or from step 2's `create`. Where it says `${CLAUDE_PLUGIN_ROOT}`, read `<absolute path of ${CLAUDE_PLUGIN_ROOT}>`. You are running in the repository at `<working directory>`. Report as the file's *Output to the user* says, and where it stops, name the step and each gap or item concerned.
 
 Act on its report:
 
 - **It stopped on an empty or hedging answer** (its step 2) → go back to step 4 for the gaps it names. The answer was checked before it was written, so this means the comment changed on the issue, or the list did.
-- **It stopped on a contradiction it could not resolve** (its step 4) → put each passage it names to the user beside the decision that contradicts it. Settle with the user what the passage should say instead, then either sharpen that gap's answer so it determines the replacement — rewritten and written back through step 4's points 3 and 4 — or leave the user to edit the issue body by hand. Then run this step again.
-- **It stopped because the body patch failed** (its step 5) → stop, and pass on its report. The answers are still on the comment, so a later `/gaffer:graft #N` picks up here.
+- **It stopped because the decisions do not determine a change** (its step 4) → put each item it names — the title, a criterion or a passage — to the user beside the decision concerned. Settle with the user what it should say, then either sharpen that gap's answer so it determines the wording — rewritten and written back through step 4's points 3 and 4 — or leave the user to edit the issue by hand. Then run this step again.
+- **It stopped because the title or body could not be changed** (its step 5) → stop, and pass on its report. The answers are still on the comment, so a later `/gaffer:graft #N` picks up here.
 - **It finished** → go to step 6. A state or deletion it reports as failed is handled there.
 
 ### 6. Check it is queued
@@ -175,7 +175,7 @@ Keep the closing report short; the issue is the record, so do not restate it:
 
 - the issue URL and title
 - the decisions settled, as counts — accepted, accepted with a rider, redirected, out of scope
-- each body passage `/gaffer:confirmissue` rewrote to agree with a decision, named by the heading or criterion it sits under, with a request to check them on the issue — or that none were rewritten
+- every change `/gaffer:confirmissue` reports to the title and body — the title, old and new; each passage rewritten or removed and each criterion added or tightened, named by the heading or criterion it sits under; each scenario label change, old and new — with a request to check them on the issue, or that it made none
 - whether it is done: `ready` set, `needs-answers` gone and the review comment deleted, or which failed and what to run
 - any concern noted in step 4 that belongs in its own issue
 
