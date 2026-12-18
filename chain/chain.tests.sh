@@ -239,6 +239,8 @@ ok "exactly four stages started" '[ "$(calls)" = 4 ]'
 ok "stages in order: build, verify, raise-pr as a draft, pre-review, as the plugin's commands" 'prompt_is 1 "/gaffer:build 270" && prompt_is 2 "/gaffer:verify" && prompt_is 3 "/gaffer:raise-pr --draft 270" && prompt_is 4 "/gaffer:pre-review"'
 ok "no stage runs an in-repo command" '! grep -qE -- "-p\|/(build|verify|raise-pr|pre-review)" "$STUB_DIR/log"'
 ok "every stage loads the plugin from the chain's own checkout" '[ "$(grep -cF -- "--plugin-dir|$PLUGIN_ROOT|" "$STUB_DIR/log" 2>/dev/null)" = 4 ]'
+# Followed by an option: --add-dir takes several values, so a bare word after it would be read as one.
+ok "every stage can read the plugin's own checkout, under the repository's permission rules" '[ "$(grep -cF -- "--add-dir|$PLUGIN_ROOT|--" "$STUB_DIR/log" 2>/dev/null)" = 4 ]'
 # Eight lines, because each stage prints both a "— starting" and an "— ok" line. The negative
 # half is what a stray `[n/5]` left in a message would fail on.
 ok "every stage counts itself out of four" '[ "$(grep -c "chain: \\[[0-9]*/4\\]" <<<"$OUTPUT")" = 8 ] && ! grep -q "chain: \\[[0-9]*/5\\]" <<<"$OUTPUT"'
@@ -453,6 +455,7 @@ cp "$PLUGIN_ROOT/defaults/chain.json" "$SPACED/defaults/chain.json"
 cp "$PLUGIN_ROOT/.claude-plugin/plugin.json" "$SPACED/.claude-plugin/plugin.json"
 CHAIN="$SPACED/chain/chain.sh" chain 270
 ok "a plugin checkout whose path holds whitespace runs like any other, its path one argument" '[ "$RC" = 0 ] && [ "$(grep -cF -- "--plugin-dir|$SPACED|" "$STUB_DIR/log" 2>/dev/null)" = 4 ]'
+ok "… to read as well as to load" '[ "$(grep -cF -- "--add-dir|$SPACED|" "$STUB_DIR/log" 2>/dev/null)" = 4 ]'
 
 echo "The chain passes no permission rule of its own:"
 new_case
