@@ -161,7 +161,9 @@ read_settings() {
     || die "refused — in $f, labels.parked is not a non-empty string; nothing was run."
   unknown=$(jq -r 'if (.labels | type) == "object" then (.labels | keys - ["ready", "parked"] | .[]) else empty end' <<<"$s" | paste -sd' ')
   [ -z "$unknown" ] || die "refused — in $f, labels names a label this runner does not know: $unknown. Nothing was run."
-  [ "${READY_LABEL,,}" != "${PARKED_LABEL,,}" ] || die "refused — in $f, the ready and parked labels are the same label; nothing was run."
+  # Label names compare without regard to case, as GitHub's do; in jq, since bash 3.2 has no ${x,,}.
+  jq -en --arg r "$READY_LABEL" --arg p "$PARKED_LABEL" '($r | ascii_downcase) != ($p | ascii_downcase)' >/dev/null \
+    || die "refused — in $f, the ready and parked labels are the same label; nothing was run."
   # The chain reads skip_permissions from this same file; it is checked here too, so a bad value
   # is refused before anything is selected.
   jq -e '.skip_permissions == null or (.skip_permissions | type) == "boolean"' <<<"$s" >/dev/null 2>&1 \
