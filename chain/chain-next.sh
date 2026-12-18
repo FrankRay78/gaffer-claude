@@ -161,7 +161,7 @@ read_settings() {
     || die "refused — in $f, labels.parked is not a non-empty string; nothing was run."
   unknown=$(jq -r 'if (.labels | type) == "object" then (.labels | keys - ["ready", "parked"] | .[]) else empty end' <<<"$s" | paste -sd' ')
   [ -z "$unknown" ] || die "refused — in $f, labels names a label this runner does not know: $unknown. Nothing was run."
-  [ "$READY_LABEL" != "$PARKED_LABEL" ] || die "refused — in $f, the ready and parked labels are the same label; nothing was run."
+  [ "${READY_LABEL,,}" != "${PARKED_LABEL,,}" ] || die "refused — in $f, the ready and parked labels are the same label; nothing was run."
   # The chain reads skip_permissions from this same file; it is checked here too, so a bad value
   # is refused before anything is selected.
   jq -e '.skip_permissions == null or (.skip_permissions | type) == "boolean"' <<<"$s" >/dev/null 2>&1 \
@@ -210,8 +210,9 @@ select_issue() {
   raised=$(jq -r '[.[] | (.closingIssuesReferences // [] | .[].number),
       (.headRefName | capture("^feature/(?<n>[0-9]+)-")? | .n | tonumber)] | unique | .[]' <<<"$prs") \
     || die "refused — the open pull request list was unreadable; nothing selected."
+  # Label names compare without regard to case, as GitHub's do.
   candidates=$(jq -r --argjson raised "$(jq -s . <<<"$raised")" --arg parked "$PARKED_LABEL" \
-      '[.[] | select((.labels | map(.name) | index($parked)) | not) | .number]
+      '[.[] | select((.labels | map(.name | ascii_downcase) | index($parked | ascii_downcase)) | not) | .number]
        | map(select(. as $n | $raised | index($n) | not)) | sort | .[]' <<<"$issues") \
     || die "refused — the $READY_LABEL issue list was unreadable; nothing selected."
   for n in $candidates; do

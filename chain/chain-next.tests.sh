@@ -720,6 +720,7 @@ for bad in \
   '{"clone": "CLONE", "writers": ["User:maintainer"], "labels": {"ready": 1}}' \
   '{"clone": "CLONE", "writers": ["User:maintainer"], "labels": {"queued": "x"}}' \
   '{"clone": "CLONE", "writers": ["User:maintainer"], "labels": {"ready": "same", "parked": "same"}}' \
+  '{"clone": "CLONE", "writers": ["User:maintainer"], "labels": {"ready": "Same", "parked": "same"}}' \
   '{"clone": "CLONE", "writers": ["User:maintainer"], "skip_permissions": "yes"}' \
   '{"clone": "CLONE", "writers": ["User:maintainer"], "skip_permissions": 1}' \
   '{"clone": "CLONE", "writers": ["User:maintainer"], "pre_review": "yes"}' \
@@ -824,6 +825,16 @@ touch "$STUB_DIR/fail-6"
 fire
 ok "the ready label is the one the settings name, and the parked one is passed over" '[ "$RC" != 0 ] && [ "$(chain_calls)" = 6 ]'
 ok "a failure parks with the settings' parked label, and the comment names it" '[ "$(labels_of 6)" = "queued,on-hold" ] && grep -qF "Remove the \`on-hold\` label" "$STUB_DIR/comment-6.txt"'
+# SCENARIO: a parked label that differs in case from the setting still parks the issue
+new_case
+issues '[{"number":5,"state":"OPEN","labels":["ready","on-hold"]},{"number":6,"state":"OPEN","labels":["ready","ON-HOLD"]},{"number":7,"state":"OPEN","labels":["ready"]}]'
+settings "{\"clone\": \"$CLONE\", \"writers\": [\"User:maintainer\"], \"labels\": {\"parked\": \"On-Hold\"}, \"state_dir\": \"$STATE\"}"
+fire
+ok "an issue whose parked label differs in case from the setting is passed over" '[ "$RC" = 0 ] && [ "$(chain_calls)" = 7 ]'
+new_case
+issues '[{"number":5,"state":"OPEN","labels":["ready","Parked"]},{"number":7,"state":"OPEN","labels":["ready"]}]'
+fire
+ok "and so is one labelled Parked under the default parked label" '[ "$RC" = 0 ] && [ "$(chain_calls)" = 7 ]'
 new_case
 issues '[{"number":5,"state":"OPEN","labels":["ready"]}]'
 fire
