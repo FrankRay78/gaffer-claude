@@ -137,6 +137,10 @@ Where `ref` does not recognise the reference, or `<P>` is known and the key's pr
 
 Jira closes nothing on merge: the line only links the two. The command writes the line exactly as given, and no closing line of its own.
 
+### pr-link
+
+`pr-link <ref> <pull request URL>` makes no call: `view` already lists the open pull requests that carry the key, by their branch name or by the line `pr-reference` gives.
+
 ### marker
 
 `marker <name>` makes no call: the text is in the table above.
