@@ -118,7 +118,12 @@ case "$1 $2" in
     echo "stub gh: unexpected call: $*" >&2; exit 1 ;;
 esac
 STUB
-chmod +x "$SB/bin/gh"
+# The stub ssh answers `ssh -G <host>`: github-work is an alias for github.com.
+cat > "$SB/bin/ssh" <<'STUB'
+#!/usr/bin/env bash
+[ "$2" = github-work ] && echo "hostname github.com" || echo "hostname $2"
+STUB
+chmod +x "$SB/bin/gh" "$SB/bin/ssh"
 # chain.sh needs claude; the stub chain never calls it, but the runner checks it is there.
 printf '#!/bin/sh\nexit 0\n' > "$SB/bin/claude"
 chmod +x "$SB/bin/claude"
@@ -210,6 +215,7 @@ new_case() {
   cp "$RUNNER" "$GAFFER_SEED/chain/chain-next.sh"
   cp "$SB/stub-chain.sh" "$GAFFER_SEED/chain/chain.sh"
   cp "$HERE/stack.sh" "$GAFFER_SEED/chain/stack.sh"
+  cp "$HERE/origin.sh" "$GAFFER_SEED/chain/origin.sh"
   commit_all "$GAFFER_SEED" "plugin v1"
   git -C "$GAFFER_SEED" push -q origin main
   git clone -q "$GAFFER_ORIGIN" "$GAFFER"
@@ -295,6 +301,16 @@ ok "an issue whose only blocker is open is not built" '[ "$RC" = 0 ] && [ -z "$(
 echo '[{"number":40,"state":"closed"}]' > "$STUB_DIR/blocked-4.json"
 fire
 ok "and is picked up once its blocker closes, with nothing restarted" '[ "$RC" = 0 ] && [ "$(chain_calls)" = 4 ]'
+
+# SCENARIO: a pull request closing another repository's issue does not block this repository's issue
+new_case
+issues '[{"number":12,"state":"OPEN","labels":["ready"]}]'
+echo '[{"number":50,"headRefName":"some-other-name","closingIssuesReferences":[{"number":12,"url":"https://github.com/other/repo/issues/12"}]}]' > "$STUB_DIR/prs.json"
+fire --dry-run
+ok "an open pull request closing another repository's issue of the same number does not hide this one" '[ "$RC" = 0 ] && grep -qF "would build #12" <<<"$OUTPUT"'
+echo '[{"number":50,"headRefName":"some-other-name","closingIssuesReferences":[{"number":12,"url":"https://github.com/o/r/issues/12"}]}]' > "$STUB_DIR/prs.json"
+fire --dry-run
+ok "… while one closing this repository's still does" '[ "$RC" = 0 ] && ! grep -qF "would build #12" <<<"$OUTPUT"'
 
 echo "An issue raised by someone else is not built:"
 new_case
@@ -656,6 +672,19 @@ echo up/r > "$STUB_DIR/gh-repo"
 fire --dry-run
 ok "… and the fix it names on a refusal is the current name" '[ "$RC" != 0 ] && grep -qF "gh repo set-default o/r" <<<"$OUTPUT" && ! grep -qF "set-default old/name" <<<"$OUTPUT"'
 rm -f "$STUB_DIR/gh-renamed"
+# SCENARIO: an aliased origin is treated as the GitHub repository it stands for
+git -C "$CLONE" remote set-url origin git@github-work:o/r.git
+echo up/r > "$STUB_DIR/gh-repo"; rm -f "$STUB_DIR/gh-log"
+fire --dry-run
+ok "an origin reached through an SSH host alias for GitHub is compared: gh resolving to upstream is refused" '[ "$RC" != 0 ] && grep -qF "gh resolves" <<<"$OUTPUT" && grep -qF "gh repo set-default o/r" <<<"$OUTPUT" && ! grep -q "^issue|list" "$STUB_DIR/gh-log"'
+echo o/r > "$STUB_DIR/gh-repo"
+fire --dry-run
+ok "… and gh resolving to origin's repository selects as before" '[ "$RC" = 0 ] && grep -qF "#5" <<<"$OUTPUT"'
+echo up/r > "$STUB_DIR/gh-repo"
+git -C "$CLONE" remote set-url origin git@elsewhere:o/r.git
+echo up/r > "$STUB_DIR/gh-repo"
+fire --dry-run
+ok "an alias ssh does not map to GitHub is no GitHub origin, and passes as before" '[ "$RC" = 0 ] && grep -qF "#5" <<<"$OUTPUT"'
 for url in https://github.com/o/r/ ssh://git@ssh.github.com:443/o/r.git; do
   git -C "$CLONE" remote set-url origin "$url"
   fire --dry-run
@@ -1105,6 +1134,13 @@ blocked 13 12 other/repo
 stacking
 fire --dry-run
 ok "so does a blocker of the same number in another repository" 'grep -qF "nothing eligible" <<<"$OUTPUT"'
+
+new_case
+ready_issues 12
+stack_pr 22 14 feature/14-b main '{closingIssuesReferences: [{number: 12, url: "https://github.com/other/repo/issues/12"}]}'
+stacking
+fire --dry-run
+ok "in stack mode, a pull request closing another repository's issue of that number does not hide this one" '[ "$RC" = 0 ] && grep -qF "would build #12" <<<"$OUTPUT"'
 
 new_case
 ready_issues 13

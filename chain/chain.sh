@@ -156,6 +156,7 @@ command -v jq >/dev/null 2>&1 || { echo "chain: refused — jq is not on PATH; n
   || config_refused "$PLUGIN_ROOT is not a plugin checkout (no .claude-plugin/plugin.json), so the stages cannot be loaded from it"
 # shellcheck source=verdict.sh
 source "$CHAIN_DIR/verdict.sh" || config_refused "$CHAIN_DIR/verdict.sh could not be loaded"
+source "$CHAIN_DIR/origin.sh" || config_refused "$CHAIN_DIR/origin.sh could not be loaded"
 
 # THE PLUGIN'S STAGE ROWS, checked whole: every stage it names has a model and an effort, since
 # a repository may leave any of them to it. Its names are the stages there are: one in the
@@ -330,7 +331,7 @@ VERDICT_SCHEMA=1
 # perfectly good pull request URL, which is why the URL is read from the verdict's own field and
 # never from the prose. A markdown autolink (`<…>`) or link (`[…](…)`) around it is not read, and
 # raise-pr.md says so.
-PR_URL='^https://github\.com/[^[:space:]]+/pull/[0-9]+$'
+PR_URL='^https://github\.com/[^/[:space:]]+/[^/[:space:]]+/pull/[0-9]+$'
 
 # verdict_string <field> — the verdict's <field> when it is a JSON string, and nothing otherwise, so
 # a number, object or null in a field the chain reads is treated as that field missing.
@@ -649,16 +650,16 @@ record_refusal=
 # upstream of a fork clone. Where the URL is confirmed, the repository's name, as GitHub spells it,
 # is left in $repo_name, and the branch's pull request title, as GitHub holds it, in $pr_title.
 unconfirmed_pr() {
-  local url=$1 pr_repo origin named repo head_branch found branch_pr
+  local url=$1 pr_repo named repo head_branch found branch_pr
   [[ $url =~ ^https://github\.com/([^[:space:]/]+/[^[:space:]/]+)/pull/[0-9]+$ ]] \
     || { echo "$url is not a pull request on a GitHub repository"; return 1; }
   pr_repo=${BASH_REMATCH[1]}
-  origin=$(git remote get-url origin 2>/dev/null) \
-    || { echo "this checkout has no origin remote, so $url could not be confirmed as this branch's"; return 1; }
-  origin=${origin%/}
-  [[ $origin =~ github\.com(:[0-9]+)?[:/]([^/]+)/([^/]+)$ ]] \
-    || { echo "origin ($origin) is not a GitHub repository, so $url could not be confirmed as this branch's"; return 1; }
-  named="${BASH_REMATCH[2]}/${BASH_REMATCH[3]%.git}"
+  origin_named
+  case $? in
+    1) echo "this checkout has no origin remote, so $url could not be confirmed as this branch's"; return 1 ;;
+    2) echo "origin ($ORIGIN_URL) is not a GitHub repository, so $url could not be confirmed as this branch's"; return 1 ;;
+  esac
+  named=$ORIGIN_NAMED
   repo=$(gh repo view "$named" --json nameWithOwner --jq .nameWithOwner </dev/null 2>/dev/null)
   [ -n "$repo" ] \
     || { echo "gh could not look up origin's repository, $named, so $url could not be confirmed as this branch's"; return 1; }

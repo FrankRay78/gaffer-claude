@@ -258,6 +258,15 @@ unresolved() {
   run_push
   ok "$1: nothing pushed, and the comment says why" '[ "$RC" = 0 ] && unpushed && [ "$(comments)" = 1 ] && grep -qF -- "'"${4:-}"'" "$STUB_DIR/comment.md"'
 }
+# SCENARIO: a whitespace-only refresh reason still gets a reason after the dash
+for blank in '' '   ' '\n\t \n'; do
+  conflicting
+  agent 'true' '{"schema": 1, "outcome": "failed", "reason": "'"$blank"'"}'
+  run_merge
+  ok "a failure whose reason is '$blank' ends in a reason after the dash, not a dangling one" '[ "$RC" = 0 ] && outcome unresolved && [[ "$(closing)" =~ ^refresh-pr:\ unresolved\ —\ [^[:space:]] ]] && [ -n "$(result reason)" ]'
+  run_push
+  ok "… and the comment it posts gives a reason too" '[ "$(comments)" = 1 ] && grep -q "needs the maintainer" "$STUB_DIR/comment.md"'
+done
 unresolved "a report that ends on no verdict" "$RESOLVE" 'All done.' 'no readable verdict'
 unresolved "a verdict sharing its line with prose" "$RESOLVE" '{"schema": 1, "outcome": "resolved", "commit": "__HEAD__"} but the suite failed' 'no readable verdict'
 unresolved "a fenced verdict followed by prose in the fence" "$RESOLVE" '```json

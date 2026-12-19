@@ -171,7 +171,9 @@ read_agent_verdict() {
   [ "$schema" = 1 ] || unresolved "the verdict has schema version $schema, which this script does not read"
   outcome=$(jq -r '.outcome | strings' <<<"$STAGE_VERDICT")
   if [ "$outcome" = failed ]; then
-    reason=$(jq -r '.reason | strings' <<<"$STAGE_VERDICT")
+    # Flattened before the fallback is chosen: a reason of only whitespace is as good as none, and
+    # would leave the closing line ending in a dangling dash.
+    reason=$(flatten "$(jq -r '.reason | strings' <<<"$STAGE_VERDICT")")
     unresolved "${reason:-the agent reported a failure with no reason}"
   fi
   [ -n "$outcome" ] || unresolved "no readable verdict — the verdict names no outcome"

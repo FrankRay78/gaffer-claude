@@ -122,7 +122,12 @@ case "$1 $2" in
   *) echo "stub gh: unexpected call: $*" >&2; exit 1 ;;
 esac
 STUB
-chmod +x "$SB/bin/claude" "$SB/bin/gh"
+# The stub ssh answers `ssh -G <host>`: github-work is an alias for github.com.
+cat > "$SB/bin/ssh" <<'STUB'
+#!/usr/bin/env bash
+[ "$2" = github-work ] && echo "hostname github.com" || echo "hostname $2"
+STUB
+chmod +x "$SB/bin/claude" "$SB/bin/gh" "$SB/bin/ssh"
 
 pass=0; fail=0; cases=0
 ok() { if eval "$2"; then echo "  ok   $1"; pass=$((pass+1)); else echo "  FAIL $1 -- rc=$RC output:[$OUTPUT]"; fail=$((fail+1)); fi; }
@@ -401,6 +406,7 @@ echo "A plugin whose own defaults/chain.json is unusable stops the run before an
 mkdir -p "$SB/plugin/chain" "$SB/plugin/defaults" "$SB/plugin/.claude-plugin"
 cp "$CHAIN" "$SB/plugin/chain/chain.sh"
 cp "$HERE/verdict.sh" "$SB/plugin/chain/verdict.sh"
+cp "$HERE/origin.sh" "$SB/plugin/chain/origin.sh"
 printf '{}' > "$SB/plugin/.claude-plugin/plugin.json"
 for bad in \
   '{"stages": {"build": {"model": "p"}, "verify": {"model": "p", "effort": "high"}, "raise-pr": {"model": "p", "effort": "high"}, "pre-review": {"model": "p", "effort": "high"}}}' \
@@ -451,6 +457,7 @@ SPACED="$SB/case$cases/my plugin"
 mkdir -p "$SPACED/chain" "$SPACED/.claude-plugin" "$SPACED/defaults"
 cp "$CHAIN" "$SPACED/chain/chain.sh"
 cp "$HERE/verdict.sh" "$SPACED/chain/verdict.sh"
+cp "$HERE/origin.sh" "$SPACED/chain/origin.sh"
 cp "$PLUGIN_ROOT/defaults/chain.json" "$SPACED/defaults/chain.json"
 cp "$PLUGIN_ROOT/.claude-plugin/plugin.json" "$SPACED/.claude-plugin/plugin.json"
 CHAIN="$SPACED/chain/chain.sh" chain 270
@@ -981,6 +988,9 @@ for bad_pr in \
   '"[pr](https://github.com/o/r/pull/9)"' \
   '"https://github.com/o/r/issues/9"' \
   '"https://github.com/o/r/pull/9 (draft)"' \
+  '"https://github.com/o/r/extra/pull/9"' \
+  '"https://github.com/o/pull/9"' \
+  '"https://github.com/o/r/pull/9/files"' \
   '9' \
   'null'
 do
@@ -989,6 +999,12 @@ do
   reply 3 '{"schema": 1, "outcome": "raised", "pr": '"$bad_pr"'}'
   chain 270
   ok "a raised verdict whose pr is not a bare pull request URL is unreadable: $bad_pr" '[ "$RC" = 1 ] && [ "$(calls)" = 3 ] && closing | grep -qxF "chain: FAILED at [3/4] raise-pr — no readable verdict — the raised verdict names no pull request URL" && ! grep -q "chain: done" <<<"$OUTPUT"'
+  new_case
+  reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"
+  reply 4 '{"schema": 1, "outcome": "pre-reviewed", "pr": '"$bad_pr"'}'
+  chain 270
+  # SCENARIO: a stage verdict with a malformed pull request URL fails the stage
+  ok "a pre-reviewed verdict whose pr is not a bare pull request URL is unreadable: $bad_pr" '[ "$RC" = 1 ] && [ "$(calls)" = 4 ] && closing | grep -qxF "chain: FAILED at [4/4] pre-review — no readable verdict — the pre-reviewed verdict names no pull request URL" && ! grep -q "chain: done" <<<"$OUTPUT"'
 done
 # Markdown's other code block: four spaces or a tab. Stripping leading whitespace without limit let
 # an indented quotation sit last and be read as the stage's own verdict — the one shape where a
@@ -1507,6 +1523,17 @@ new_case
 all_ok; all_costs; printf 'O/R\n' > "$STUB_DIR/repo"
 chain 270
 ok "the repository's name is compared without regard to case" '[ "$RC" = 0 ] && [ "$(dispatches)" = 1 ]'
+# SCENARIO: an aliased origin is treated as the GitHub repository it stands for
+new_case
+all_ok; all_costs; git -C "$REPO" remote set-url origin git@github-work:o/r.git
+chain 270
+ok "an origin reached through an SSH host alias for GitHub gets its dispatch, as an ordinary GitHub origin does" \
+  '[ "$RC" = 0 ] && grep -q "^repo|view|o/r|" "$STUB_DIR/gh-log" && [ "$(dispatches)" = 1 ]'
+new_case
+all_ok; all_costs; git -C "$REPO" remote set-url origin git@elsewhere:o/r.git
+chain 270
+ok "an alias that ssh does not map to GitHub gets no dispatch, and no gh call" \
+  '[ "$RC" = 0 ] && [ "$(gh_calls)" = 0 ] && grep -q "^chain: .*not kept.*not a GitHub repository" <<<"$OUTPUT"'
 
 # SCENARIO: The chain's records use GitHub's spelling
 new_case
