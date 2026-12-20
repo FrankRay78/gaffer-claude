@@ -9,6 +9,9 @@
   "homepage": "https://github.com/FrankRay78/gaffer-claude",
   "repository": "https://github.com/FrankRay78/gaffer-claude",
   "license": "MIT",
+  "network": {
+    "hosts": ["github.com", "api.github.com"]
+  },
   "keywords": [
     "sdlc",
     "tdd",
