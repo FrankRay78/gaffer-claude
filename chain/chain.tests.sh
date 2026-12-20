@@ -368,12 +368,13 @@ CHAIN_MODEL=test-model chain 270
 ok "a model override wins over the file, and the effort stays the file's" '[ "$RC" = 0 ] && flags_are 1 test-model low && flags_are 2 test-model high'
 new_case
 all_ok
-settings '{"stages": {"build": {"model": "m-build", "effort": "low"}, "review-pr": {"model": "m-w", "effort": "max"}, "review-followup": {"model": "m-w", "effort": "max"}, "claude-mention": {"model": "m-w", "effort": "max"}, "reviewissue": {"model": "m-w", "effort": "max"}, "reviewissue-refine": {"model": "m-w", "effort": "max"}, "confirmissue": {"model": "m-w", "effort": "max"}}}'
+settings '{"stages": {"build": {"model": "m-build", "effort": "low"}, "review-pr": {"model": "m-w", "effort": "max"}, "review-followup": {"model": "m-w", "effort": "max"}, "claude-mention": {"model": "m-w", "effort": "max"}, "reviewissue": {"model": "m-w", "effort": "max"}, "confirmissue": {"model": "m-w", "effort": "max"}}}'
 chain 270
 ok "the rows for stages a workflow starts sit in the same file, and change no stage the chain runs" '[ "$RC" = 0 ] && flags_are 1 m-build low && default_flags 2 "$DEFAULT_VERIFY" && ! grep -qF -- "--model|m-w|" "$STUB_DIR/log"'
 echo "A settings file the chain cannot read stops the run before any stage:"
 for bad in \
   "$(over_base '{"stages": {"deploy": {"model": "m", "effort": "low"}}}')" \
+  "$(over_base '{"stages": {"reviewissue-refine": {"model": "m", "effort": "low"}}}')" \
   "$(over_base '{"stages": {"verify": {"effort": null}}}')" \
   "$(over_base '{"stages": {"verify": {"model": null}}}')" \
   "$(over_base '{"stages": {"verify": "a-model"}}')" \

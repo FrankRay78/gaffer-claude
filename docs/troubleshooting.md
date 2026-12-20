@@ -22,7 +22,7 @@ Install the tool; for `gh`, `gh auth login` in the account the remote accepts. A
 
 ## `defaults unreadable: <full path>`
 
-The command could not read one of the plugin's `defaults/` files, the one the message names, and stopped; `review-pr` and `review-followup` posted nothing. In a headless run that is usually a read denied outside the working directory. `chain.sh` passes the plugin checkout's directory to every stage with `--add-dir`, so this comes from a command run outside the chain: allow the plugin's directory under `permissions.additionalDirectories` in `~/.claude/settings.json`, pass it with `--add-dir`, or bypass permissions. Interactively, accept the prompt ([`unattended.md`](unattended.md)).
+The command could not read one of the plugin's `defaults/` files, the one the message names, and stopped; `review-pr` and `review-followup` posted nothing, `reviewissue` changed nothing on the issue, and `confirmissue` changed nothing on the issue. In a headless run that is usually a read denied outside the working directory. `chain.sh` passes the plugin checkout's directory to every stage with `--add-dir`, so this comes from a command run outside the chain: allow the plugin's directory under `permissions.additionalDirectories` in `~/.claude/settings.json`, pass it with `--add-dir`, or bypass permissions. Interactively, accept the prompt ([`unattended.md`](unattended.md)).
 
 ## The hook refused a `chmod`
 

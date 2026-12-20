@@ -195,6 +195,12 @@ for stage in build verify raise-pr pre-review review-pr refresh-pr; do
   OUTPUT=$stage; RC=
   ok "it names the chain's stage $stage" 'jq -e --arg s "$stage" ".stages | has(\$s)" "$PLUGIN_FILE" >/dev/null'
 done
+for stage in reviewissue confirmissue; do
+  OUTPUT=$stage; RC=
+  ok "it offers $stage, for a repository's own issue workflows" 'jq -e --arg s "$stage" ".stages | has(\$s)" "$PLUGIN_FILE" >/dev/null'
+done
+OUTPUT=reviewissue-refine; RC=
+ok "it no longer offers reviewissue-refine, which names no command" '! jq -e ".stages | has(\"reviewissue-refine\")" "$PLUGIN_FILE" >/dev/null'
 # Every stage a workflow looks up, as the workflow names it on the lookup's command line,
 # `$(bash …/stage-flags.sh <stage>)`.
 looked_up=$(grep -ohE 'stage-flags\.sh"? [a-z][a-z-]*\)' "$ROOT"/.github/workflows/*.yml | awk '{print $NF}' | tr -d ')' | sort -u)
