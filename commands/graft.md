@@ -185,7 +185,7 @@ A session that stopped early reports instead where it stopped, what is saved on 
 
 ## When NOT to use this command
 
-- Unattended runs. Graft is a conversation; CI and the runner use `/gaffer:reviewissue` and `/gaffer:confirmissue` directly.
+- Unattended runs. Graft is a conversation; a repository's CI issue workflows may run `/gaffer:reviewissue` and `/gaffer:confirmissue` directly, and the runner never runs either.
 - Answering a review on the issue itself is working for this issue — someone else is the author, or the answers need people who are not in this session. Then the three commands run separately as before, and graft can still finish it: `/gaffer:graft #N` picks up whatever answers are already on the comment.
 - The issue is already `ready`. Edit its `## Confirmed decisions` bullets directly, or take it out of `ready` to reopen it.
 - Migrating an old issue into a new one — run `/gaffer:draftissue #N`, then graft the new issue.

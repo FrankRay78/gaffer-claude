@@ -40,11 +40,11 @@ Commands are typed as `/gaffer:<name>`. Each command's prompt under [`commands/`
 | `review-slop` | Reviews a branch diff for AI-generated slop and emits a cleaned diff. | No prompts, no side effects |
 | `stats-pr-summary` | Reads the stats repository `stats.repo` names and prints everything it has recorded for one pull request — each run's cost, time, outcome, findings counts and findings, then the totals. Only of use once `stats.repo` is set. | No prompts; reads only, writes nothing |
 | `audit-codebase` | Whole-tree audit across five lenses, every finding challenged before it is reported, raised as one issue. | Once given a `<since-ref>` |
-| `audit-deadcode` | Dead-code audit from the real entry points, producing `DEADCODE.md`. | No prompts, no side effects |
+| `audit-deadcode` | Dead-code audit from the real entry points. Writes `DEADCODE.md` to the git-ignored `.claude/scratch/` and shows it in chat. | No prompts; changes no tracked file |
 | `capture-learnings` | Mines a session and a branch for durable learnings and applies the approved ones. | No — you pick candidates |
 | `context-gardening` | Prunes `CLAUDE.md`, its linked docs and `.claude/memory/`. | No — you pick candidates |
 
-Plus the **`no-chmod` hook**, which refuses a `chmod` that would set the executable bit and names `bash script.sh` instead, so an unattended run is redirected rather than stalled on a permission prompt, and **the chain** under [`chain/`](chain/): `chain.sh` runs the build stages for one issue, ending in the pre-review, `chain-next.sh` picks the next ready issue from a timer and parks the ones that fail, and `refresh-pr.sh` brings an open pull request level with `main` from a repository's workflow. With `"stack": true` in `.gaffer/chain.json`, both chain scripts build each issue on top of your open pull requests. All are run from a clone of this repository, not from the installed plugin ([`docs/chain.md`](docs/chain.md)).
+Plus the **`no-chmod` hook**, which refuses a `chmod` that would set the executable bit and names `bash script.sh` instead, so an unattended run is redirected rather than stalled on a permission prompt, and **the chain** under [`chain/`](chain/): `chain.sh` runs the build stages for one issue, ending in the pre-review, `chain-next.sh` picks the next ready issue from a timer and parks the ones that fail, and `refresh-pr.sh` brings an open pull request level with `main` from a repository's workflow. With `"stack": true` in `.gaffer/chain.json`, both chain scripts build each issue on top of your open pull requests. All are run from a clone of this repository, not from the installed plugin ([`docs/chain.md`](docs/chain.md)). The shell chain, the runner and the test matrices are supported on Linux only (WSL2 included), as a non-root user; the commands run wherever Claude Code does.
 
 ## Installing
 
@@ -102,10 +102,10 @@ Optionally, to offer it to everyone who clones a repository, commit this to the 
 commands/         the slash commands
 skills/           tracker/SKILL.md, how each tracker operation is carried out — the one file to replace for another tracker — and its test matrix
 hooks/            hooks.json, no-chmod.sh and its test matrix
-chain/            chain.sh, chain-next.sh, stack.sh, refresh-pr.sh, stage-flags.sh, pr-record.sh, the verdict reader, origin.sh (which repository origin names) and their test matrices — run from a clone; the commands also run stack.sh and pr-record.sh from the installed plugin
+chain/            the scripts that run the chain, the runner, the pull request refresh and a stats repository's records, each with its test matrix — run from a clone, on Linux; the commands also run stack.sh and pr-record.sh from the installed plugin
 init/             setup.sh, the mechanical part of /gaffer:init and the check build makes before committing what init wrote, and its test matrix
-defaults/         the CONVENTIONS.md and REVIEW.md the commands run on when a repository says nothing
-templates/        copyable starting points for a repository's own two files
+defaults/         what the commands and the chain run on when a repository says nothing: conventions, review criteria and every unattended stage's model and effort
+templates/        copyable starting points: a repository's own CONVENTIONS.md and REVIEW.md, and the workflows a stats repository copies
 docs/             the guides above
 ```
 

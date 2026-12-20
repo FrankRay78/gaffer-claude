@@ -113,7 +113,7 @@ This is the one convention with no default. If init's report does not list *Buil
 - **Formatter** — `<the command CI checks formatting with>`, or delete this line if there is none.
 ```
 
-Without it, `/gaffer:build` and `/gaffer:verify` stop with the reason `conventions missing: Build, test and format`, because inventing a build command unattended is how a run reports green over nothing.
+Without it, `/gaffer:build`, `/gaffer:verify`, `/gaffer:pre-review` and `/gaffer:refresh-pr` stop with the reason `conventions missing: Build, test and format`, because inventing a build command unattended is how a run reports green over nothing.
 
 ## 5. Build, verify, raise
 

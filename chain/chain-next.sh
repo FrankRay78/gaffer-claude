@@ -41,8 +41,8 @@
 # and a checkout that has been edited is a fault to look at, not one to force past.
 #
 # Prerequisites: git, gh, jq and flock on PATH, plus chain.sh's own (claude, timeout); gh signed
-# in as a user account, and claude signed in; a git identity in the clone. flock comes from util-linux, so on macOS it is
-# installed separately. Tests: chain-next.tests.sh beside this file.
+# in as a user account, and claude signed in; a git identity in the clone. flock comes from
+# util-linux. Tests: chain-next.tests.sh beside this file.
 
 # No -e: every failure below is reported by name rather than killing the firing silently.
 set -uo pipefail

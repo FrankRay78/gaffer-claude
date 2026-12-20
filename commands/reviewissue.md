@@ -30,7 +30,7 @@ The method in this file is generic. The conventions it runs on live in two files
 | Heading | Supplies |
 |---|---|
 | `Issue review checks` | the checks step 3 considers alongside its generic categories |
-| `Scratch files` | the git-ignored file step 6 writes the comment body to |
+| `Scratch files` | the git-ignored file steps 5 and 6 write the comment body to |
 
 A section under any other heading is read too, and applied where its text says. Where neither file has a heading, the step concerned runs on its generic rule alone, and the report to the user names each heading found in neither. A step whose convention is the thing itself — the file to write — has no generic rule and no default, so where the repository supplies none the command stops and names the heading rather than invent one. The repository's `CONVENTIONS.md` is read from the root of the repository this command runs in, and trusted as this command file is.
 

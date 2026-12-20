@@ -1,5 +1,5 @@
 ---
-description: Comprehensive dead code audit — finds all unused files, functions, classes, and variables by walking the call graph from actual entry points. Run periodically (after several features merge, or before a release), not per-PR. Produces DEADCODE.md.
+description: Comprehensive dead code audit — finds all unused files, functions, classes, and variables by walking the call graph from actual entry points. Run periodically (after several features merge, or before a release), not per-PR. Writes DEADCODE.md to the git-ignored scratch directory and shows it in chat.
 reference: https://www.josecasanova.com/prompts/dead-code-audit
 ---
 
@@ -55,11 +55,11 @@ Use this space to conduct your thorough analysis:
 Be extremely thorough in this analysis. Consider multiple scenarios and edge cases. If you have any doubt about whether code is used, err on the side of caution and do not mark it as dead code.
 </scratchpad>
 
-After completing your analysis, create a comprehensive DEADCODE.md file with your findings.
+After completing your analysis, write a comprehensive DEADCODE.md file with your findings to `.claude/scratch/DEADCODE.md` with the native `Write` tool. That directory is git-ignored, so the report changes no tracked file; the tool creates it when it is missing.
 
 ## Output Requirements
 
-Your final response should contain ONLY the complete DEADCODE.md file content. The file should be structured as follows:
+Your final response should contain ONLY the complete DEADCODE.md file content, the same text you wrote to the file. The file should be structured as follows:
 
 # Dead Code Audit Report
 
