@@ -71,7 +71,7 @@ EFFORTS='low medium high xhigh max'
 ID_PATTERN='^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
 
 # matches <string> <regex> — whether jq's regular expressions match anywhere in the string. A
-# whole-string match needs the caller's pattern anchored, as the patterns above are with \A and \z.
+# whole-string match needs the caller's pattern anchored, as MODEL_REGEX and REPO_REGEX are with \A and \z.
 matches() { jq -e -n --arg s "$1" --arg p "$2" '$s | test($p)' >/dev/null 2>&1; }
 
 # new_id — a version 4 UUID.

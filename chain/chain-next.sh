@@ -13,18 +13,20 @@
 # commented on by anyone outside the settings' writers, the runner's own comments aside —
 # resets the runner's own dedicated clone of that repository to the latest main, and runs
 # chain.sh, beside this file, against the issue there. A firing ends in one of four ways:
-# - nothing eligible, another run holding the lock, or --dry-run: no chain is started;
+# - nothing eligible, another run holding the lock, --dry-run, or this script refusing its own
+#   settings, clone or plugin checkout (exit 1, with the reason): no chain is started;
 # - an open pull request, the chain's last stage;
 # - the issue labelled parked, with a comment naming the failed stage, the log and the kept branch;
 # - the chain's own configuration refused (the settings, the plugin checkout or CHAIN_STAGE_TIMEOUT):
 #   neither a pull request nor a parked issue, the firing exits 1 naming the log, and the issue
 #   stays eligible.
 # Where the chain's own exit code says a stage was cut off by the account's Claude usage limit, the
-# park comment says so instead. With no pull request open it tells the maintainer the issue needs
-# only its parked label removed once the limit has reset; with one open it says removing the label
-# alone will not rebuild the issue. It never merges, and it never itself deletes or pushes anything
-# on GitHub; only the chain's raise-pr and pre-review stages push. A pre-review that fails leaves
-# its pull request open as a draft, and the comment names it.
+# park comment says so as well. With no pull request open it tells the maintainer the issue needs
+# only its parked label removed once the limit has reset; with one open, that removing the label
+# alone will not rebuild the issue; where that could not be checked, to check first. It never
+# merges, and it never itself deletes or pushes anything on GitHub; only the chain's raise-pr and
+# pre-review stages push. A pre-review that fails leaves its pull request open as a draft, and the
+# comment names it.
 #
 # WHY. chain.sh carries one named issue to a pull request, but someone still has to pick the
 # issue, and return the checkout to a clean main afterwards — the chain leaves its feature branch
