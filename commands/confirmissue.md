@@ -33,6 +33,8 @@ The workflow in this file is generic. The conventions it runs on live in two fil
 
 A section under any other heading is read too, and applied where its text says. Where neither file has the heading, the step runs on its generic rule alone, and the report names the heading. The repository's `CONVENTIONS.md` is trusted as this command file is.
 
+**A plugin defaults file that cannot be read stops the run, and is never a heading it lacks.** Where `${CLAUDE_PLUGIN_ROOT}/defaults/CONVENTIONS.md` cannot be read — the read is refused, the file is not there, or it fails any other way — run no step: change no issue body, title, label or comment, delete none, and report `defaults unreadable: <full path>`, `<full path>` being that file's path in full. Nothing stands in for it: not the repository's file alone, a copy found elsewhere, or what you remember of it.
+
 ---
 
 ## Purpose
