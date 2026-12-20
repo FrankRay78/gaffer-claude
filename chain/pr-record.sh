@@ -24,8 +24,8 @@
 # object may also list the run's findings one by one (`items`) and, for a follow-up round, the
 # outcome it settled on earlier ones (`settled`): the record keeps both when both pass the shape
 # check, after make's repairs of an entry's cosmetic slips, and its six counts are then derived
-# from them, never taken from what the run said
-# (docs/chain.md → The record). `close` makes the Closed record, which counts the pull request's
+# from them, except that a count the run gave as not looked for stays so where the derived count
+# is 0 (docs/chain.md → The record). `close` makes the Closed record, which counts the pull request's
 # lines from GitHub's file list. Records are bundled with the source repository
 # and are what a stats repository keeps (docs/chain.md → The record). `stats-repo` reads the stats
 # repository a source repository's main settings name, and `ship` dispatches a bundle to it
@@ -70,7 +70,8 @@ REPO_REGEX='\A[A-Za-z0-9-]+/(?!\.+\z)[A-Za-z0-9._-]+\z'
 EFFORTS='low medium high xhigh max'
 ID_PATTERN='^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
 
-# matches <string> <regex> — whether jq's regular expressions match the whole string.
+# matches <string> <regex> — whether jq's regular expressions match anywhere in the string. A
+# whole-string match needs the caller's pattern anchored, as the patterns above are with \A and \z.
 matches() { jq -e -n --arg s "$1" --arg p "$2" '$s | test($p)' >/dev/null 2>&1; }
 
 # new_id — a version 4 UUID.
@@ -209,8 +210,8 @@ make_record() {
   [ "$review_from_report" = 0 ] || [ -n "$report" ] || report=$(report_line "$result")
 
   # A follow-up is the command's round 2 or later, so `Review 1` is round 2. The caller's number
-  # stands where the report gave no such round, or one written so (`2.0`, `1e30`) that it is not
-  # plain digits once jq prints it.
+  # stands where the report gave no such round, or one written so (`1e30`) that it is not plain
+  # digits once jq prints it. `2.0` is round 2.
   if [ -n "$follow_up" ]; then
     [[ $follow_up =~ ^[1-9][0-9]*$ ]] || refuse "--follow-up needs a whole number above nought"
     [ -z "$report" ] || round=$(jq -r '.round | select(type == "number" and . >= 2 and . == floor) | floor | tostring' <<<"$report")

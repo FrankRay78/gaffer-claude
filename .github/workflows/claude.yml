@@ -8,9 +8,9 @@ name: Claude Code
 #
 # It can commit and push to the branch it is working on, when asked to. The action exchanges OIDC
 # for the Claude app's token (hence `id-token: write`), which pushes under the app's own
-# installation permissions, as NetPace's copy of this workflow does; `contents: read` is this
-# run's token's only. It is not handed `github_token`: a push under that token starts no workflow,
-# so `shell-tests` and `link-check` would never run on the commit it pushes.
+# installation permissions; `contents: read` is this run's token's only. It is not handed
+# `github_token`: a push under that token starts no workflow, so `shell-tests` and `link-check`
+# would never run on the commit it pushes.
 #
 # Where it can push, and what keeps it off the rest. The action's push command updates only the
 # branch the session was set up on: the pull request's head, or a new `claude/` branch for an
