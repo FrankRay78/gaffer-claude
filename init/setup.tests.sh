@@ -155,12 +155,12 @@ ok "gitignore without a final newline gets one before the new line" '[ "$(cat "$
 fresh; printf '.claude/\n' > "$R/.gitignore"; run files "$R"
 ok "scratch already ignored by a wider rule → gitignore untouched" '[ "$(cat "$R/.gitignore")" = ".claude/" ] && grep -q "^present: .claude/scratch/ git-ignored" <<<"$OUT"'
 ok "files written under an ignored .claude/ are reported as ignored" 'grep -qx "ignored: .claude/settings.json" <<<"$OUT" && grep -qx "ignored: .claude/memory/MEMORY.md" <<<"$OUT"'
-ok "a file that is not ignored is not reported as ignored" '! grep -q "^ignored: CLAUDE.md" <<<"$OUT"'
+ok "a file that is not ignored is not reported as ignored" '[ $RC = 0 ] && ! grep -q "^ignored: CLAUDE.md" <<<"$OUT"'
 fresh; printf '.claude/\n' > "$R/.gitignore"; mkdir -p "$R/.claude"; echo '{}' > "$R/.claude/settings.json"
 git -C "$R" add .gitignore && git -C "$R" add -f .claude/settings.json && git -C "$R" commit -qm tracked; run files "$R"
 ok "a tracked file under an ignored .claude/ is not reported as ignored" '! grep -q "^ignored: .claude/settings.json" <<<"$OUT" && grep -qx "ignored: .claude/memory/MEMORY.md" <<<"$OUT"'
 fresh; run files "$R"
-ok "nothing ignored on a plain repository → no ignored lines" '! grep -q "^ignored:" <<<"$OUT"'
+ok "nothing ignored on a plain repository → no ignored lines" '[ $RC = 0 ] && ! grep -q "^ignored:" <<<"$OUT"'
 
 fresh; printf '# Project\n\nSome context.' > "$R/CLAUDE.md"; echo "# Conventions" > "$R/CONVENTIONS.md"; run files "$R"
 ok "existing CLAUDE.md content kept" '[ "$(head -3 "$R/CLAUDE.md")" = "$(printf "# Project\n\nSome context.")" ]'
@@ -168,7 +168,7 @@ ok "CONVENTIONS.md imported once it exists" 'grep -qx "@CONVENTIONS.md" "$R/CLAU
 ok "memory index imported" 'grep -qx "@.claude/memory/MEMORY.md" "$R/CLAUDE.md"'
 
 fresh; printf '@./CONVENTIONS.md\n# P\n@.claude/memory/MEMORY.md\n' > "$R/CLAUDE.md"; echo c > "$R/CONVENTIONS.md"; before=$(cat "$R/CLAUDE.md"); run files "$R"
-ok "imports already present in either form → CLAUDE.md untouched" '[ "$(cat "$R/CLAUDE.md")" = "$before" ]'
+ok "imports already present in either form → CLAUDE.md untouched" '[ $RC = 0 ] && [ "$(cat "$R/CLAUDE.md")" = "$before" ]'
 
 fresh; mkdir -p "$R/.claude/memory"; echo "- [A](a.md) — b" > "$R/.claude/memory/MEMORY.md"; run files "$R"
 ok "existing memory index kept" '[ "$(cat "$R/.claude/memory/MEMORY.md")" = "- [A](a.md) — b" ]'
@@ -207,13 +207,13 @@ echo "files, pr-review-toolkit on this machine:"
 fresh; echo '{"version":2,"plugins":{"pr-review-toolkit@claude-plugins-official":[{"scope":"user","installPath":"/x"}]}}' > "$INSTALLED"; run files "$R"
 ok "installed for the user → not reported missing" '[ $RC = 0 ] && ! grep -q "^missing:" <<<"$OUT"'
 fresh; jq -n --arg p "$(cd "$R" && pwd -P)" '{version: 2, plugins: {"pr-review-toolkit@claude-plugins-official": [{scope: "project", projectPath: $p}]}}' > "$INSTALLED"; run files "$R"
-ok "installed for this repository's project → not reported missing" '! grep -q "^missing:" <<<"$OUT"'
+ok "installed for this repository's project → not reported missing" '[ $RC = 0 ] && ! grep -q "^missing:" <<<"$OUT"'
 fresh; echo '{"version":2,"plugins":{"pr-review-toolkit@claude-plugins-official":[{"scope":"project","projectPath":"/elsewhere"}]}}' > "$INSTALLED"; run files "$R"
 ok "installed only for another project → reported missing" 'grep -qxF "$PRT_MISSING" <<<"$OUT"'
 fresh; echo '[1' > "$INSTALLED"; run files "$R"
 ok "an unreadable install record → reported missing, and setup still runs" '[ $RC = 0 ] && grep -qxF "$PRT_MISSING" <<<"$OUT"'
 fresh; echo '{"version":2,"plugins":{"pr-review-toolkit@claude-plugins-official":[{"scope":"user"}]}}' > "$INSTALLED"; run files --install-plugins "$R"
-ok "with --install-plugins too, an installed plugin is not reported missing" '! grep -q "^missing:" <<<"$OUT"'
+ok "with --install-plugins too, an installed plugin is not reported missing" '[ $RC = 0 ] && ! grep -q "^missing:" <<<"$OUT"'
 rm -f "$INSTALLED"
 
 echo "files --install-plugins, run from a local checkout rather than a marketplace install:"
@@ -226,8 +226,8 @@ ok "everything else reported as added" '[ "$(grep -c "^added:" <<<"$OUT")" = 5 ]
 before=$(snapshot); OUT=$(bash "$LOCAL_SETUP" files --install-plugins "$R" 2>&1); RC=$?
 ok "second run changes no byte, and skips the two again" '[ "$(snapshot)" = "$before" ] && ! grep -q "^added:" <<<"$OUT" && [ "$(grep -c "^skipped: .claude/settings.json" <<<"$OUT")" = 2 ]'
 fresh; mkdir -p "$R/.claude"; echo '{"enabledPlugins":{"pr-review-toolkit@claude-plugins-official":true},"permissions":{"ask":["Bash(chmod:*)"]}}' > "$R/.claude/settings.json"
-before=$(snapshot); OUT=$(bash "$LOCAL_SETUP" files --install-plugins "$R" 2>&1)
-ok "settings needing only the skipped entries → settings.json not rewritten" '[ "$(sha256sum < "$R/.claude/settings.json")" = "$(cd "$R" && grep " ./.claude/settings.json$" <<<"$before" | cut -d" " -f1)  -" ]'
+before=$(snapshot); OUT=$(bash "$LOCAL_SETUP" files --install-plugins "$R" 2>&1); RC=$?
+ok "settings needing only the skipped entries → settings.json not rewritten" '[ $RC = 0 ] && [ "$(sha256sum < "$R/.claude/settings.json")" = "$(cd "$R" && grep " ./.claude/settings.json$" <<<"$before" | cut -d" " -f1)  -" ]'
 fresh; mkdir -p "$R/.claude"; echo '{"extraKnownMarketplaces":{"gaffer-claude":{"source":{"source":"github","repo":"FrankRay78/gaffer-claude"}}},"enabledPlugins":{"gaffer@gaffer-claude":true}}' > "$R/.claude/settings.json"
 OUT=$(bash "$LOCAL_SETUP" files --install-plugins "$R" 2>&1)
 ok "gaffer entries already there are kept and reported present" 'jq -e ".enabledPlugins[\"gaffer@gaffer-claude\"] == true and .extraKnownMarketplaces[\"gaffer-claude\"] != null" "$R/.claude/settings.json" >/dev/null && grep -q "^present: .claude/settings.json marketplace gaffer-claude$" <<<"$OUT" && grep -q "^present: .claude/settings.json plugin gaffer@gaffer-claude$" <<<"$OUT"'
@@ -241,8 +241,8 @@ fresh; OUT=$(bash "$LOCAL_SETUP" files "$R" 2>&1); RC=$?
 ok "exits 0, and no plugin entry is written" '[ $RC = 0 ] && jq -e ".extraKnownMarketplaces == null and .enabledPlugins == null" "$R/.claude/settings.json" >/dev/null'
 ok "the marketplace, gaffer and pr-review-toolkit all reported skipped, none added" '[ "$(grep -c "^skipped: .claude/settings.json \(marketplace\|plugin\) " <<<"$OUT")" = 3 ] && ! grep -q "^added: .claude/settings.json \(marketplace\|plugin\) " <<<"$OUT"'
 fresh; mkdir -p "$R/.claude"; echo '{"permissions":{"ask":["Bash(chmod:*)"]}}' > "$R/.claude/settings.json"
-before=$(snapshot); OUT=$(bash "$LOCAL_SETUP" files "$R" 2>&1)
-ok "settings needing only the plugin entries → settings.json not rewritten" '[ "$(sha256sum < "$R/.claude/settings.json")" = "$(cd "$R" && grep " ./.claude/settings.json$" <<<"$before" | cut -d" " -f1)  -" ]'
+before=$(snapshot); OUT=$(bash "$LOCAL_SETUP" files "$R" 2>&1); RC=$?
+ok "settings needing only the plugin entries → settings.json not rewritten" '[ $RC = 0 ] && [ "$(sha256sum < "$R/.claude/settings.json")" = "$(cd "$R" && grep " ./.claude/settings.json$" <<<"$before" | cut -d" " -f1)  -" ]'
 
 fresh; install_copy "$SB/home/.claude/plugins/cache/gaffer-claude/gaffer/0.0.0"; known "$SB/home/.claude"
 OUT=$(env -u CLAUDE_CONFIG_DIR HOME="$SB/home" bash "$SB/home/.claude/plugins/cache/gaffer-claude/gaffer/0.0.0/init/setup.sh" files --install-plugins "$R" 2>&1)
@@ -257,8 +257,8 @@ ok "exits 0" '[ $RC = 0 ]'
 ok "its own marketplace is written as this machine added it, owner and ref included" 'jq -e ".extraKnownMarketplaces == {\"gaffer-claude-jira\": {source: {source: \"github\", repo: \"Acme/gaffer-claude-jira\", ref: \"v1.2\"}}}" "$R/.claude/settings.json" >/dev/null && ! grep -q FrankRay78 "$R/.claude/settings.json"'
 ok "its own gaffer is enabled, and the upstream one is not named" 'jq -e ".enabledPlugins[\"gaffer@gaffer-claude-jira\"] == true and (.enabledPlugins | has(\"gaffer@gaffer-claude\") | not)" "$R/.claude/settings.json" >/dev/null'
 ok "both reported as added under that name, the marketplace with the ref it is pinned to" 'grep -qxF "added: .claude/settings.json marketplace gaffer-claude-jira (Acme/gaffer-claude-jira at v1.2)" <<<"$OUT" && grep -qx "added: .claude/settings.json plugin gaffer@gaffer-claude-jira" <<<"$OUT"'
-before=$(snapshot); OUT=$(bash "$JIRA/init/setup.sh" files --install-plugins "$R" 2>&1)
-ok "second run changes no byte" '[ "$(snapshot)" = "$before" ] && ! grep -q "^added:" <<<"$OUT"'
+before=$(snapshot); OUT=$(bash "$JIRA/init/setup.sh" files --install-plugins "$R" 2>&1); RC=$?
+ok "second run changes no byte" '[ $RC = 0 ] && [ "$(snapshot)" = "$before" ] && ! grep -q "^added:" <<<"$OUT"'
 
 echo "files, with no usable marketplace manifest:"
 NOMAN="$CLAUDE_CONFIG_DIR/plugins/cache/gaffer-claude/gaffer/0.0.1"

@@ -34,6 +34,8 @@ The method in this file is generic. The conventions it runs on live in two files
 
 A section under any other heading is read too, and applied where its text says. Where neither file has a heading, the step concerned runs on its generic rule alone, and the report to the user names each heading found in neither. A step whose convention is the thing itself — the file to write — has no generic rule and no default, so where the repository supplies none the command stops and names the heading rather than invent one. The repository's `CONVENTIONS.md` is read from the root of the repository this command runs in, and trusted as this command file is.
 
+**A plugin defaults file that cannot be read stops the review, and is never a heading it lacks.** Where `${CLAUDE_PLUGIN_ROOT}/defaults/CONVENTIONS.md` cannot be read — the read is refused, the file is not there, or it fails any other way — run no step: post no comment, edit none, change nothing on the issue, and report `defaults unreadable: <full path>`, `<full path>` being that file's path in full. Nothing stands in for it: not the repository's file alone, a copy found elsewhere, or what you remember of it.
+
 ---
 
 ## Purpose
