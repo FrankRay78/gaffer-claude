@@ -279,8 +279,8 @@ ok "its id is a version 4 UUID" '[[ $(jq -r .id <<<"$OUTPUT") =~ $UUID4 ]]'
 ok "and it still holds the run, time, commit, cost and findings" '[ "$(jq -c "[.run, .at, .commit, .findings.minor, (.cost.total_cost_usd == 1)]" <<<"$OUTPUT")" = "[\"Verify\",\"2026-12-04T11:00:00Z\",\"$SHA\",2,true]" ]'
 made rec2 --run Verify --result a.json --at 2026-12-04T11:00:00Z --commit "$SHA" --findings "$(f 0 1 2 n 1 1)" --model claude-opus-5-5 --effort high
 ok "two records made alike have different ids" '[ "$(jq -r .id "$STUB_DIR/rec")" != "$(jq -r .id "$STUB_DIR/rec2")" ]'
-bundled b.json --repo o/r 5 rec rec2
-ok "bundled, it is a schema 2 bundle naming the repository and the pull request" '[ "$(jq -c "[.schema, .repo, .pr, (.records | length)]" "$STUB_DIR/b.json")" = "[2,\"o/r\",5,2]" ]'
+bundled b.json --repo Own3r/Repo 5 rec rec2
+ok "bundled, it is a schema 2 bundle naming the repository and the pull request" '[ "$(jq -c "[.schema, .repo, .pr, (.records | length)]" "$STUB_DIR/b.json")" = "[2,\"Own3r/Repo\",5,2]" ]'
 run check b.json
 ok "which passes the shape check" '[ "$RC" = 0 ]'
 
@@ -601,9 +601,9 @@ ok "a URL that is not a pull request's is refused" '[ "$RC" != 0 ] && grep -q "^
 
 echo "The stats repository is the one main's settings name:"
 new_case
-printf '%s\n' '{"clone": "~/x", "stats": {"repo": "o/r-stats", "lines": {"docs": ["**/*.md"]}}}' > "$STUB_DIR/settings.json"
+printf '%s\n' '{"clone": "~/x", "stats": {"repo": "Own3r/Repo-stats", "lines": {"docs": ["**/*.md"]}}}' > "$STUB_DIR/settings.json"
 run stats-repo o/r
-ok "it is printed, exactly as the setting spells it" '[ "$RC" = 0 ] && [ "$OUTPUT" = o/r-stats ] && grep -qF "contents/.gaffer/chain.json?ref=main" "$STUB_DIR/gh-log"'
+ok "it is printed, exactly as the setting spells it" '[ "$RC" = 0 ] && [ "$OUTPUT" = Own3r/Repo-stats ] && grep -qF "contents/.gaffer/chain.json?ref=main" "$STUB_DIR/gh-log"'
 printf '%s\n' '{"clone": "~/x"}' > "$STUB_DIR/settings.json"
 run stats-repo o/r
 ok "with no stats entry nothing is printed, and that is no failure" '[ "$RC" = 0 ] && [ -z "$OUTPUT" ]'

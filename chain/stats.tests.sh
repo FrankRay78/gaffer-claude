@@ -577,7 +577,7 @@ left_out() {
   local path=$2 listed
   listed=$(ls -a "$ROOT")
   run build
-  ok "$1" '[ "$RC" = 0 ] && [ "$(left)" = "$path" ] && grep -qF "$path" <<<"$OUTPUT" && cmp -s "$ROOT/out/records.jsonl" "$ROOT/before/records.jsonl" && { [ -e "$ROOT/$path" ] || [ -L "$ROOT/$path" ]; } && [ "$(ls -a "$ROOT")" = "$listed" ]'
+  ok "$1" '[ "$RC" = 0 ] && [ "$(left)" = "$path" ] && grep -qF "$path" <<<"$OUTPUT" && cmp -s "$ROOT/out/records.jsonl" "$ROOT/before/records.jsonl" && { [ -e "$ROOT/$path" ] || [ -L "$ROOT/$path" ]; } && [ "$(ls -a "$ROOT")" = "$listed" ] && ! grep -q "^.stats-build" <<<"$listed"'
   rm -r "$ROOT/$path"
 }
 bad=records/o/r/7/bad.json
@@ -611,15 +611,15 @@ run build
 cp -r "$ROOT/out" "$ROOT/before"
 mkdir "$ROOT/bin"
 # fails <label> <tool> <arguments-pattern> <status> — builds with <tool> exiting <status> on a call
-# whose arguments match. The wrapper leaves a .hit file when it fails a call, so a case whose
-# pattern matches nothing any more fails instead of passing over a build that was never broken.
+# whose arguments match. The wrapper touches a .hit file when it fails a call, so a pattern
+# that no longer matches any call fails the case.
 fails() {
   local listed hit="$ROOT/bin/$2.hit"
   printf '#!/usr/bin/env bash\ncase "$*" in %s) : > %q; exit %s ;; esac\nexec %q "$@"\n' "$3" "$hit" "$4" "$(command -v "$2")" > "$ROOT/bin/$2"
   chmod +x "$ROOT/bin/$2"
   listed=$(ls -a "$ROOT")
   PATH="$ROOT/bin:$PATH" run build
-  ok "$1" '[ -e "$hit" ] && [ "$RC" != 0 ] && diff -r "$ROOT/before" "$ROOT/out" >/dev/null && [ "$(ls -a "$ROOT")" = "$listed" ]'
+  ok "$1" '[ -e "$hit" ] && [ "$RC" != 0 ] && diff -r "$ROOT/before" "$ROOT/out" >/dev/null && [ "$(ls -a "$ROOT")" = "$listed" ] && ! grep -q "^.stats-build" <<<"$listed"'
   rm "$ROOT/bin/$2" "$hit"
 }
 fails "a file listing that fails" find '*' 1

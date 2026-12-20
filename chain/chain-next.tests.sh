@@ -32,8 +32,8 @@ SB="$(mktemp -d)"
 trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$SB"' EXIT
 # A developer's ambient overrides would otherwise reach the chain the stub stands in for.
 unset CHAIN_MODEL CHAIN_STAGE_TIMEOUT XDG_STATE_HOME
-# Where the runner keeps its state when the settings name none is under $HOME, so every case runs
-# with a home of its own inside the sandbox, and nothing lands in the developer's.
+# Where the runner keeps its state when the settings name none is under $HOME, so the sandbox has
+# a home of its own and nothing lands in the developer's; new_case then gives each case one.
 export HOME="$SB/home"; mkdir -p "$HOME"
 
 # The stub gh. One log line per invocation, arguments separated by `|`. Issues live in
@@ -549,7 +549,7 @@ for stats in \
   'null' \
   '{"repo": "o/r", "lines": null}' \
   '{"repo": "o/r", "lines": {"tests": null, "docs": ["**/*.md"]}}' \
-  '{"repo": "o/r-stats"}' \
+  '{"repo": "Own3r/Repo-stats"}' \
   '{"repo": "my-org/my.stats_repo", "lines": {"tests": ["**/*.Tests/**", "**/*.tests.sh"], "docs": ["**/*.md"]}}' \
   '{"repo": "o/r", "lines": {"docs": ["docs/**"]}}' \
   '{"repo": "o/r", "lines": {}}'

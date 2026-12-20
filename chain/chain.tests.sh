@@ -172,7 +172,6 @@ ready()    { echo '{"schema": 1, "outcome": "ready", "branch": "feature/270-x"}'
 verified() { echo '{"schema": 1, "outcome": "verified", "branch": "feature/270-x"}'; }
 raised()   { echo '{"schema": 1, "outcome": "raised", "pr": "https://github.com/o/r/pull/9"}'; }
 pre_reviewed() { echo '{"schema": 1, "outcome": "pre-reviewed", "pr": "https://github.com/o/r/pull/9"}'; }
-# all_ok — every stage answers with its success verdict.
 all_ok() { reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"; }
 # failed <reason> — the failure verdict, with the reason JSON-encoded by jq so a quote or a
 # backslash in it is the stage's own and not a broken verdict.
@@ -586,7 +585,7 @@ new_case
 reply 1 "$(ready)"
 echo 30 > "$STUB_DIR/sleep-2"
 CHAIN_STAGE_TIMEOUT=1 chain 270
-ok "a stalled stage names no earlier stage's session either" '[ "$RC" = 1 ] && [ "$(calls)" = 2 ] && closing | grep -qF "[2/4] verify" && ! closing | grep -q "sess-1" && closing | grep -q "no session id was captured"'
+ok "a stalled stage names no earlier stage's session either" '[ "$RC" = 1 ] && [ "$(calls)" = 2 ] && closing | grep -q stalled && closing | grep -qF "[2/4] verify" && ! closing | grep -q "sess-1" && closing | grep -q "no session id was captured"'
 
 echo "A stage with no readable verdict is a failure:"
 new_case
