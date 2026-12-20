@@ -212,6 +212,7 @@ select_issue() {
   # pull request opened without the closing keyword — when its branch is feature/<N>-…, the name
   # /gaffer:build gives it.
   # Only this repository's issues count: a pull request that closes other/repo#12 says nothing of #12 here.
+  # A reference with no url is taken as this repository's.
   raised=$(jq -r --arg repo "$repo" '[.[] | (.closingIssuesReferences // [] | .[]
       | select((.url // "") | . == "" or (ascii_downcase | startswith("https://github.com/\($repo | ascii_downcase)/")))
       | .number),
@@ -322,11 +323,10 @@ check_plugin() {
 # the old repository. Where origin is not a GitHub URL there is no repository to compare, and the
 # check passes.
 check_repo() {
-  local named here chosen fix
+  local here chosen fix
   origin_named || return 0
-  named=$ORIGIN_NAMED
-  here=$(gh repo view "$named" --json nameWithOwner -q .nameWithOwner 2>/dev/null) \
-    || die "refused — gh could not look up origin's repository, $named, which the issue commands use. Nothing was selected."
+  here=$(gh repo view "$ORIGIN_NAMED" --json nameWithOwner -q .nameWithOwner 2>/dev/null) \
+    || die "refused — gh could not look up origin's repository, $ORIGIN_NAMED, which the issue commands use. Nothing was selected."
   fix="Run \`gh repo set-default $here\` in the clone. Nothing was selected."
   chosen=$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null) \
     || die "refused — gh could not say which repository $CLONE resolves to, and the issue commands use its origin, $here. $fix"

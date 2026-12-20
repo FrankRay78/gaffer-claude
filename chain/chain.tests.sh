@@ -122,7 +122,6 @@ case "$1 $2" in
   *) echo "stub gh: unexpected call: $*" >&2; exit 1 ;;
 esac
 STUB
-# The stub ssh answers `ssh -G <host>`: github-work is an alias for github.com.
 cat > "$SB/bin/ssh" <<'STUB'
 #!/usr/bin/env bash
 [ "$2" = github-work ] && echo "hostname github.com" || echo "hostname $2"

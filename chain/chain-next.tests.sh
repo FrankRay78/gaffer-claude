@@ -118,7 +118,6 @@ case "$1 $2" in
     echo "stub gh: unexpected call: $*" >&2; exit 1 ;;
 esac
 STUB
-# The stub ssh answers `ssh -G <host>`: github-work is an alias for github.com.
 cat > "$SB/bin/ssh" <<'STUB'
 #!/usr/bin/env bash
 [ "$2" = github-work ] && echo "hostname github.com" || echo "hostname $2"
@@ -680,7 +679,6 @@ ok "an origin reached through an SSH host alias for GitHub is compared: gh resol
 echo o/r > "$STUB_DIR/gh-repo"
 fire --dry-run
 ok "… and gh resolving to origin's repository selects as before" '[ "$RC" = 0 ] && grep -qF "#5" <<<"$OUTPUT"'
-echo up/r > "$STUB_DIR/gh-repo"
 git -C "$CLONE" remote set-url origin git@elsewhere:o/r.git
 echo up/r > "$STUB_DIR/gh-repo"
 fire --dry-run

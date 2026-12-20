@@ -5,9 +5,8 @@
 
 # origin_named — sets ORIGIN_URL to origin's URL, trailing slash dropped, and ORIGIN_NAMED to the
 # repository it names as <owner>/<repo>, spelled as the URL spells it and not necessarily as GitHub
-# does now. Returns 1 where the clone has no origin, and 2 where the URL is not a GitHub one, for
-# the caller to word as it must. Called directly, never in a command substitution, which would
-# lose both variables.
+# does now. Returns 1 where the clone has no origin, and 2 where the URL is not a GitHub one.
+# Called directly, never in a command substitution, which would lose both variables.
 #
 # An SSH host alias (`git@github-work:o/r`) stands for the host ssh's config gives it, as gh reads
 # it. An http(s) URL has no alias to look up.

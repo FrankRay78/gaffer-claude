@@ -157,6 +157,10 @@ git -C "$REPO" remote set-url origin https://example.invalid/o/r.git
 run pick 13
 ok "an origin that is not on GitHub names no base" '[ "$RC" != 0 ] && [ -z "$OUT" ]'
 new_case
+git -C "$REPO" remote remove origin
+run pick 13
+ok "a clone with no origin names no base, and says origin is missing" '[ "$RC" != 0 ] && [ -z "$OUT" ] && grep -qF "no origin remote" <<<"$ERR"'
+new_case
 git -C "$REPO" remote set-url origin git@github-work:o/r.git
 run pick 13
 ok "an SSH host alias for GitHub is read as GitHub" '[ "$RC" = 0 ] && [ "$OUT" = main ]'

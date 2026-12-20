@@ -25,7 +25,11 @@ stack_err() { echo "stack: $*" >&2; }
 
 stack_repo() {
   local repo
-  origin_named || { stack_err "origin is not a GitHub repository"; return 1; }
+  origin_named
+  case $? in
+    1) stack_err "this clone has no origin remote"; return 1 ;;
+    2) stack_err "origin is not a GitHub repository"; return 1 ;;
+  esac
   repo=$(gh repo view "$ORIGIN_NAMED" --json nameWithOwner --jq .nameWithOwner </dev/null) && [ -n "$repo" ] \
     || { stack_err "gh could not look up origin's repository, $ORIGIN_NAMED"; return 1; }
   echo "$repo"
