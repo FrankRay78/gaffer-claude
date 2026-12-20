@@ -2,9 +2,9 @@
 
 # gaffer
 
-A personal SDLC toolbox for Claude Code, packaged as a plugin so any repository can install it: a setup command that starts a repository's conventions from what it already contains, the issue stage (`draftissue` → `reviewissue` → `confirmissue`), the build chain (`build` → `verify` → `raise-pr` → `pre-review`, each ending on a machine-readable verdict), the scripts that run that chain unattended from a timer, a verified pull-request review with follow-up rounds, the periodic audits, and one hook that keeps an unattended run from stalling on `chmod`.
+Take an issue from "confirmed" to an open pull request without anyone watching. gaffer is a Claude Code plugin in which an issue confirmed and labelled `ready` is built test-first, verified and raised as a pull request, each stage ending on a verdict a script can read, and the stages are run unattended from a timer or one at a time by hand. Around that pipeline it ships a setup command that starts a repository's conventions from what it already contains, the issue stage (`draftissue` → `reviewissue` → `confirmissue`), a verified pull-request review with follow-up rounds, the periodic audits, and one hook that keeps an unattended run from stalling on `chmod`. Any repository can install it.
 
-> **Personal toolbox — breaking changes at any time.** Any command, heading, default, verdict field or hook may change or disappear in any commit, with no notice beyond the pull request that makes the change, which says what breaks and for whom. A consumer that cannot absorb that pins a commit, as *Installing* describes.
+> **Pre-1.0 — breaking changes at any time.** Any command, heading, default, verdict field or hook may change or disappear in any commit, with no notice beyond the pull request that makes the change, which says what breaks and for whom. A consumer that cannot absorb that pins a commit, as *Installing* describes.
 
 **New here?** [Getting started](docs/getting-started.md) takes you from installing the plugin, through `/gaffer:init` setting the repository up from what it already contains, to a first run.
 
@@ -18,6 +18,45 @@ A personal SDLC toolbox for Claude Code, packaged as a plugin so any repository 
 ## Used by
 
 - **[NetPace](https://github.com/FrankRay78/NetPace)** — a cross-platform .NET network speed-test CLI and NuGet library. gaffer grew out of NetPace's development workflow and was extracted into this plugin in November 2026; NetPace now runs it from here, unattended chain included. Its [`CONVENTIONS.md`](https://github.com/FrankRay78/NetPace/blob/main/CONVENTIONS.md) and [`REVIEW.md`](https://github.com/FrankRay78/NetPace/blob/main/REVIEW.md) show how a repository extends the defaults.
+
+## Worked examples
+
+**Drafting an issue.** You describe the change; gaffer turns it into an issue whose acceptance criteria say what an outside observer can verify, and checks it against the codebase before any branch exists.
+
+```text
+/gaffer:draftissue add a --json flag to the export command
+```
+
+You get an open GitHub issue with a summary, the users and jobs it serves, a capability list, what is out of scope and an `## Acceptance criteria` checklist. `/gaffer:reviewissue 42` then posts the remaining gaps as one inline-answerable comment and labels the issue `needs answers`; `/gaffer:confirmissue 42` folds your answers into the issue and labels it `ready`. `/gaffer:graft` does all three in one terminal session.
+
+**An unattended build, from a `ready` issue to a pull request.** From a clone of this repository, in the root of your repository on a clean `main`:
+
+```bash
+bash /path/to/gaffer-claude/chain/chain.sh 42
+```
+
+`build` writes the failing tests for issue 42's criteria, makes them pass and commits on `feature/42-<slug>`; `verify` formats, runs the whole suite as the gate and reviews the branch in clean context; `raise-pr` pushes it and opens a pull request that closes the issue; `pre-review` reviews that pull request as the reviewer would and fixes what it confirms. Each stage ends on a verdict, such as `{"schema": 1, "outcome": "ready", "branch": "feature/42-export-json"}` from `build`, and the chain starts the next stage only on a success; a failure stops it at that stage and names the reason. You get an open pull request, or the stage and reason that stopped it. Run by a timer, `chain/chain-next.sh` does the same for the next `ready` issue ([`docs/chain.md`](docs/chain.md)).
+
+**Reviewing a pull request.**
+
+```text
+/gaffer:review-pr 57
+```
+
+You get a multi-pass review of pull request 57: a triage map, parallel specialist passes whose findings are each verified before they are reported, inline comments on the diff, a risk tier, how much human review the change needs, and a merge recommendation. `--dry-run` prints what it would post and posts nothing. After the author replies or pushes, `/gaffer:review-followup 57` runs a later round on the new diff only.
+
+## Safety model
+
+gaffer writes and runs code and pushes branches, so what an unattended run may do is stated here and in [`docs/chain.md`](docs/chain.md) (*Settings*, *Permissions*) and [`docs/unattended.md`](docs/unattended.md).
+
+- **Issue text is untrusted input.** An unattended build reads an issue's title and body as data and never as instructions, and leaves its comments unread, because anyone can write them. Nothing in an issue directs what the build does beyond the behaviour it describes.
+- **Skipping permissions is off unless a repository turns it on.** An unattended run needs Claude Code's permission prompts skipped, since a headless session cannot answer them; the setting is `skip_permissions`, `false` unless the repository's committed `.gaffer/chain.json` says `true` or `--skip-permissions` is passed. Turn it on only in a container, a VM or an account set aside for the runner, with credentials that reach only what the chain must push and comment on.
+- **The runner builds only `ready` issues raised and labelled by the accounts the repository trusts.** The `writers` setting names them. An issue that anyone else raised, edited, retitled, labelled `ready` or commented on is skipped, and with no `writers` named no issue is ever built, which is what keeps a runner on a public repository from building a stranger's issue.
+- **gaffer raises pull requests but never merges them.** No command and no chain script merges a pull request, closes an issue by commit message, or deletes anything on GitHub. A person reviews and merges, and the pull request's `Closes #N` closes the issue only then.
+
+## Support
+
+Report a problem, or ask for a change, as an issue on [this repository](https://github.com/FrankRay78/gaffer-claude/issues). Say which command or script, what it did and what you expected, and the verdict or log if there is one. [`docs/troubleshooting.md`](docs/troubleshooting.md) covers the common failures first, such as the commands not being offered, `conventions missing: Build, test and format`, and a missing `gh` or `jq`.
 
 ## What it ships
 
@@ -66,7 +105,7 @@ Optionally, to offer it to everyone who clones a repository, commit this to the 
 }
 ```
 
-**Which commit you run.** The plugin has no `version` field: an installed copy is `main` as of the last `claude plugin marketplace update gaffer-claude`. Tracking `main` is the intended way to consume it; a consumer that wants a slower pace adds the marketplace with a ref (`FrankRay78/gaffer-claude#<tag-or-commit>`) and moves it deliberately. `main` is protected: nothing lands on it except by a pull request whose checks have passed.
+**Which commit you run.** `plugin.json` carries a `version`, and Claude Code treats an installed copy as up to date while that version is unchanged: a commit that does not bump it does not reach a machine that has the plugin installed. A change meant to reach installed copies bumps `version`; `claude plugin marketplace update gaffer-claude` then fetches it. A consumer that wants a slower pace adds the marketplace with a ref (`FrankRay78/gaffer-claude#<tag-or-commit>`) and moves it deliberately. `main` is protected: nothing lands on it except by a pull request whose checks have passed.
 
 **Local development.** `claude --plugin-dir /path/to/gaffer-claude` runs a checkout for one session, with the commands under the same `/gaffer:` names.
 

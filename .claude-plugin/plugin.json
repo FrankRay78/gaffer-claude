@@ -1,6 +1,14 @@
 {
   "name": "gaffer",
-  "description": "A personal SDLC toolbox for Claude Code: repository setup from what it already contains; issue drafting, review and confirmation; build, verify, raise-pr and pre-review stages that end on a machine-readable verdict; a verified pull-request review with follow-up rounds; whole-codebase and dead-code audits; and a hook that keeps unattended runs from stalling on chmod. A repository extends the plugin's default CONVENTIONS.md and REVIEW.md with files of its own.",
+  "version": "0.1.0",
+  "description": "From an issue to a pull request, unattended: an issue confirmed and labelled ready is built test-first, verified and raised as a pull request, each stage ending on a verdict a script can read. Also repository setup from what it already contains, issue drafting, review and confirmation, a verified pull-request review with follow-up rounds, whole-codebase and dead-code audits, and a hook that keeps unattended runs from stalling on chmod. A repository extends the plugin's default CONVENTIONS.md and REVIEW.md with files of its own.",
+  "author": {
+    "name": "Frank Ray",
+    "url": "https://github.com/FrankRay78"
+  },
+  "homepage": "https://github.com/FrankRay78/gaffer-claude",
+  "repository": "https://github.com/FrankRay78/gaffer-claude",
+  "license": "MIT",
   "keywords": [
     "sdlc",
     "tdd",

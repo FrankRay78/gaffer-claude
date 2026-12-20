@@ -13,6 +13,7 @@ How this plugin is changed. It has one author and a short list of repositories t
 - **A document does not list a set the tree already defines**, such as the test matrices, the chain scripts or a folder's contents, where it can point at the source instead: say where the set lives and what rule picks its members, as *Tests and checks* does for the matrices. A hand-kept listing drifts the day a file is added, and a reader trusts it over the tree.
 - **`templates/` mirrors `defaults/`.** Each template has exactly the `## ` headings of the default file of the same name, in the same order: `/gaffer:init` takes its heading list from the templates, so a heading added to a default and not to its template drops out of what init looks for.
 - **Pre-1.0: breaking changes need no approval, and each pull request says what breaks and for whom.** That line in the pull request body is the whole notice a consumer gets, so write it even when the answer is "nothing".
+- **`version` in `.claude-plugin/plugin.json` is bumped to release a change.** Claude Code does not update an installed copy whose `version` is unchanged, so a change that should reach installed copies carries a bump, in the pull request that makes it. Stay below 1.0 until the maintainer tags it.
 - **Learnings arrive by issue.** A consuming repository that finds a command wrong raises an issue or pull request here; it never edits a plugin checkout. When you fix one, say which repository and run showed it, so the fix can be checked against the case.
 
 ## Tests and checks
