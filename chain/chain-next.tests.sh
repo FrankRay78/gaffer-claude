@@ -663,6 +663,11 @@ rm -f "$STUB_DIR/gh-fail-repo-choice" "$STUB_DIR/gh-log"; touch "$STUB_DIR/gh-fa
 fire --dry-run
 ok "gh unable to look up origin's repository: refused, never assumed" '[ "$RC" != 0 ] && grep -qF "look up origin" <<<"$OUTPUT" && ! grep -q "^issue|list" "$STUB_DIR/gh-log"'
 rm -f "$STUB_DIR/gh-fail-repo-lookup"
+git -C "$CLONE" remote set-url origin https://example.invalid/o/r.git
+touch "$STUB_DIR/gh-fail-repo-choice"
+fire --dry-run
+ok "with an origin that is not on GitHub, gh unable to say which repository is still refused, never assumed" '[ "$RC" != 0 ] && grep -qF "gh could not say which repository this is" <<<"$OUTPUT" && ! grep -qF "would build" <<<"$OUTPUT"'
+rm -f "$STUB_DIR/gh-fail-repo-choice"
 git -C "$CLONE" remote set-url origin git@github.com:old/name.git
 echo o/r > "$STUB_DIR/gh-renamed"
 fire --dry-run
