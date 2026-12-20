@@ -1,6 +1,6 @@
 # The verdict schema
 
-Every stage command in the build chain — `/gaffer:build`, `/gaffer:verify`, `/gaffer:raise-pr` and `/gaffer:pre-review` — and `/gaffer:refresh-pr` ends its report with a verdict: one JSON object, the last thing in the report, saying whether the stage succeeded and what it produced. The human-readable report sits above it. The verdict is the contract between the commands and whatever drives them — a chain script that starts the next stage only on a success verdict and stops on anything else, or the refresh script that accepts a resolution only on one. This file is the one place the schema is stated: the commands show the verdict they write and a repository's chain says how it reads it, and both point here for the fields.
+Every stage command in the build chain — `/gaffer:build`, `/gaffer:verify`, `/gaffer:raise-pr` and `/gaffer:pre-review` — and `/gaffer:refresh-pr` ends its report with a verdict: one JSON object, the last thing in the report, saying whether the stage succeeded and what it produced. The human-readable report sits above it. The verdict is the contract between the commands and whatever drives them — a chain script that starts the next stage only on a success verdict and stops on anything else, or the refresh script that accepts a resolution only on one. This file is the one place the schema is stated: the commands show the verdict they write and the plugin's own chain scripts, `chain/chain.sh` and `chain/refresh-pr.sh`, say how they read it, and both point here for the fields.
 
 ## Version 1
 

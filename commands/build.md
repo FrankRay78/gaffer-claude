@@ -5,7 +5,7 @@ argument-hint: "<issue reference> [--base <branch>]"
 
 Read `CLAUDE.md` for project context, and the conventions as *Repository conventions* below says, before proceeding.
 
-`/gaffer:build` is the first stage in the `/gaffer:build` → `/gaffer:verify` → `/gaffer:raise-pr` chain: it turns **one issue** into a green, committed feature branch. It does not format, review, push, open a PR, or merge — `/gaffer:verify` and `/gaffer:raise-pr` own all of that, and you run them yourself afterwards.
+`/gaffer:build` is the first stage in the `/gaffer:build` → `/gaffer:verify` → `/gaffer:raise-pr` → `/gaffer:pre-review` chain: it turns **one issue** into a green, committed feature branch. It does not format, review, push, open a PR, or merge — `/gaffer:verify`, `/gaffer:raise-pr` and `/gaffer:pre-review` own all of that, and you run them yourself afterwards.
 
 `/gaffer:build` is designed to run to completion **without prompting** once it has an issue number, so it can be driven back-to-back as well as invoked directly.
 

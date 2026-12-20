@@ -6,6 +6,17 @@ Run this command at the end of a working session, after completing a feature, or
 
 The order of preference for where a learning lands: **fix the rule that misfired** > **enforce it deterministically** > **write a memory entry**. Memory is the fallback, never the default: it costs context every session and only works when recall lands and Claude honours it.
 
+## Repository conventions
+
+The test conventions a learning that becomes a test is written to live in two files, read section by section: the plugin's defaults in `${CLAUDE_PLUGIN_ROOT}/defaults/CONVENTIONS.md`, and the repository's own `CONVENTIONS.md` at the root of the repository this command runs in, written as additions to the defaults. Read the default section first, then the repository's, which wins where they conflict and stands alone where its first line is `Replaces the default.`. The headings this command reads:
+
+| Heading | Supplies |
+|---|---|
+| `Testing` | the test conventions step 9 writes a code-shape or invariant test to |
+| `Test-driven development` | the RED-GREEN rule step 9 holds that test to, including the carve-out for configuration, tooling and CI |
+
+Where neither file has a heading, step 9 runs on its generic text alone.
+
 ## Steps
 
 1. **Detect branch context (no hard gate — always proceed)**: The conversation scan is the primary source and runs unconditionally.

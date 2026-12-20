@@ -5,7 +5,7 @@
 # An agent that wants to run a throwaway script to verify its own work reaches for
 # `chmod +x script.sh`. In a repository that keeps `Bash(chmod:*)` on `permissions.ask`, that
 # call STALLS an interactive run until a human answers, or is SILENTLY DENIED in a headless one —
-# so an unattended /gaffer:build → /gaffer:verify → /gaffer:raise-pr chain either waits forever or carries on quietly
+# so an unattended /gaffer:build → /gaffer:verify → /gaffer:raise-pr → /gaffer:pre-review chain either waits forever or carries on quietly
 # degraded. In one measured comparison two reviewers each blocked well over an hour on exactly
 # this call.
 #

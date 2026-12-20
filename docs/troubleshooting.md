@@ -10,7 +10,7 @@
 
 ## `/gaffer:build` stops without starting
 
-It checks its starting point first: nothing uncommitted but the setup files `/gaffer:init` writes, none of which `origin/main` has changed, `main` checked out, no unpushed local commits, an open issue with no open PR, no leftover branch holding uninspected commits or a setup commit this run would lose, and no new dependency in a library the repository marks as dependency-controlled. Its report names which failed. It never resets, stashes or deletes anything to clear its own way.
+It checks its starting point first: nothing uncommitted but the setup files `/gaffer:init` writes, none of which `origin/main` has changed, `main` checked out, no unpushed local commits, an open issue with no open PR, and no leftover branch holding uninspected commits or a setup commit this run would lose. Its report names which failed. It never resets, stashes or deletes anything to clear its own way. A later stop is not a starting-point check: where the issue cannot be built without a new dependency in a library the repository marks as dependency-controlled, it stops mid-build and says so.
 
 ## A reviewer subagent could not be found
 
@@ -38,7 +38,7 @@ Read the comment: it names the stage, the reason and the log on the build machin
 
 ## The runner refused to start
 
-Its message names what it refused on, before anything was selected: a settings key missing, misspelt or wrongly shaped; a plugin checkout that is not on `main`, has local edits or commits, or has no `origin/main`; a clone not marked `chain-next.dedicated`; or a missing tool — `flock` on macOS, most often. Nothing was reset and no issue was parked.
+Its message names what it refused on, before anything was selected: a settings key missing, misspelt or wrongly shaped; a plugin checkout that is not on `main`, has local edits or commits, or has no `origin/main`; a clone not marked `chain-next.dedicated`; or a missing tool, `flock` most often. Nothing was reset and no issue was parked.
 
 ## A command behaved wrongly for this repository
 
