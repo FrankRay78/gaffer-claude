@@ -102,7 +102,7 @@ Optionally, to offer it to everyone who clones a repository, commit this to the 
 commands/         the slash commands
 skills/           tracker/SKILL.md, how each tracker operation is carried out — the one file to replace for another tracker — and its test matrix
 hooks/            hooks.json, no-chmod.sh and its test matrix
-chain/            the scripts that run the chain, the runner, the pull request refresh and a stats repository's records, each with its test matrix — run from a clone, on Linux; the commands also run stack.sh and pr-record.sh from the installed plugin
+chain/            the scripts that run the chain, the runner, the pull request refresh and a stats repository's records, all but two with a test matrix beside them — run from a clone, on Linux; the commands also run stack.sh and pr-record.sh from the installed plugin
 init/             setup.sh, the mechanical part of /gaffer:init and the check build makes before committing what init wrote, and its test matrix
 defaults/         what the commands and the chain run on when a repository says nothing: conventions, review criteria and every unattended stage's model and effort
 templates/        copyable starting points: a repository's own CONVENTIONS.md and REVIEW.md, and the workflows a stats repository copies

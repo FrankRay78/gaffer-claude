@@ -74,7 +74,7 @@ The three that run Claude pin `anthropics/claude-code-action` to a full commit, 
 commands/         the slash commands, one markdown file each
 skills/           tracker/SKILL.md, the one skill: how each tracker operation is carried out, and the matrix that keeps its calls there
 hooks/            hooks.json, no-chmod.sh and its test matrix
-chain/            the chain scripts, each with its test matrix beside it (*Tests and checks*)
+chain/            the chain scripts, all but two with a test matrix beside them (*Tests and checks*)
 init/             setup.sh and its test matrix
 defaults/         what the commands and the chain run on when a repository says nothing: its conventions, its review criteria and every unattended stage's model and effort
 templates/        copyable starting points: a repository's own CONVENTIONS.md and REVIEW.md, and the workflows a stats repository copies
