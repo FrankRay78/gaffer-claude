@@ -172,6 +172,7 @@ ready()    { echo '{"schema": 1, "outcome": "ready", "branch": "feature/270-x"}'
 verified() { echo '{"schema": 1, "outcome": "verified", "branch": "feature/270-x"}'; }
 raised()   { echo '{"schema": 1, "outcome": "raised", "pr": "https://github.com/o/r/pull/9"}'; }
 pre_reviewed() { echo '{"schema": 1, "outcome": "pre-reviewed", "pr": "https://github.com/o/r/pull/9"}'; }
+all_ok() { reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"; }
 # failed <reason> — the failure verdict, with the reason JSON-encoded by jq so a quote or a
 # backslash in it is the stage's own and not a broken verdict.
 failed()   { jq -n -c --arg r "$1" '{schema: 1, outcome: "failed", reason: $r}'; }
@@ -256,11 +257,11 @@ ok "every stage waits for its own background agents however long they run" '[ "$
 ok "no stage can read the terminal" '[ ! -f "$STUB_DIR/stdin-leak" ]'
 ok "the closing line names the pull request that was raised" 'last_line | grep -qF "chain: done — https://github.com/o/r/pull/9"'
 new_case
-reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"
+all_ok
 chain 270
 ok "every stage runs on its own row of the settings file" '[ "$RC" = 0 ] && default_flags 1 "$DEFAULT_BUILD" && default_flags 2 "$DEFAULT_VERIFY" && default_flags 3 "$DEFAULT_RAISE_PR" && default_flags 4 "$DEFAULT_PRE_REVIEW"'
 new_case
-reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"
+all_ok
 git -C "$REPO" rm -q -r .gaffer && git -C "$REPO" commit -q -m "no settings"
 chain 270
 ok "with no settings file every stage runs on the plugin's own row" '[ "$RC" = 0 ] && plugin_flags 1 build && plugin_flags 2 verify && plugin_flags 3 raise-pr && plugin_flags 4 pre-review'
@@ -268,7 +269,7 @@ ok "… and no stage skips permissions" '! grep -qF -- "--dangerously-skip-permi
 chain --dry-run 270
 ok "… and the dry run names the plugin's file as the one read" '[ "$RC" = 0 ] && grep -qF "settings: $PLUGIN_ROOT/defaults/chain.json" <<<"$OUTPUT"'
 new_case
-reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"
+all_ok
 settings_raw '{"skip_permissions": false, "stages": {"verify": {"effort": "max"}, "raise-pr": {"model": "m-raise"}}}'
 chain 270
 ok "a settings file's rows are read over the plugin's, field by field, and a stage it does not name keeps the plugin's row" '[ "$RC" = 0 ] && plugin_flags 1 build && flags_are 2 "$(jq -r ".stages.verify.model" "$PLUGIN_ROOT/defaults/chain.json")" max && flags_are 3 m-raise "$(jq -r ".stages[\"raise-pr\"].effort" "$PLUGIN_ROOT/defaults/chain.json")" && plugin_flags 4 pre-review'
@@ -276,41 +277,41 @@ chain --dry-run 270
 ok "… and the dry run names both files" '[ "$RC" = 0 ] && grep -qF "settings: .gaffer/chain.json, over $PLUGIN_ROOT/defaults/chain.json" <<<"$OUTPUT"'
 echo "Permissions are skipped only on request:"
 new_case
-reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"
+all_ok
 chain --skip-permissions 270
 ok "with --skip-permissions every stage runs with --dangerously-skip-permissions" '[ "$RC" = 0 ] && [ "$(grep -cF -- "--dangerously-skip-permissions|" "$STUB_DIR/log" 2>/dev/null)" = 4 ]'
 echo "The settings file's skip_permissions skips them too, and the option cannot switch it off:"
 skipped_everywhere='[ "$(grep -cF -- "--dangerously-skip-permissions|" "$STUB_DIR/log" 2>/dev/null)" = 4 ]'
 skipped_nowhere='! grep -qF -- "--dangerously-skip-permissions|" "$STUB_DIR/log"'
 new_case
-reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"
+all_ok
 settings '{"skip_permissions": true}'
 chain 270
 ok "with skip_permissions true in .gaffer/chain.json and no option, every stage skips permissions" '[ "$RC" = 0 ] && '"$skipped_everywhere"
 new_case
-reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"
+all_ok
 settings '{"skip_permissions": true}'
 chain --skip-permissions 270
 ok "with skip_permissions true and the option too, every stage skips permissions once" '[ "$RC" = 0 ] && '"$skipped_everywhere"' && [ "$(grep -oF -- "--dangerously-skip-permissions|" "$STUB_DIR/log" | grep -c "")" = 4 ]'
 new_case
-reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"
+all_ok
 over_base '{"skip_permissions": true}' > "$SB/case$cases/named.json"
 chain --settings "$SB/case$cases/named.json" 270
 ok "with skip_permissions true in a file named by --settings, every stage skips permissions" '[ "$RC" = 0 ] && '"$skipped_everywhere"
 new_case
-reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"
+all_ok
 settings '{"skip_permissions": true}'
 over_base '{"skip_permissions": false}' > "$SB/case$cases/named.json"
 chain --settings "$SB/case$cases/named.json" 270
 ok "--settings is read instead of .gaffer/chain.json for skip_permissions too" '[ "$RC" = 0 ] && [ "$(calls)" = 4 ] && '"$skipped_nowhere"
 for quiet in '{"skip_permissions": false}' '{"skip_permissions": null}' '{"stages": {}}'; do
   new_case
-  reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"
+  all_ok
   settings "$quiet"
   chain 270
   ok "with $quiet and no option, no stage skips permissions" '[ "$RC" = 0 ] && '"$skipped_nowhere"
   new_case
-  reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"
+  all_ok
   settings "$quiet"
   chain --skip-permissions 270
   ok "with $quiet, --skip-permissions still skips them for every stage" '[ "$RC" = 0 ] && '"$skipped_everywhere"
@@ -340,33 +341,33 @@ for bad in '{"skip_permissions": "yes"}' '{"skip_permissions": "true"}' '{"skip_
 done
 echo "The settings file names each stage's model and effort:"
 new_case
-reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"
+all_ok
 settings '{"stages": {"build": {"model": "m-build", "effort": "low"}, "verify": {"model": "m-verify", "effort": "medium"}, "raise-pr": {"model": "m-raise", "effort": "high"}}}'
 chain 270
 ok ".gaffer/chain.json in the repository is read without being named, and each stage takes its own row" '[ "$RC" = 0 ] && flags_are 1 m-build low && flags_are 2 m-verify medium && flags_are 3 m-raise high'
 new_case
-reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"
+all_ok
 settings '{"stages": {"verify": {"effort": "max"}}}'
 chain 270
 ok "a row changes only its own stage" '[ "$RC" = 0 ] && default_flags 1 "$DEFAULT_BUILD" && flags_are 2 m-verify max && default_flags 3 "$DEFAULT_RAISE_PR"'
 new_case
-reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"
+all_ok
 settings '{"clone": "~/x", "writers": ["User:someone"], "stages": {"build": {"model": "m-build"}}}'
 chain 270
 ok "the runner's keys in the same file are not the chain's business" '[ "$RC" = 0 ] && flags_are 1 m-build high'
 new_case
-reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"
+all_ok
 settings '{"stages": {"build": {"model": "m-repo", "effort": "low"}}}'
 over_base '{"stages": {"build": {"model": "m-named", "effort": "xhigh"}}}' > "$SB/case$cases/named.json"
 chain --settings "$SB/case$cases/named.json" 270
 ok "--settings names the file to read, over the repository's own" '[ "$RC" = 0 ] && flags_are 1 m-named xhigh'
 new_case
-reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"
+all_ok
 settings '{"stages": {"build": {"model": "m-build", "effort": "low"}}}'
 CHAIN_MODEL=test-model chain 270
 ok "a model override wins over the file, and the effort stays the file's" '[ "$RC" = 0 ] && flags_are 1 test-model low && flags_are 2 test-model high'
 new_case
-reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"
+all_ok
 settings '{"stages": {"build": {"model": "m-build", "effort": "low"}, "review-pr": {"model": "m-w", "effort": "max"}, "review-followup": {"model": "m-w", "effort": "max"}, "claude-mention": {"model": "m-w", "effort": "max"}, "reviewissue": {"model": "m-w", "effort": "max"}, "reviewissue-refine": {"model": "m-w", "effort": "max"}, "confirmissue": {"model": "m-w", "effort": "max"}}}'
 chain 270
 ok "the rows for stages a workflow starts sit in the same file, and change no stage the chain runs" '[ "$RC" = 0 ] && flags_are 1 m-build low && default_flags 2 "$DEFAULT_VERIFY" && ! grep -qF -- "--model|m-w|" "$STUB_DIR/log"'
@@ -424,11 +425,11 @@ do
 done
 echo "The issue reference is the tracker's to read, never the chain's:"
 new_case
-reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"
+all_ok
 chain "#270"
 ok "an issue written #270 is handed to the stages as typed" '[ "$RC" = 0 ] && prompt_is 1 "/gaffer:build #270" && prompt_is 3 "/gaffer:raise-pr --draft #270"'
 new_case
-reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"
+all_ok
 chain PROJ-12
 ok "a reference in another tracker's form is handed on as typed, with no change to the chain" '[ "$RC" = 0 ] && prompt_is 1 "/gaffer:build PROJ-12" && prompt_is 3 "/gaffer:raise-pr --draft PROJ-12"'
 # The first stage's first read of the issue is what refuses a reference: the stub plays a build
@@ -446,12 +447,12 @@ new_case
 chain ""
 ok "an empty reference is the one the chain refuses itself: usage, no stage started" '[ "$RC" = 1 ] && [ "$(calls)" = 0 ] && grep -q usage <<<"$OUTPUT"'
 new_case
-reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"
+all_ok
 settings '{"tracker": "jira"}'
 chain 270
 ok "the chain reads no tracker setting: a file that names one runs like any other" '[ "$RC" = 0 ] && [ "$(calls)" = 4 ]'
 new_case
-reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"
+all_ok
 SPACED="$SB/case$cases/my plugin"
 mkdir -p "$SPACED/chain" "$SPACED/.claude-plugin" "$SPACED/defaults"
 cp "$CHAIN" "$SPACED/chain/chain.sh"
@@ -465,11 +466,11 @@ ok "… to read as well as to load" '[ "$(grep -cF -- "--add-dir|$SPACED|" "$STU
 
 echo "The chain passes no permission rule of its own:"
 new_case
-reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"
+all_ok
 chain 270
 ok "under the repository's own permissions no stage is passed an allow rule" '[ "$RC" = 0 ] && [ "$(calls)" = 4 ] && ! grep -qiE -- "--allowed-?tools" "$STUB_DIR/log"'
 new_case
-reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"
+all_ok
 chain --skip-permissions 270
 ok "… nor with permissions skipped" '[ "$RC" = 0 ] && [ "$(calls)" = 4 ] && ! grep -qiE -- "--allowed-?tools" "$STUB_DIR/log"'
 
@@ -584,7 +585,7 @@ new_case
 reply 1 "$(ready)"
 echo 30 > "$STUB_DIR/sleep-2"
 CHAIN_STAGE_TIMEOUT=1 chain 270
-ok "a stalled stage names no earlier stage's session either" '[ "$RC" = 1 ] && ! closing | grep -q "sess-1" && closing | grep -q "no session id was captured"'
+ok "a stalled stage names no earlier stage's session either" '[ "$RC" = 1 ] && [ "$(calls)" = 2 ] && closing | grep -q stalled && closing | grep -qF "[2/4] verify" && ! closing | grep -q "sess-1" && closing | grep -q "no session id was captured"'
 
 echo "A stage with no readable verdict is a failure:"
 new_case
@@ -1155,7 +1156,7 @@ before="$(repo_state)"
 CHAIN_STAGE_TIMEOUT=0 chain --dry-run 270
 ok "a zero override is still told what would run" '[ "$RC" = 0 ] && [ "$(calls)" = 0 ] && [ "$(repo_state)" = "$before" ]'
 new_case
-reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"
+all_ok
 CHAIN_STAGE_TIMEOUT=60 chain 270
 ok "a non-zero override is still accepted" '[ "$RC" = 0 ] && [ "$(calls)" = 4 ]'
 new_case
@@ -1163,7 +1164,7 @@ before="$(repo_state)"
 CHAIN_STAGE_TIMEOUT=abc chain 270
 ok "an override that is not a whole number is refused as a configuration fault (78) before any stage starts" '[ "$RC" = 78 ] && [ "$(calls)" = 0 ] && grep -q "CHAIN_STAGE_TIMEOUT" <<<"$OUTPUT" && [ "$(repo_state)" = "$before" ]'
 new_case
-reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"
+all_ok
 CHAIN_STAGE_TIMEOUT= chain 270
 ok "an empty override is no override" '[ "$RC" = 0 ] && [ "$(calls)" = 4 ]'
 
@@ -1179,7 +1180,7 @@ ok "the pre-review's report reaches the output" 'grep -qF "left 2 Minor notes" <
 ok "the closing line names the pull request" 'last_line | grep -qF "chain: done — https://github.com/o/r/pull/9"'
 new_case
 settings '{"stages": {"pre-review": {"model": "m-pre", "effort": "max"}}}'
-reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"
+all_ok
 chain 270
 ok "the pre-review stage takes its own row in stages" '[ "$RC" = 0 ] && flags_are 4 m-pre max'
 new_case
@@ -1229,7 +1230,6 @@ gh_writes() { if [ -f "$STUB_DIR/gh-log" ]; then grep -c '^pr|edit|' "$STUB_DIR/
 sent() { jq -c "$1" "$STUB_DIR/dispatched" 2>/dev/null; }
 dispatches() { local c; c=$(grep -c '^workflow|run|' "$STUB_DIR/gh-log" 2>/dev/null); echo "${c:-0}"; }
 untouched() { [ "$(gh_writes)" = 0 ] && [ "$(cat "$STUB_DIR/pr-body.md")" = "Closes #270." ]; }
-all_ok() { reply 1 "$(ready)"; reply 2 "$(verified)"; reply 3 "$(raised)"; reply 4 "$(pre_reviewed)"; }
 all_costs() { costs 1 1000 1.00; costs 2 2000 2.50; costs 3 300 0.25; costs 4 4000 4.00; }
 # counted <outcome payload> <findings> — a success verdict carrying its findings counts.
 counted() { jq -c --argjson f "$2" '. + {findings: $f}' <<<"$1"; }
@@ -1352,11 +1352,11 @@ ok "cleaned and cut to 256 characters, in a bundle that passes the shape check" 
 echo "Where main names a stats repository, the records go there, as schema 2:"
 new_case
 all_counted
-printf '{"stats": {"repo": "FrankRay78/NetPace-stats"}}\n' > "$STUB_DIR/main-settings"
+printf '{"stats": {"repo": "o/r-stats"}}\n' > "$STUB_DIR/main-settings"
 chain 270
 ok "exits 0, the closing line naming the pull request" '[ "$RC" = 0 ] && [ "$(last_line)" = "chain: done — https://github.com/o/r/pull/9" ]'
 ok "one dispatch, to the stats repository's gaffer-record.yml, and none to origin's" \
-  '[ "$(dispatches)" = 1 ] && grep -q "^workflow|run|gaffer-record.yml|--repo|FrankRay78/NetPace-stats|-f|pr=9|-f|record=" "$STUB_DIR/gh-log"'
+  '[ "$(dispatches)" = 1 ] && grep -q "^workflow|run|gaffer-record.yml|--repo|o/r-stats|-f|pr=9|-f|record=" "$STUB_DIR/gh-log"'
 ok "a schema 2 bundle naming origin's repository and the pull request, which passes the shape check" \
   '[ "$(sent "[.schema, .repo, .pr]")" = "[2,\"o/r\",9]" ] && bash "$HERE/pr-record.sh" check "$STUB_DIR/dispatched" >/dev/null'
 ok "where no reply shows a model, each stage's record names the model and effort it was configured with" \
@@ -1364,7 +1364,7 @@ ok "where no reply shows a model, each stage's record names the model and effort
 ok "no record carries a variant" '[ "$(sent "[.records[] | has(\"variant\")] | unique")" = "[false]" ]'
 ok "and carries the cost and counts as before" \
   '[ "$(sent "[.records[].cost.total_cost_usd * 100]")" = "[100,250,25,400]" ] && [ "$(sent ".records[1].findings")" = "$VERIFY_FOUND" ]'
-ok "one line says where they went" 'grep -qx "chain: sent the records of https://github.com/o/r/pull/9 to FrankRay78/NetPace-stats." <<<"$OUTPUT"'
+ok "one line says where they went" 'grep -qx "chain: sent the records of https://github.com/o/r/pull/9 to o/r-stats." <<<"$OUTPUT"'
 new_case
 all_counted
 printf '{"clone": "~/x"}\n' > "$STUB_DIR/main-settings"
@@ -1379,7 +1379,7 @@ rm "$STUB_DIR/main-settings"
 chain 270
 ok "no settings file on main: no dispatch, and the same line" \
   '[ "$RC" = 0 ] && [ "$(dispatches)" = 0 ] && grep -qx "chain: main.s .gaffer/chain.json names no stats repository, so no records were sent." <<<"$OUTPUT"'
-for entry in '{"stats": {}}' '{"stats": "FrankRay78/NetPace-stats"}' '{"stats": {"repo": "not a repo"}}'; do
+for entry in '{"stats": {}}' '{"stats": "o/r-stats"}' '{"stats": {"repo": "not a repo"}}'; do
   new_case
   all_counted
   printf '%s\n' "$entry" > "$STUB_DIR/main-settings"
@@ -1389,13 +1389,13 @@ for entry in '{"stats": {}}' '{"stats": "FrankRay78/NetPace-stats"}' '{"stats": 
 done
 new_case
 all_counted
-printf '{"stats": {"repo": "FrankRay78/NetPace-stats"}}\n' > "$STUB_DIR/main-settings"
+printf '{"stats": {"repo": "o/r-stats"}}\n' > "$STUB_DIR/main-settings"
 CHAIN_MODEL=test-model chain 270
 ok "the records name the model a stage ran on, an override included" \
   '[ "$(sent "[.records[].model] | unique")" = "[\"test-model\"]" ]'
 new_case
 all_counted
-printf '{"stats": {"repo": "FrankRay78/NetPace-stats"}}\n' > "$STUB_DIR/main-settings"
+printf '{"stats": {"repo": "o/r-stats"}}\n' > "$STUB_DIR/main-settings"
 CHAIN_MODEL="claude+opus" chain 270
 ok "a model name a schema 2 record cannot hold: no dispatch, and one line naming it" \
   '[ "$RC" = 0 ] && [ "$(dispatches)" = 0 ] && grep -q "^chain: .*not kept.*model and effort could not be made: pr-record: .claude+opus. is not a model name" <<<"$OUTPUT"'
@@ -1407,11 +1407,11 @@ ok "main's settings that cannot be read: no dispatch, one line giving gh's reaso
   '[ "$RC" = 0 ] && [ "$(dispatches)" = 0 ] && [ "$(grep -c "not kept" <<<"$OUTPUT")" = 1 ] && grep -q "^chain: .*not kept.*HTTP 502" <<<"$OUTPUT" && [ "$(last_line)" = "chain: done — https://github.com/o/r/pull/9" ] && untouched'
 new_case
 all_counted
-printf '{"stats": {"repo": "FrankRay78/NetPace-stats"}}\n' > "$STUB_DIR/main-settings"
+printf '{"stats": {"repo": "o/r-stats"}}\n' > "$STUB_DIR/main-settings"
 touch "$STUB_DIR/gh-fail-dispatch"
 chain 270
 ok "a dispatch the stats repository refuses: one line saying so, and the outcome unchanged" \
-  '[ "$RC" = 0 ] && [ "$(grep -c "not kept" <<<"$OUTPUT")" = 1 ] && grep -q "^chain: .*not kept.*FrankRay78/NetPace-stats" <<<"$OUTPUT" && [ "$(dispatches)" = 1 ] && ! grep -q "^workflow|run|.*|--repo|o/r|" "$STUB_DIR/gh-log"'
+  '[ "$RC" = 0 ] && [ "$(grep -c "not kept" <<<"$OUTPUT")" = 1 ] && grep -q "^chain: .*not kept.*o/r-stats" <<<"$OUTPUT" && [ "$(dispatches)" = 1 ] && ! grep -q "^workflow|run|.*|--repo|o/r|" "$STUB_DIR/gh-log"'
 
 # SCENARIO: Chain fails before a pull request exists
 echo "A chain that stops before a pull request exists sends nothing, and says so:"

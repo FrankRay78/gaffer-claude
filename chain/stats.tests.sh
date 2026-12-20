@@ -74,17 +74,17 @@ cells() {
 echo "Storing a bundle writes each record to its own file:"
 new_case
 rm -f "$SB/id"
-bundle FrankRay78/NetPace 658 "$(rec Build 2026-12-07T16:41:10Z 1.5 claude-opus-5-5 max)" "$(rec 'Raise PR' 2026-12-07T17:02:00Z 0.25 claude-sonnet-5-5 low)"
+bundle o/r 658 "$(rec Build 2026-12-07T16:41:10Z 1.5 claude-opus-5-5 max)" "$(rec 'Raise PR' 2026-12-07T17:02:00Z 0.25 claude-sonnet-5-5 low)"
 run store bundle.json
 ok "one file per record, under the repository and pull request, named by time, run and id" \
-  '[ "$RC" = 0 ] && [ "$(stored | paste -sd,)" = "records/FrankRay78/NetPace/658/2026-12-07T16-41-10Z-build-00000001.json,records/FrankRay78/NetPace/658/2026-12-07T17-02-00Z-raise-pr-00000002.json" ]'
+  '[ "$RC" = 0 ] && [ "$(stored | paste -sd,)" = "records/o/r/658/2026-12-07T16-41-10Z-build-00000001.json,records/o/r/658/2026-12-07T17-02-00Z-raise-pr-00000002.json" ]'
 ok "each file holds its record as it came" \
-  '[ "$(jq -c . "$ROOT/records/FrankRay78/NetPace/658/2026-12-07T16-41-10Z-build-00000001.json")" = "$(jq -c ".records[0]" "$ROOT/bundle.json")" ]'
-printf '{"corrected": true}\n' > "$ROOT/records/FrankRay78/NetPace/658/2026-12-07T16-41-10Z-build-00000001.json"
+  '[ "$(jq -c . "$ROOT/records/o/r/658/2026-12-07T16-41-10Z-build-00000001.json")" = "$(jq -c ".records[0]" "$ROOT/bundle.json")" ]'
+printf '{"corrected": true}\n' > "$ROOT/records/o/r/658/2026-12-07T16-41-10Z-build-00000001.json"
 run store bundle.json
 ok "a record delivered again is left alone, so a hand correction to it stands" \
-  '[ "$RC" = 0 ] && [ "$(jq -c . "$ROOT/records/FrankRay78/NetPace/658/2026-12-07T16-41-10Z-build-00000001.json")" = "{\"corrected\":true}" ] && [ "$(stored | wc -l)" = 2 ]'
-bundle FrankRay78/NetPace 658 "$(rec 'Review 2' 2026-12-08T09:00:00Z 0.4 m high '{"risk":"Low"}')"
+  '[ "$RC" = 0 ] && [ "$(jq -c . "$ROOT/records/o/r/658/2026-12-07T16-41-10Z-build-00000001.json")" = "{\"corrected\":true}" ] && [ "$(stored | wc -l)" = 2 ]'
+bundle o/r 658 "$(rec 'Review 2' 2026-12-08T09:00:00Z 0.4 m high '{"risk":"Low"}')"
 run store bundle.json
 ok "a follow-up round's file is named for its round" '[ "$RC" = 0 ] && stored | grep -qF "/658/2026-12-08T09-00-00Z-review-2-00000003.json"'
 
@@ -574,9 +574,10 @@ cp -r "$ROOT/out" "$ROOT/before"
 one=$(cd "$ROOT" && ls records/o/r/7/*.json | head -1)
 # left_out <label> <path> — builds, checks that path alone is left out, then removes it.
 left_out() {
-  local path=$2
+  local path=$2 listed
+  listed=$(ls -a "$ROOT")
   run build
-  ok "$1" '[ "$RC" = 0 ] && [ "$(left)" = "$path" ] && grep -qF "$path" <<<"$OUTPUT" && cmp -s "$ROOT/out/records.jsonl" "$ROOT/before/records.jsonl" && { [ -e "$ROOT/$path" ] || [ -L "$ROOT/$path" ]; } && ! ls -a "$ROOT" | grep -q "^.stats-build"'
+  ok "$1" '[ "$RC" = 0 ] && [ "$(left)" = "$path" ] && grep -qF "$path" <<<"$OUTPUT" && cmp -s "$ROOT/out/records.jsonl" "$ROOT/before/records.jsonl" && { [ -e "$ROOT/$path" ] || [ -L "$ROOT/$path" ]; } && [ "$(ls -a "$ROOT")" = "$listed" ] && ! grep -q "^.stats-build" <<<"$listed"'
   rm -r "$ROOT/$path"
 }
 bad=records/o/r/7/bad.json
@@ -610,13 +611,16 @@ run build
 cp -r "$ROOT/out" "$ROOT/before"
 mkdir "$ROOT/bin"
 # fails <label> <tool> <arguments-pattern> <status> — builds with <tool> exiting <status> on a call
-# whose arguments match.
+# whose arguments match. The wrapper touches a .hit file when it fails a call, so a pattern
+# that no longer matches any call fails the case.
 fails() {
-  printf '#!/usr/bin/env bash\ncase "$*" in %s) exit %s ;; esac\nexec %q "$@"\n' "$3" "$4" "$(command -v "$2")" > "$ROOT/bin/$2"
+  local listed hit="$ROOT/bin/$2.hit"
+  printf '#!/usr/bin/env bash\ncase "$*" in %s) : > %q; exit %s ;; esac\nexec %q "$@"\n' "$3" "$hit" "$4" "$(command -v "$2")" > "$ROOT/bin/$2"
   chmod +x "$ROOT/bin/$2"
+  listed=$(ls -a "$ROOT")
   PATH="$ROOT/bin:$PATH" run build
-  ok "$1" '[ "$RC" != 0 ] && diff -r "$ROOT/before" "$ROOT/out" >/dev/null && ! ls -a "$ROOT" | grep -q "^.stats-build"'
-  rm "$ROOT/bin/$2"
+  ok "$1" '[ -e "$hit" ] && [ "$RC" != 0 ] && diff -r "$ROOT/before" "$ROOT/out" >/dev/null && [ "$(ls -a "$ROOT")" = "$listed" ] && ! grep -q "^.stats-build" <<<"$listed"'
+  rm "$ROOT/bin/$2" "$hit"
 }
 fails "a file listing that fails" find '*' 1
 fails "a failure while the extracts are being written" jq '*rows.json' 1

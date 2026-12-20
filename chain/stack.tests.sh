@@ -246,9 +246,9 @@ ok "they clear the recorded base and commit, and end by marking the draft ready"
 ok "it leaves the pull request a draft" '[ "$(field 23 .isDraft)" = true ]'
 git_in checkout -q main
 rebase_commands > "$STUB_DIR/rebase.sh"
-RUN_OUT=$(cd "$REPO" && PATH="$SB/bin:$PATH" reach_origin bash -e "$STUB_DIR/rebase.sh" 2>&1); RUN_RC=$?
+OUT=$(cd "$REPO" && PATH="$SB/bin:$PATH" reach_origin bash -e "$STUB_DIR/rebase.sh" 2>&1); RC=$?; ERR=
 ok "pasted as they are, they leave the branch holding only its own commit over main, pushed" \
-  '[ "$RUN_RC" = 0 ] && [ "$(git -C "$REPO" log origin/main..feature/13-c --format=%s)" = "child work" ] && [ "$(git -C "$ORIGIN" rev-parse feature/13-c)" = "$(git -C "$REPO" rev-parse feature/13-c)" ]'
+  '[ "$RC" = 0 ] && [ "$(git -C "$REPO" log origin/main..feature/13-c --format=%s)" = "child work" ] && [ "$(git -C "$ORIGIN" rev-parse feature/13-c)" = "$(git -C "$REPO" rev-parse feature/13-c)" ]'
 ok "… with the recorded base and commit gone, and the pull request ready" \
   '[ -z "$(git -C "$REPO" config --get-regexp "branch\.feature/13-c\.gaffer")" ] && [ "$(field 23 .isDraft)" = false ]'
 

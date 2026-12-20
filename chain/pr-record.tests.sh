@@ -279,8 +279,8 @@ ok "its id is a version 4 UUID" '[[ $(jq -r .id <<<"$OUTPUT") =~ $UUID4 ]]'
 ok "and it still holds the run, time, commit, cost and findings" '[ "$(jq -c "[.run, .at, .commit, .findings.minor, (.cost.total_cost_usd == 1)]" <<<"$OUTPUT")" = "[\"Verify\",\"2026-12-04T11:00:00Z\",\"$SHA\",2,true]" ]'
 made rec2 --run Verify --result a.json --at 2026-12-04T11:00:00Z --commit "$SHA" --findings "$(f 0 1 2 n 1 1)" --model claude-opus-5-5 --effort high
 ok "two records made alike have different ids" '[ "$(jq -r .id "$STUB_DIR/rec")" != "$(jq -r .id "$STUB_DIR/rec2")" ]'
-bundled b.json --repo FrankRay78/NetPace 5 rec rec2
-ok "bundled, it is a schema 2 bundle naming the repository and the pull request" '[ "$(jq -c "[.schema, .repo, .pr, (.records | length)]" "$STUB_DIR/b.json")" = "[2,\"FrankRay78/NetPace\",5,2]" ]'
+bundled b.json --repo Own3r/Repo 5 rec rec2
+ok "bundled, it is a schema 2 bundle naming the repository and the pull request" '[ "$(jq -c "[.schema, .repo, .pr, (.records | length)]" "$STUB_DIR/b.json")" = "[2,\"Own3r/Repo\",5,2]" ]'
 run check b.json
 ok "which passes the shape check" '[ "$RC" = 0 ]'
 
@@ -451,7 +451,7 @@ refused "a variant, which no record carries" make --run Verify --result a.json -
 refused "a review asked of a run that is not a review" make --run Verify --result a.json --no-findings --review-from-report
 refused "a model on a Closed run, which close makes" make --run Closed --result a.json --no-findings --model m
 made rec --run Verify --result a.json --no-findings
-refused "bundle with a repository that is not owner/name" bundle --repo NetPace 5 rec
+refused "bundle with a repository that is not owner/name" bundle --repo r 5 rec
 refused "bundle with a repository named only by dots" bundle --repo o/.. 5 rec
 refused "bundle with --repo and no value" bundle --repo
 refused "bundle with --repo after the pull request number" bundle 5 rec --repo o/r
@@ -472,7 +472,7 @@ run check md.json
 ok "a model with a context suffix in brackets is made and kept" '[ "$RC" = 0 ] && [ "$(jq -r .model "$STUB_DIR/md")" = "claude-opus-4-5[1m]" ]'
 good="$(cat "$STUB_DIR/good.json")"
 refuses "a bundle with no repository" 'del(.repo)'
-refuses "a repository that is not owner/name" '.repo = "NetPace -->"'
+refuses "a repository that is not owner/name" '.repo = "r -->"'
 refuses "a bundle marked schema 1, even holding records of today's shape" 'del(.repo) | .schema = 1'
 refuses "a record of the old shape, with no id, model, effort, gaffer commit or outcome" '.records[0] |= del(.id, .model, .effort, .gaffer, .outcome, .options, .review)'
 refuses "a schema this script does not know" '.schema = 3'
@@ -601,9 +601,9 @@ ok "a URL that is not a pull request's is refused" '[ "$RC" != 0 ] && grep -q "^
 
 echo "The stats repository is the one main's settings name:"
 new_case
-printf '%s\n' '{"clone": "~/x", "stats": {"repo": "FrankRay78/NetPace-stats", "lines": {"docs": ["**/*.md"]}}}' > "$STUB_DIR/settings.json"
+printf '%s\n' '{"clone": "~/x", "stats": {"repo": "Own3r/Repo-stats", "lines": {"docs": ["**/*.md"]}}}' > "$STUB_DIR/settings.json"
 run stats-repo o/r
-ok "it is printed, exactly as the setting spells it" '[ "$RC" = 0 ] && [ "$OUTPUT" = FrankRay78/NetPace-stats ] && grep -qF "contents/.gaffer/chain.json?ref=main" "$STUB_DIR/gh-log"'
+ok "it is printed, exactly as the setting spells it" '[ "$RC" = 0 ] && [ "$OUTPUT" = Own3r/Repo-stats ] && grep -qF "contents/.gaffer/chain.json?ref=main" "$STUB_DIR/gh-log"'
 printf '%s\n' '{"clone": "~/x"}' > "$STUB_DIR/settings.json"
 run stats-repo o/r
 ok "with no stats entry nothing is printed, and that is no failure" '[ "$RC" = 0 ] && [ -z "$OUTPUT" ]'
@@ -624,7 +624,7 @@ for fault in gh-fail-settings no-main no-repo; do
   rm "$STUB_DIR/$fault"
 done
 refused "stats-repo with no repository" stats-repo
-refused "ship with no bundle" ship FrankRay78/NetPace-stats
+refused "ship with no bundle" ship o/r-stats
 run stats-repo not-a-repo
 ok "a repository that is not owner/name is refused" '[ "$RC" != 0 ] && grep -q "^pr-record: " <<<"$OUTPUT"'
 
@@ -633,23 +633,23 @@ new_case
 result a.json 1000 1.00
 made rec --run Verify --result a.json --at 2026-12-04T11:00:00Z --findings "$(f 0 1 2 n 1 1)" --model m --effort high
 bundled b2.json --repo o/r 5 rec
-run ship FrankRay78/NetPace-stats b2.json
-ok "the dispatch names gaffer-record.yml in the stats repository" '[ "$RC" = 0 ] && grep -qF "workflow|run|gaffer-record.yml|--repo|FrankRay78/NetPace-stats|" "$STUB_DIR/gh-log"'
+run ship o/r-stats b2.json
+ok "the dispatch names gaffer-record.yml in the stats repository" '[ "$RC" = 0 ] && grep -qF "workflow|run|gaffer-record.yml|--repo|o/r-stats|" "$STUB_DIR/gh-log"'
 ok "with the pull request number and the bundle as its inputs" '[ "$(head -1 "$STUB_DIR/dispatched")" = "pr=5" ] && [ "$(sed -n "2s/^record=//p" "$STUB_DIR/dispatched" | jq -c .)" = "$(jq -c . "$STUB_DIR/b2.json")" ]'
 printf '%s\n' '{"schema":1,"pr":5,"records":[{"run":"Verify","at":"2026-12-07T10:00:00Z","commit":null,"cost":null}]}' > "$STUB_DIR/b1.json"
 rm -f "$STUB_DIR/gh-log"
 for refused in "a schema 1 bundle:b1.json:is not a record bundle this script can keep" "a file that is no bundle:a.json:is not a record bundle" "a missing file:nothing.json:is not a record bundle"; do
   IFS=: read -r name file says <<<"$refused"
-  run ship FrankRay78/NetPace-stats "$file"
+  run ship o/r-stats "$file"
   ok "$name is refused, saying so, and nothing is dispatched" '[ "$RC" != 0 ] && grep -qF "$says" <<<"$OUTPUT" && ! grep -q "^workflow|" "$STUB_DIR/gh-log" 2>/dev/null'
 done
 run ship no-owner b2.json
 ok "a stats repository that is not owner/name is refused" '[ "$RC" != 0 ] && ! grep -q "^workflow|" "$STUB_DIR/gh-log" 2>/dev/null'
 jq --arg t "$(printf '%070000d' 0)" '.records[0].cost.modelUsage[$t] = {}' "$STUB_DIR/b2.json" > "$STUB_DIR/big.json"
-run ship FrankRay78/NetPace-stats big.json
+run ship o/r-stats big.json
 ok "a bundle too large for a dispatch's input is refused, saying so" '[ "$RC" != 0 ] && grep -qF "too large" <<<"$OUTPUT" && ! grep -q "^workflow|" "$STUB_DIR/gh-log" 2>/dev/null'
 touch "$STUB_DIR/gh-fail-dispatch"
-run ship FrankRay78/NetPace-stats b2.json
+run ship o/r-stats b2.json
 ok "a refused dispatch is a failure" '[ "$RC" != 0 ] && grep -q "^pr-record: " <<<"$OUTPUT"'
 
 # it <n|-> <severity> <kind> <verdict> [outcome|-] [reason|-] — one finding entry; `-` leaves a field out.
@@ -936,7 +936,7 @@ made r3 --run Pre-review --result a.json --at 2026-12-04T12:00:00Z --findings "$
 for r in r1 r2 r3; do jq -c --arg t "$(printf '%025000d' 0)" '.cost.modelUsage[$t] = {}' "$STUB_DIR/$r" > "$STUB_DIR/$r.big"; done
 bundled whole.json --repo o/r 5 r1.big r2.big r3.big
 ok "the bundle is past the cap, as the case needs" '[ "$(jq -c . "$STUB_DIR/whole.json" | wc -c)" -gt 60000 ]'
-run ship FrankRay78/NetPace-stats whole.json
+run ship o/r-stats whole.json
 ok "each record is a dispatch of its own" '[ "$RC" = 0 ] && [ "$(wc -l < "$STUB_DIR/dispatches" | tr -d " ")" = 3 ]'
 dispatches_are_whole() {
   local pr record all=1
@@ -953,16 +953,16 @@ ok "and together they are every record, each once" \
   '[ "$(sed -n "s/.*record=//p" "$STUB_DIR/dispatches" | jq -r ".records[0].id" | sort | paste -sd,)" = "$(jq -r ".records[].id" "$STUB_DIR/whole.json" | sort | paste -sd,)" ]'
 ok "a refused dispatch partway says how many were sent, and sends no more" '
   rm -f "$STUB_DIR/dispatches"; touch "$STUB_DIR/gh-fail-dispatch-second"
-  run ship FrankRay78/NetPace-stats whole.json
+  run ship o/r-stats whole.json
   rm -f "$STUB_DIR/gh-fail-dispatch-second"
   [ "$RC" != 0 ] && grep -qF "after 1 of 3 dispatches" <<<"$OUTPUT" && [ "$(wc -l < "$STUB_DIR/dispatches" | tr -d " ")" = 1 ]'
 ok "a bundle that fits is still one dispatch" '
   rm -f "$STUB_DIR/dispatches"; bundled small.json --repo o/r 5 r1 r2 r3
-  run ship FrankRay78/NetPace-stats small.json; [ "$RC" = 0 ] && [ "$(wc -l < "$STUB_DIR/dispatches" | tr -d " ")" = 1 ]'
+  run ship o/r-stats small.json; [ "$RC" = 0 ] && [ "$(wc -l < "$STUB_DIR/dispatches" | tr -d " ")" = 1 ]'
 jq -c --arg t "$(printf '%070000d' 0)" '.cost.modelUsage[$t] = {}' "$STUB_DIR/r3" > "$STUB_DIR/r3.huge"
 bundled hopeless.json --repo o/r 5 r1 r2 r3.huge
 rm -f "$STUB_DIR/dispatches" "$STUB_DIR/gh-log"
-run ship FrankRay78/NetPace-stats hopeless.json
+run ship o/r-stats hopeless.json
 ok "a record too large even without its entries refuses the bundle, and the records before it are not dispatched" \
   '[ "$RC" != 0 ] && grep -qF "even without its findings" <<<"$OUTPUT" && ! grep -q "^workflow|" "$STUB_DIR/gh-log" 2>/dev/null && [ ! -s "$STUB_DIR/dispatches" ]'
 
@@ -976,7 +976,7 @@ bundled whole.json --repo o/r 5 small big
 ok "the record alone is past the cap, as the case needs" '[ "$(jq -c ".records[1]" "$STUB_DIR/whole.json" | wc -c)" -gt 60000 ]'
 run check whole.json
 ok "though it passes the shape check" '[ "$RC" = 0 ]'
-run ship FrankRay78/NetPace-stats whole.json
+run ship o/r-stats whole.json
 ok "both are shipped, one dispatch each" '[ "$RC" = 0 ] && [ "$(wc -l < "$STUB_DIR/dispatches" | tr -d " ")" = 2 ]'
 sent=$(sed -n '2s/.*record=//p' "$STUB_DIR/dispatches")
 ok "the large one has no entries and says it was truncated" '[ "$(jq -c ".records[0] | [has(\"items\"), .truncated]" <<<"$sent")" = "[false,true]" ]'
