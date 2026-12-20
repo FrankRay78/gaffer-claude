@@ -13,8 +13,8 @@
 # commented on by anyone outside the settings' writers, the runner's own comments aside —
 # resets the runner's own dedicated clone of that repository to the latest main, and runs
 # chain.sh, beside this file, against the issue there. A firing ends in one of four ways:
-# - nothing eligible, another run holding the lock, --dry-run, or this script refusing its own
-#   settings, clone or plugin checkout (exit 1, with the reason): no chain is started;
+# - nothing eligible, another run holding the lock, --dry-run, or this script refusing to start
+#   (exit 1, with the reason): no chain is started;
 # - an open pull request, the chain's last stage;
 # - the issue labelled parked, with a comment naming the failed stage, the log and the kept branch;
 # - the chain's own configuration refused (the settings, the plugin checkout or CHAIN_STAGE_TIMEOUT):
