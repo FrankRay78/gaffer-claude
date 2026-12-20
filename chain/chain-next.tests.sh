@@ -32,6 +32,9 @@ SB="$(mktemp -d)"
 trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$SB"' EXIT
 # A developer's ambient overrides would otherwise reach the chain the stub stands in for.
 unset CHAIN_MODEL CHAIN_STAGE_TIMEOUT XDG_STATE_HOME
+# Where the runner keeps its state when the settings name none is under $HOME, so every case runs
+# with a home of its own inside the sandbox, and nothing lands in the developer's.
+export HOME="$SB/home"; mkdir -p "$HOME"
 
 # The stub gh. One log line per invocation, arguments separated by `|`. Issues live in
 # issues.json as [{number, state, labels:[names], author?}] and are filtered by whatever --state
@@ -204,6 +207,7 @@ new_case() {
   local d="$SB/case$cases"
   export STUB_DIR="$d/stub"
   ORIGIN="$d/origin.git"; SEED="$d/seed"; CLONE="$d/runner"; OTHER="$d/interactive"; STATE="$d/state"
+  HOME="$d/home"; mkdir -p "$HOME"
   GAFFER_ORIGIN="$d/gaffer-origin.git"; GAFFER_SEED="$d/gaffer-seed"; GAFFER="$d/gaffer"; SETTINGS="$d/chain.json"
   mkdir -p "$STUB_DIR" "$SEED" "$GAFFER_SEED/.claude-plugin" "$GAFFER_SEED/chain" "$GAFFER_SEED/defaults"
   git init -q --bare -b main "$GAFFER_ORIGIN"
@@ -234,6 +238,9 @@ new_case() {
   git clone -q "$ORIGIN" "$OTHER"
   settings "{\"clone\": \"$CLONE\", \"writers\": [\"User:maintainer\", \"Bot:claude\"], \"state_dir\": \"$STATE\"}"
 }
+# no_state — nothing written where the runner would have written: the case's state_dir, and the
+# default under HOME that it falls back to when the settings name none.
+no_state() { [ ! -e "$STATE" ] && [ ! -e "$HOME/.local/state" ]; }
 # settings <json> — the case's settings file, as the scheduler would hand it to the runner.
 settings() { printf '%s' "$1" > "$SETTINGS"; }
 
@@ -276,7 +283,7 @@ ok "names the lowest-numbered eligible issue" 'grep -qF "#5" <<<"$OUTPUT" && ! g
 ok "no chain started" '[ -z "$(chain_calls)" ]'
 ok "no label or comment written" '[ "$(gh_writes)" = 0 ]'
 ok "the dedicated clone is not reset, even from a feature branch with a dirty tree" '[ "$(checkout_state "$CLONE")" = "$before" ]'
-ok "no state written: no lock, no log" '[ ! -e "$STATE" ]'
+ok "no state written: no lock, no log" 'no_state'
 new_case
 issues '[{"number":3,"state":"OPEN","labels":[]}]'
 fire --dry-run
@@ -531,7 +538,7 @@ for gone in true false; do
   issues '[{"number":8,"state":"OPEN","labels":["ready"]}]'
   settings "{\"clone\": \"$CLONE\", \"writers\": [\"User:maintainer\"], \"state_dir\": \"$STATE\", \"pre_review\": $gone}"
   fire
-  ok "a settings file naming pre_review: $gone is refused, saying the key no longer exists, with nothing queried, reset or run" '[ "$RC" = 1 ] && grep -qF "pre_review, a setting that no longer exists" <<<"$OUTPUT" && [ -z "$(chain_calls)" ] && ! grep -q "^issue|list|" "$STUB_DIR/gh-log" 2>/dev/null && [ ! -e "$STATE" ]'
+  ok "a settings file naming pre_review: $gone is refused, saying the key no longer exists, with nothing queried, reset or run" '[ "$RC" = 1 ] && grep -qF "pre_review, a setting that no longer exists" <<<"$OUTPUT" && [ -z "$(chain_calls)" ] && ! grep -q "^issue|list|" "$STUB_DIR/gh-log" 2>/dev/null && no_state'
 done
 new_case
 issues '[{"number":8,"state":"OPEN","labels":["ready"]}]'
@@ -542,7 +549,7 @@ for stats in \
   'null' \
   '{"repo": "o/r", "lines": null}' \
   '{"repo": "o/r", "lines": {"tests": null, "docs": ["**/*.md"]}}' \
-  '{"repo": "FrankRay78/NetPace-stats"}' \
+  '{"repo": "o/r-stats"}' \
   '{"repo": "my-org/my.stats_repo", "lines": {"tests": ["**/*.Tests/**", "**/*.tests.sh"], "docs": ["**/*.md"]}}' \
   '{"repo": "o/r", "lines": {"docs": ["docs/**"]}}' \
   '{"repo": "o/r", "lines": {}}'
@@ -741,7 +748,7 @@ issues '[{"number":5,"state":"OPEN","labels":["ready"]}]'
 before="$(checkout_state "$CLONE")"
 fire_with "$SB/case$cases/no-such.json"
 ok "a settings file that does not exist is refused, naming it" '[ "$RC" != 0 ] && grep -qF "no-such.json" <<<"$OUTPUT"'
-ok "before anything was queried, reset or run" '[ -z "$(chain_calls)" ] && ! grep -q "^issue|list|" "$STUB_DIR/gh-log" 2>/dev/null && [ "$(checkout_state "$CLONE")" = "$before" ] && [ ! -e "$STATE" ]'
+ok "before anything was queried, reset or run" '[ -z "$(chain_calls)" ] && ! grep -q "^issue|list|" "$STUB_DIR/gh-log" 2>/dev/null && [ "$(checkout_state "$CLONE")" = "$before" ] && no_state'
 for bad in \
   '{"writers": ["User:maintainer"]}' \
   '{"clone": "CLONE"}' \
@@ -759,9 +766,9 @@ for bad in \
   '{"clone": "CLONE", "writers": ["User:maintainer"], "state_dir": ""}' \
   '{"clone": "CLONE", "writers": ["User:maintainer"], "tracker": "github"}' \
   '{"clone": "CLONE", "writers": ["User:maintainer"], "github": {"labels": {"ready": "go"}}}' \
-  '{"clone": "CLONE", "writers": ["User:maintainer"], "stats": "FrankRay78/NetPace-stats"}' \
+  '{"clone": "CLONE", "writers": ["User:maintainer"], "stats": "o/r-stats"}' \
   '{"clone": "CLONE", "writers": ["User:maintainer"], "stats": {}}' \
-  '{"clone": "CLONE", "writers": ["User:maintainer"], "stats": {"repo": "netpace-stats"}}' \
+  '{"clone": "CLONE", "writers": ["User:maintainer"], "stats": {"repo": "r-stats"}}' \
   '{"clone": "CLONE", "writers": ["User:maintainer"], "stats": {"repo": "a/b/c"}}' \
   '{"clone": "CLONE", "writers": ["User:maintainer"], "stats": {"repo": "o/r\n"}}' \
   '{"clone": "CLONE", "writers": ["User:maintainer"], "stats": {"repo": "/r"}}' \
@@ -780,7 +787,7 @@ do
   issues '[{"number":5,"state":"OPEN","labels":["ready"]}]'
   settings "${bad//CLONE/$CLONE}"
   fire
-  ok "refused with nothing queried, reset or run: $bad" '[ "$RC" != 0 ] && grep -qF "chain.json" <<<"$OUTPUT" && [ -z "$(chain_calls)" ] && ! grep -q "^issue|list|" "$STUB_DIR/gh-log" 2>/dev/null && [ ! -e "$STATE" ]'
+  ok "refused with nothing queried, reset or run: $bad" '[ "$RC" != 0 ] && grep -qF "chain.json" <<<"$OUTPUT" && [ -z "$(chain_calls)" ] && ! grep -q "^issue|list|" "$STUB_DIR/gh-log" 2>/dev/null && no_state'
 done
 # A chain stage's model and effort is its row in the plugin's defaults/chain.json, with the file's
 # row read over it field by field. The runner checks the rows the chain would refuse before it
@@ -801,7 +808,7 @@ do
     settings "{\"clone\": \"$CLONE\", \"writers\": [\"User:maintainer\"], \"state_dir\": \"$STATE\"$stages}"
     before="$(checkout_state "$CLONE")"
     fire $mode
-    ok "a chain stage with no usable model and effort is refused before anything is selected, reset or run${mode:+ (report mode)}:$stages" '[ "$RC" != 0 ] && grep -qF "stages" <<<"$OUTPUT" && [ -z "$(chain_calls)" ] && ! grep -q "^issue|list|" "$STUB_DIR/gh-log" 2>/dev/null && [ ! -e "$STATE" ] && [ "$(checkout_state "$CLONE")" = "$before" ]'
+    ok "a chain stage with no usable model and effort is refused before anything is selected, reset or run${mode:+ (report mode)}:$stages" '[ "$RC" != 0 ] && grep -qF "stages" <<<"$OUTPUT" && [ -z "$(chain_calls)" ] && ! grep -q "^issue|list|" "$STUB_DIR/gh-log" 2>/dev/null && no_state && [ "$(checkout_state "$CLONE")" = "$before" ]'
   done
 done
 # A file with no rows, or rows that leave a field to the plugin's, is one the chain runs on.
@@ -840,7 +847,7 @@ do
     settings "{\"clone\": \"$CLONE\", \"writers\": [\"User:maintainer\"], \"state_dir\": \"$STATE\", \"stages\": {\"build\": {\"effort\": \"high\"}}}"
     before="$(checkout_state "$CLONE")"
     fire $mode
-    ok "a plugin file chain.sh would refuse is refused before anything is selected, reset or run${mode:+ (report mode)}: ${plugin:0:60}" '[ "$RC" != 0 ] && grep -qF "defaults/chain.json" <<<"$OUTPUT" && [ -z "$(chain_calls)" ] && ! grep -q "^issue|list|" "$STUB_DIR/gh-log" 2>/dev/null && [ ! -e "$STATE" ] && [ "$(checkout_state "$CLONE")" = "$before" ]'
+    ok "a plugin file chain.sh would refuse is refused before anything is selected, reset or run${mode:+ (report mode)}: ${plugin:0:60}" '[ "$RC" != 0 ] && grep -qF "defaults/chain.json" <<<"$OUTPUT" && [ -z "$(chain_calls)" ] && ! grep -q "^issue|list|" "$STUB_DIR/gh-log" 2>/dev/null && no_state && [ "$(checkout_state "$CLONE")" = "$before" ]'
   done
 done
 new_case
@@ -882,17 +889,16 @@ for value in true false; do
 done
 new_case
 issues '[{"number":5,"state":"OPEN","labels":["ready"]}]'
-HOME="$SB/case$cases/home"; mkdir -p "$HOME/Repos"; mv "$CLONE" "$HOME/Repos/runner"; CLONE="$HOME/Repos/runner"
+mkdir -p "$HOME/Repos"; mv "$CLONE" "$HOME/Repos/runner"; CLONE="$HOME/Repos/runner"
 settings "{\"clone\": \"~/Repos/runner\", \"writers\": [\"User:maintainer\"]}"
 fire
 ok "a clone written with ~/ is found under the user's home" '[ "$RC" = 0 ] && [ "$(chain_calls)" = 5 ]'
 ok "and with no state_dir named, state lives under the user's state directory, per clone" 'ls "$HOME/.local/state/gaffer-chain/runner/logs"/5-*.log >/dev/null 2>&1 && [ -f "$HOME/.local/state/gaffer-chain/runner/lock" ]'
-HOME=$(cd ~ && pwd)
 new_case
 issues '[{"number":5,"state":"OPEN","labels":["ready"]}]'
 settings "{\"clone\": \"$SB/case$cases/no-such-clone\", \"writers\": [\"User:maintainer\"], \"state_dir\": \"$STATE\"}"
 fire
-ok "a clone that does not exist is refused, naming it and the setting" '[ "$RC" != 0 ] && grep -qF "no-such-clone" <<<"$OUTPUT" && grep -qF "clone" <<<"$OUTPUT" && [ -z "$(chain_calls)" ] && [ ! -e "$STATE" ]'
+ok "a clone that does not exist is refused, naming it and the setting" '[ "$RC" != 0 ] && grep -qF "no-such-clone" <<<"$OUTPUT" && grep -qF "clone" <<<"$OUTPUT" && [ -z "$(chain_calls)" ] && no_state'
 
 echo "A settings file inside the clone is read as origin's main holds it:"
 # on_main <json> — the settings committed to the target origin's main, as a merged pull request
@@ -964,7 +970,7 @@ issues "$three_issues"
 on_main '{"clone": '
 on_branch "$(in_case "$main_json")"
 fire_with "$CLONE/.gaffer/chain.json"
-ok "settings invalid on main are refused before any issue is selected, whatever the branch holds" '[ "$RC" != 0 ] && grep -qF "main is not a JSON object" <<<"$OUTPUT" && [ -z "$(chain_calls)" ] && ! grep -q "^issue|list|" "$STUB_DIR/gh-log" 2>/dev/null && [ ! -e "$STATE" ]'
+ok "settings invalid on main are refused before any issue is selected, whatever the branch holds" '[ "$RC" != 0 ] && grep -qF "main is not a JSON object" <<<"$OUTPUT" && [ -z "$(chain_calls)" ] && ! grep -q "^issue|list|" "$STUB_DIR/gh-log" 2>/dev/null && no_state'
 new_case
 issues "$three_issues"
 on_main "$(in_case "$main_json")"

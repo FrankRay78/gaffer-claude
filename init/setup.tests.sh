@@ -155,12 +155,12 @@ ok "gitignore without a final newline gets one before the new line" '[ "$(cat "$
 fresh; printf '.claude/\n' > "$R/.gitignore"; run files "$R"
 ok "scratch already ignored by a wider rule → gitignore untouched" '[ "$(cat "$R/.gitignore")" = ".claude/" ] && grep -q "^present: .claude/scratch/ git-ignored" <<<"$OUT"'
 ok "files written under an ignored .claude/ are reported as ignored" 'grep -qx "ignored: .claude/settings.json" <<<"$OUT" && grep -qx "ignored: .claude/memory/MEMORY.md" <<<"$OUT"'
-ok "a file that is not ignored is not reported as ignored" '! grep -q "^ignored: CLAUDE.md" <<<"$OUT"'
+ok "a file that is not ignored is not reported as ignored" '[ $RC = 0 ] && ! grep -q "^ignored: CLAUDE.md" <<<"$OUT"'
 fresh; printf '.claude/\n' > "$R/.gitignore"; mkdir -p "$R/.claude"; echo '{}' > "$R/.claude/settings.json"
 git -C "$R" add .gitignore && git -C "$R" add -f .claude/settings.json && git -C "$R" commit -qm tracked; run files "$R"
 ok "a tracked file under an ignored .claude/ is not reported as ignored" '! grep -q "^ignored: .claude/settings.json" <<<"$OUT" && grep -qx "ignored: .claude/memory/MEMORY.md" <<<"$OUT"'
 fresh; run files "$R"
-ok "nothing ignored on a plain repository → no ignored lines" '! grep -q "^ignored:" <<<"$OUT"'
+ok "nothing ignored on a plain repository → no ignored lines" '[ $RC = 0 ] && ! grep -q "^ignored:" <<<"$OUT"'
 
 fresh; printf '# Project\n\nSome context.' > "$R/CLAUDE.md"; echo "# Conventions" > "$R/CONVENTIONS.md"; run files "$R"
 ok "existing CLAUDE.md content kept" '[ "$(head -3 "$R/CLAUDE.md")" = "$(printf "# Project\n\nSome context.")" ]'
@@ -207,13 +207,13 @@ echo "files, pr-review-toolkit on this machine:"
 fresh; echo '{"version":2,"plugins":{"pr-review-toolkit@claude-plugins-official":[{"scope":"user","installPath":"/x"}]}}' > "$INSTALLED"; run files "$R"
 ok "installed for the user → not reported missing" '[ $RC = 0 ] && ! grep -q "^missing:" <<<"$OUT"'
 fresh; jq -n --arg p "$(cd "$R" && pwd -P)" '{version: 2, plugins: {"pr-review-toolkit@claude-plugins-official": [{scope: "project", projectPath: $p}]}}' > "$INSTALLED"; run files "$R"
-ok "installed for this repository's project → not reported missing" '! grep -q "^missing:" <<<"$OUT"'
+ok "installed for this repository's project → not reported missing" '[ $RC = 0 ] && ! grep -q "^missing:" <<<"$OUT"'
 fresh; echo '{"version":2,"plugins":{"pr-review-toolkit@claude-plugins-official":[{"scope":"project","projectPath":"/elsewhere"}]}}' > "$INSTALLED"; run files "$R"
 ok "installed only for another project → reported missing" 'grep -qxF "$PRT_MISSING" <<<"$OUT"'
 fresh; echo '[1' > "$INSTALLED"; run files "$R"
 ok "an unreadable install record → reported missing, and setup still runs" '[ $RC = 0 ] && grep -qxF "$PRT_MISSING" <<<"$OUT"'
 fresh; echo '{"version":2,"plugins":{"pr-review-toolkit@claude-plugins-official":[{"scope":"user"}]}}' > "$INSTALLED"; run files --install-plugins "$R"
-ok "with --install-plugins too, an installed plugin is not reported missing" '! grep -q "^missing:" <<<"$OUT"'
+ok "with --install-plugins too, an installed plugin is not reported missing" '[ $RC = 0 ] && ! grep -q "^missing:" <<<"$OUT"'
 rm -f "$INSTALLED"
 
 echo "files --install-plugins, run from a local checkout rather than a marketplace install:"
