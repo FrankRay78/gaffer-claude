@@ -65,6 +65,8 @@ CHAIN_CONFIG_EXIT=78
 
 say() { echo "chain-next: $*"; }
 die() { echo "chain-next: $*" >&2; exit 1; }
+# shellcheck source=origin.sh
+source "$CHAIN_DIR/origin.sh" || die "refused — $CHAIN_DIR/origin.sh could not be loaded; nothing was run."
 # shellcheck source=stack.sh
 source "$CHAIN_DIR/stack.sh" || die "refused — $CHAIN_DIR/stack.sh could not be loaded; nothing was run."
 
@@ -192,11 +194,11 @@ select_issue() {
   local issues prs raised candidates n blockers open writers why runner= repo= top= met='[]'
   issues=$(gh issue list --state open --label "$READY_LABEL" --json number,labels --limit 1000) \
     || die "refused — could not list $READY_LABEL issues; nothing selected."
+  # The repository gh resolves the clone to, which check_repo holds to be origin's.
+  repo=$(gh repo view --json nameWithOwner -q .nameWithOwner) && [ -n "$repo" ] \
+    || die "refused — gh could not say which repository this is; nothing selected."
   if [ "$STACK" = true ]; then
     read_runner
-    # The repository gh resolves the clone to, which check_repo holds to be origin's.
-    repo=$(gh repo view --json nameWithOwner -q .nameWithOwner) && [ -n "$repo" ] \
-      || die "refused — gh could not say which repository this is; nothing selected."
     prs=$(stack_open_prs "$repo") || die "refused — could not list open pull requests; nothing selected."
     # An issue with a pull request of its own is never selected, so none is passed over here.
     top=$(stack_top "$prs" "${runner#User:}" "" "$repo") && met=$(stack_issues "$prs" "$top" "$repo") \
@@ -209,7 +211,11 @@ select_issue() {
   # An issue is already raised when an open pull request closes it, or — the fallback for a
   # pull request opened without the closing keyword — when its branch is feature/<N>-…, the name
   # /gaffer:build gives it.
-  raised=$(jq -r '[.[] | (.closingIssuesReferences // [] | .[].number),
+  # Only this repository's issues count: a pull request that closes other/repo#12 says nothing of #12 here.
+  # A reference with no url is taken as this repository's.
+  raised=$(jq -r --arg repo "$repo" '[.[] | (.closingIssuesReferences // [] | .[]
+      | select((.url // "") | . == "" or (ascii_downcase | startswith("https://github.com/\($repo | ascii_downcase)/")))
+      | .number),
       (.headRefName | capture("^feature/(?<n>[0-9]+)-")? | .n | tonumber)] | unique | .[]' <<<"$prs") \
     || die "refused — the open pull request list was unreadable; nothing selected."
   # Label names compare without regard to case, as GitHub's do.
@@ -317,13 +323,10 @@ check_plugin() {
 # the old repository. Where origin is not a GitHub URL there is no repository to compare, and the
 # check passes.
 check_repo() {
-  local url named here chosen fix
-  url=$(git remote get-url origin 2>/dev/null) || return 0
-  url=${url%/}
-  [[ $url =~ github\.com(:[0-9]+)?[:/]([^/]+)/([^/]+)$ ]] || return 0
-  named="${BASH_REMATCH[2]}/${BASH_REMATCH[3]%.git}"
-  here=$(gh repo view "$named" --json nameWithOwner -q .nameWithOwner 2>/dev/null) \
-    || die "refused — gh could not look up origin's repository, $named, which the issue commands use. Nothing was selected."
+  local here chosen fix
+  origin_named || return 0
+  here=$(gh repo view "$ORIGIN_NAMED" --json nameWithOwner -q .nameWithOwner 2>/dev/null) \
+    || die "refused — gh could not look up origin's repository, $ORIGIN_NAMED, which the issue commands use. Nothing was selected."
   fix="Run \`gh repo set-default $here\` in the clone. Nothing was selected."
   chosen=$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null) \
     || die "refused — gh could not say which repository $CLONE resolves to, and the issue commands use its origin, $here. $fix"

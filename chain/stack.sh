@@ -17,25 +17,21 @@
 # that fails is an error, never an empty answer. chain-next.sh sources the functions; chain.sh and
 # the stage commands run it. Tests: stack.tests.sh beside this file.
 
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/origin.sh" || { echo "stack: origin.sh could not be loaded" >&2; exit 1; }
+
 STACK_PR_FIELDS=number,url,headRefName,baseRefName,isDraft,isCrossRepository,author,closingIssuesReferences
 
 stack_err() { echo "stack: $*" >&2; }
 
 stack_repo() {
-  local url named repo host path
-  url=$(git remote get-url origin) || return 1
-  url=${url%/}
-  # An SSH host alias stands for the host ssh's config gives it, as gh reads it.
-  if [[ $url =~ ^(ssh://)?([^/@]+@)?([^/:]+)([:/].+)$ ]]; then
-    host=${BASH_REMATCH[3]} path=${BASH_REMATCH[4]}
-    [[ $(ssh -G "$host" 2>/dev/null </dev/null | sed -n 's/^hostname //p') =~ ^(ssh\.)?github\.com$ ]] \
-      && url="github.com$path"
-  fi
-  [[ $url =~ github\.com(:[0-9]+)?[:/]([^/]+)/([^/]+)$ ]] \
-    || { stack_err "origin is not a GitHub repository"; return 1; }
-  named="${BASH_REMATCH[2]}/${BASH_REMATCH[3]%.git}"
-  repo=$(gh repo view "$named" --json nameWithOwner --jq .nameWithOwner </dev/null) && [ -n "$repo" ] \
-    || { stack_err "gh could not look up origin's repository, $named"; return 1; }
+  local repo
+  origin_named
+  case $? in
+    1) stack_err "this clone has no origin remote"; return 1 ;;
+    2) stack_err "origin is not a GitHub repository"; return 1 ;;
+  esac
+  repo=$(gh repo view "$ORIGIN_NAMED" --json nameWithOwner --jq .nameWithOwner </dev/null) && [ -n "$repo" ] \
+    || { stack_err "gh could not look up origin's repository, $ORIGIN_NAMED"; return 1; }
   echo "$repo"
 }
 
