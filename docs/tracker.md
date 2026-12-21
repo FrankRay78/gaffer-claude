@@ -39,7 +39,7 @@ Every operation is required. No command carries a fallback for a missing one: wh
 | `pr-reference` | `<ref>` | What a pull request body may write about the issue: see below. |
 | `pr-link` | `<ref> <pull request URL>` | The pull request recorded as one that will close the issue, so `view` lists it. `raise-pr` calls it for a pull request into a branch other than `main`, and stops if it fails. Where `view` already finds open pull requests some other way, it may do nothing. |
 | `marker` | `<name>` | The text of the marker. |
-| `search-title` | `<text>` | The issues, open or closed, whose title matches. |
+| `search-title` | `<text>` | The issues, open or closed, whose title matches, each with its author's login. |
 
 **A failed operation is a failure, never an empty answer.** The commands treat only an answer of none as "there is none": `reviewissue` posts a first review when `comment-find` yields none, so a lookup that failed must say so, with what the tracker reported.
 

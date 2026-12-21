@@ -207,8 +207,8 @@ A response carrying `errors` is a failed operation.
 
 ### search-title
 
-`search-title <text>` yields the issues, open or closed, whose title matches:
+`search-title <text>` yields the issues, open or closed, whose title matches, each with the login of the account that opened it (`author.login`):
 
 ```bash
-gh issue list --repo <R> --state all --search "<text> in:title" --json number,title,state,url --limit 100
+gh issue list --repo <R> --state all --search "<text> in:title" --json number,title,state,url,author --limit 100
 ```
