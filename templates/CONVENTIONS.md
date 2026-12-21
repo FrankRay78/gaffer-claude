@@ -66,7 +66,7 @@ This repository's additions to the gaffer plugin's default conventions. Each sec
 
 ## Audit
 
-<Scope, the logins whose earlier audit issues count as the baseline, the evidence table, the rules each lens audits, where decisions and exceptions are recorded, and what each lens should know about this tree.>
+<Scope, the evidence table, the rules each lens audits, where decisions and exceptions are recorded, and what each lens should know about this tree.>
 
 ## Hooks, scripts and plugins
 
