@@ -6,11 +6,13 @@ name: Publish Jira Distribution
 #   claude plugin marketplace add FrankRay78/gaffer-claude-jira
 #   claude plugin install gaffer@gaffer-claude-jira
 #
-# What is published is `main` as `git archive` exports it — so without the paths .gitattributes
-# marks `export-ignore` — with the files of the `jira-tracker-skill` branch laid over it. That
-# branch is an orphan holding only the files that differ in the Jira distribution
-# (skills/tracker/SKILL.md and .claude-plugin/marketplace.json), so `main` never carries a second
-# tracker skill. To change the Jira skill, commit to that branch.
+# What is published is `main` without this repository's own development material — the paths the
+# *Build the distribution* step excludes — with the files of the `jira-tracker-skill` branch laid
+# over it. The exclusions are listed there, not as `export-ignore` rules in a .gitattributes file,
+# because Claude's plugin directory refuses a plugin that has such rules. That branch is an orphan
+# holding only the files that differ in the Jira distribution (skills/tracker/SKILL.md and
+# .claude-plugin/marketplace.json), so `main` never carries a second tracker skill. To change the
+# Jira skill, commit to that branch.
 #
 # Runs on every push to `main`, and from the Actions tab (*Run workflow*). A push to
 # `jira-tracker-skill` starts nothing, because that branch has no workflow file: an edit there is
@@ -91,8 +93,15 @@ jobs:
         git fetch --no-tags --depth 1 origin "+refs/heads/$OVERLAY_BRANCH:refs/remotes/origin/$OVERLAY_BRANCH"
         out="$RUNNER_TEMP/dist"
         mkdir -p "$out"
-        # `main` minus the export-ignore paths, then the overlay's files over their counterparts.
-        git archive HEAD | tar -x -C "$out"
+        # `main` minus its development material, then the overlay's files over their counterparts.
+        # Everything not excluded here ships.
+        git archive HEAD -- . \
+          ':(exclude).github' \
+          ':(exclude).claude' \
+          ':(exclude)CLAUDE.md' \
+          ':(exclude)CONVENTIONS.md' \
+          ':(exclude)REVIEW.md' \
+          ':(exclude)*.tests.sh' | tar -x -C "$out"
         git archive "origin/$OVERLAY_BRANCH" | tar -x -C "$out"
         {
           echo "UPSTREAM_SHA=$(git rev-parse HEAD)"
