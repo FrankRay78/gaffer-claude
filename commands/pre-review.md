@@ -68,7 +68,7 @@ A section under any other heading is read too, and applied where its text says. 
    - **A finding or mechanical note about the pull request body** — missing evidence, an unstated breaking change, a body that disagrees with the diff — is fixed in the body, not the code: write the corrected body in full and hold it for step 4. Correct what the finding or note names and nothing else, keep any block between `<!-- gaffer-rebase -->` and `<!-- /gaffer-rebase -->` as it is, and leave no trace of this review in it.
    - **Left** — not fixed and not carried anywhere: a Minor note needs the author's judgement, and a Pre-existing item is work the branch did not cause, so fixing it would fold an unrelated mission into the branch. Name each in the report.
 
-   If a subagent this step starts errors, STOP.
+   If a subagent this step starts errors, STOP. Every STOP in this step also names, by `file:line` and claim, each finding and note not fixed.
 
 3. **Verify, commit and push the fix.** If the tree is clean and `git rev-parse HEAD` still equals the starting HEAD from step 0, there is no fix commit: go to step 4. Otherwise — the tree is dirty, or something committed during steps 1–2 — every bullet below runs, and the commit bullet commits whatever is uncommitted:
    - **Format** with the project's formatter (`CONVENTIONS.md` → *Build, test and format*); skip where it names none. A non-zero exit ⇒ STOP. Reason: `formatting failed`.
@@ -89,7 +89,7 @@ A section under any other heading is read too, and applied where its text says. 
 Report, in this order:
 
 - The pull request, and whether it was a draft and is now ready. Where step 5 left it a draft because its base has merged, say so, with the commands it printed.
-- What the review found: the counts of findings by severity, of Minor notes and of mechanical notes, and the risk tier and human-review level it set.
+- What the review found: the counts of findings by severity, of Minor notes and of mechanical notes, and the risk tier and human-review level it set. Where the repository has no `REVIEW.md`, say the review ran on the defaults alone.
 - What was fixed: each finding and mechanical note fixed, by `file:line` and claim; the fix commit, and the suite's result against it: green, or carried on past as the next bullet records; and whether the body was corrected. Or that there was nothing to fix and no commit was added.
 - For any suite run that was not green, stop or carry-on, what *When a suite run is not green* says the report must: each failing test, its count, and whether the branch or the fix touched it or the link was not determined. This report is the only place a failure carried on past is recorded — not the pull request body, a comment, a review or the commit message.
 - What was left: each Minor note, each Pre-existing item, each mechanical note whose fix would fail the no-added-complexity test (step 2), and each mechanical note whose claim did not hold, by `file:line` and claim. This report is the only place they are recorded — do not raise an issue for one, write it to a file, or put it in the pull request.
