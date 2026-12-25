@@ -54,7 +54,7 @@ The two failure directions are not equal in cost, and the rules above fail safe 
 
 ## The findings line
 
-`/gaffer:review-pr` and `/gaffer:review-followup` write **no verdict**. Each ends its report on a findings line instead, which is not a verdict: it has no `schema` and no `outcome`, says nothing about success, and nothing gates on it. A review run's success is the review it posted ([`unattended.md`](unattended.md) → *Checking the result*).
+`/gaffer:review-pr` and `/gaffer:review-followup` write **no verdict**. Each ends its report on a findings line instead, which is not a verdict: it has no `schema` and no `outcome`, says nothing about success, and nothing gates on it. The exception is `/gaffer:review-pr` run by `/gaffer:pre-review`, which writes no report and so no findings line: that stage's verdict carries its findings. A review run's success is the review it posted ([`unattended.md`](unattended.md) → *Checking the result*).
 
 ```json
 {"findings": {"critical": 0, "major": 1, "minor": null, "mechanical": null, "fixed": 2, "left": 1}, "round": 2, "risk": "Medium", "humanReview": "Light"}
