@@ -75,7 +75,6 @@ Commands are typed as `/gaffer:<name>`. Each command's prompt under [`commands/`
 | `pre-review` | Runs `review-pr --dry-run --with-notes` on the branch's open pull request, fixes once what it confirms, pushes the fix over a green suite, or past a failure that does not reproduce as `verify` would, and marks a draft ready. Posts no review. | Yes |
 | `review-pr` | Multi-pass verified review of an open PR: triage map, specialist passes, inline comments, risk tier, how much human review it needs. | Yes |
 | `review-followup` | A later round on a reviewed PR: evaluates replies, verifies fixes, re-reviews only the new diff. Caps at three rounds. | Yes |
-| `refresh-pr` | Brings one open pull request that conflicts with `main` level with it: resolves inside the conflict markers only, runs the suite and commits the merge. Pushes nothing; `chain/refresh-pr.sh` starts it, only on a conflict, then pushes and comments from a step that holds the credential. | Yes, given a PR number |
 | `review-slop` | Reviews a branch diff for AI-generated slop and emits a cleaned diff. | No prompts, no side effects |
 | `stats-pr-summary` | Reads the stats repository `stats.repo` names and prints everything it has recorded for one pull request — each run's cost, time, outcome, findings counts and findings, then the totals. Only of use once `stats.repo` is set. | No prompts; reads only, writes nothing |
 | `audit-codebase` | Whole-tree audit across five lenses, every finding challenged before it is reported, raised as one issue. | Once given a `<since-ref>` |
@@ -83,7 +82,7 @@ Commands are typed as `/gaffer:<name>`. Each command's prompt under [`commands/`
 | `capture-learnings` | Mines a session and a branch for durable learnings and applies the approved ones. | No — you pick candidates |
 | `context-gardening` | Prunes `CLAUDE.md`, its linked docs and `.claude/memory/`. | No — you pick candidates |
 
-Plus the **`no-chmod` hook**, which refuses a `chmod` that would set the executable bit and names `bash script.sh` instead, so an unattended run is redirected rather than stalled on a permission prompt, and **the chain** under [`chain/`](chain/): `chain.sh` runs the build stages for one issue, ending in the pre-review, `chain-next.sh` picks the next ready issue from a timer and parks the ones that fail, and `refresh-pr.sh` brings an open pull request level with `main` from a repository's workflow. With `"stack": true` in `.gaffer/chain.json`, both chain scripts build each issue on top of your open pull requests. All are run from a clone of this repository, not from the installed plugin ([`docs/chain.md`](docs/chain.md)). The shell chain, the runner and the test matrices are supported on Linux only (WSL2 included), as a non-root user; the commands run wherever Claude Code does.
+Plus the **`no-chmod` hook**, which refuses a `chmod` that would set the executable bit and names `bash script.sh` instead, so an unattended run is redirected rather than stalled on a permission prompt, and **the chain** under [`chain/`](chain/): `chain.sh` runs the build stages for one issue, ending in the pre-review, and `chain-next.sh` picks the next ready issue from a timer and parks the ones that fail. With `"stack": true` in `.gaffer/chain.json`, both chain scripts build each issue on top of your open pull requests. All are run from a clone of this repository, not from the installed plugin ([`docs/chain.md`](docs/chain.md)). The shell chain, the runner and the test matrices are supported on Linux only (WSL2 included), as a non-root user; the commands run wherever Claude Code does.
 
 ## Installing
 
@@ -117,7 +116,7 @@ Optionally, to offer it to everyone who clones a repository, commit this to the 
 - **Issues on GitHub**, with the labels `/gaffer:init` lists as needed; it creates none. A repository whose issues live elsewhere runs a clone of the plugin with the one tracker skill file replaced ([`docs/tracker.md`](docs/tracker.md)).
 - **`.claude/scratch/` git-ignored**, for every command's working files.
 - **`main` as the default branch**, `CLAUDE.md` for project context, and `.claude/memory/` for durable learnings, loaded by an `@.claude/memory/MEMORY.md` line in `CLAUDE.md`. Without that line no session sees an entry.
-- **A build-and-test command** under *Build, test and format* in the repository's `CONVENTIONS.md` before the build stage is used. It is the one convention with no default: `build`, `verify`, `pre-review` and `refresh-pr` stop rather than invent one.
+- **A build-and-test command** under *Build, test and format* in the repository's `CONVENTIONS.md` before the build stage is used. It is the one convention with no default: `build`, `verify` and `pre-review` stop rather than invent one.
 
 `/gaffer:init` puts all of these in place except the tools and the plugin installs, and states the build-and-test command where a file in the repository already runs one. It commits none of it: the first `/gaffer:build`, run by hand, carries the files to the repository. How the repository's `CONVENTIONS.md` and `REVIEW.md` combine with the defaults is in [`docs/interfaces.md`](docs/interfaces.md); `/gaffer:init` starts them, and [`templates/`](templates/) holds every heading for the ones it leaves to you.
 
@@ -141,7 +140,7 @@ Optionally, to offer it to everyone who clones a repository, commit this to the 
 commands/         the slash commands
 skills/           tracker/SKILL.md, how each tracker operation is carried out — the one file to replace for another tracker — and its test matrix
 hooks/            hooks.json, no-chmod.sh and its test matrix
-chain/            the scripts that run the chain, the runner, the pull request refresh and a stats repository's records, all but two with a test matrix beside them — run from a clone, on Linux; the commands also run stack.sh and pr-record.sh from the installed plugin
+chain/            the scripts that run the chain, the runner and a stats repository's records, all but two with a test matrix beside them — run from a clone, on Linux; the commands also run stack.sh and pr-record.sh from the installed plugin
 init/             setup.sh, the mechanical part of /gaffer:init and the check build makes before committing what init wrote, and its test matrix
 defaults/         what the commands and the chain run on when a repository says nothing: conventions, review criteria and every unattended stage's model and effort
 templates/        copyable starting points: a repository's own CONVENTIONS.md and REVIEW.md, and the workflows a stats repository copies

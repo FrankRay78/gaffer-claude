@@ -191,7 +191,7 @@ echo "This repository's plugin file, workflows and scripts:"
 PLUGIN_FILE="$ROOT/defaults/chain.json"
 OUTPUT=$(jq -r '.stages | to_entries[] | select((.value | type) != "object" or ((.value.model | type) != "string" or (.value.model | length) == 0) or ((.value.effort | IN("low", "medium", "high", "xhigh", "max")) | not)) | .key' "$PLUGIN_FILE" 2>&1); RC=$?
 ok "the plugin's defaults/chain.json gives every stage it names a model and an effort" '[ "$RC" = 0 ] && [ -z "$OUTPUT" ]'
-for stage in build verify raise-pr pre-review review-pr refresh-pr; do
+for stage in build verify raise-pr pre-review review-pr; do
   OUTPUT=$stage; RC=
   ok "it names the chain's stage $stage" 'jq -e --arg s "$stage" ".stages | has(\$s)" "$PLUGIN_FILE" >/dev/null'
 done
@@ -199,6 +199,11 @@ for stage in reviewissue confirmissue; do
   OUTPUT=$stage; RC=
   ok "it offers $stage, for a repository's own issue workflows" 'jq -e --arg s "$stage" ".stages | has(\$s)" "$PLUGIN_FILE" >/dev/null'
 done
+new_case
+plugin_has "$(cat "$ROOT/defaults/chain.json")"
+main_has '{"stages": {"refresh-pr": {"effort": "low"}}}'
+lookup build
+ok "a settings file naming refresh-pr is refused as naming an unknown stage" 'refused "no such stage: refresh-pr"'
 OUTPUT=reviewissue-refine; RC=
 ok "it no longer offers reviewissue-refine, which names no command" '! jq -e ".stages | has(\"reviewissue-refine\")" "$PLUGIN_FILE" >/dev/null'
 # Every stage a workflow looks up, as the workflow names it on the lookup's command line,

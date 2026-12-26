@@ -6,7 +6,7 @@
 # A RECORD is one run's name, time, reviewed commit, the gaffer commit that ran it, the model it ran
 # on and its effort, duration and turns, how it ended, cost and findings counts, or a closed pull
 # request's Closed record. chain.sh makes one per stage, and a
-# repository's workflows one per posted review round, per refresh agent session and per close. A
+# repository's workflows one per posted review round and per close. A
 # record never holds report text. The chain's Raise PR record also carries the pull request's title.
 #
 # FINDINGS. An object keyed critical, major, minor, mechanical, fixed and left. In a record a whole
