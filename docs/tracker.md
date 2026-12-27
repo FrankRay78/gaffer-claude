@@ -59,13 +59,13 @@ A command speaks of states, never labels. There are three. Nothing in the plugin
 
 | State | Meaning | Set by |
 |---|---|---|
-| `needs-answers` | A review is posted and waits for the author. | `reviewissue`; removed by `confirmissue` |
-| `ready` | The issue is confirmed and may be built. | `confirmissue` |
+| `needs-answers` | A review is posted and waits for the author. | `reviewissue`; removed by `confirmissue`, or by `graft` for a review with no gaps |
+| `ready` | The issue is confirmed and may be built. | `confirmissue`, or `graft` for a review with no gaps |
 | `parked` | An unattended run stopped on the issue. | the runner, on GitHub directly |
 
 On GitHub they are the labels `needs answers`, `ready` and `parked`, named in the skill file and nowhere else in a command. An audit issue is in no state.
 
-Markers are the text by which the commands find each other's output. `review` marks the comment `reviewissue` posts, and `confirmed-decisions` the section `confirmissue` writes into the issue body; a command writes and looks for exactly the text `marker` gives. In this plugin's file they are `<!-- speckit:review -->` and `<!-- confirmed-decisions -->`, which GitHub does not render. `review-pr` marks the summary of a pull request review; pull requests stay on GitHub, where `review-pr` and `review-followup` write it as `<!-- review-pr -->`, so a replacement file gives that same text.
+Markers are the text by which the commands find each other's output. `review` marks the comment `reviewissue` posts, and `confirmed-decisions` the section `confirmissue` writes into the issue body, as `graft` does for a review with no gaps; a command writes and looks for exactly the text `marker` gives. In this plugin's file they are `<!-- speckit:review -->` and `<!-- confirmed-decisions -->`, which GitHub does not render. `review-pr` marks the summary of a pull request review; pull requests stay on GitHub, where `review-pr` and `review-followup` write it as `<!-- review-pr -->`, so a replacement file gives that same text.
 
 ## What a headless stage needs allowed
 

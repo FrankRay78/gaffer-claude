@@ -5,7 +5,7 @@ argument-hint: "[idea | document path | issue reference | backlog <number>]"
 
 # graft
 
-Take one issue from an idea, or from wherever it stands, to `ready` in one interactive session. It does no new issue work of its own: it drives `/gaffer:draftissue`, `/gaffer:reviewissue` and `/gaffer:confirmissue` as written, and replaces only the part that used to happen on the issue, days later — answering the review's gaps — with a conversation in the terminal while the context is fresh.
+Take one issue from an idea, or from wherever it stands, to `ready` in one interactive session. It does no new issue work of its own: it drives `/gaffer:draftissue`, `/gaffer:reviewissue` and `/gaffer:confirmissue` as written, and replaces only the part that used to happen on the issue, days later — answering the review's gaps — with a conversation in the terminal while the context is fresh. The one exception is a review that raised no gap: graft marks that issue `ready` itself (step 4).
 
 ---
 
@@ -34,7 +34,7 @@ The workflow in this file is generic. The conventions it runs on live in two fil
 
 | Heading | Supplies |
 |---|---|
-| `Scratch files` | the git-ignored file step 4 writes the edited review comment to |
+| `Scratch files` | the git-ignored files step 4 writes the edited review comment or issue body to |
 
 The commands graft drives read their own headings when they run. Where neither file has the heading this command reads, the command stops and names it rather than invent a file. The repository's `CONVENTIONS.md` is trusted as this command file is.
 
@@ -102,7 +102,24 @@ When it returns, re-read the review comment (step 1's `comment-find`). Then:
 
 ### 4. Answer the gaps (inline)
 
-**A comment with no numbered gap** means the review found nothing open. Stop and say so, whichever step brought you here: there is nothing to answer, and graft does not send an empty review to `/gaffer:confirmissue`. Whether the issue is ready is then the user's call, and say plainly what setting the state by hand leaves: `needs-answers` can be swapped for `ready` with `/gaffer:tracker state-remove <ref> needs-answers` and `/gaffer:tracker state-add <ref> ready`, but the issue then carries no `## Confirmed decisions` section and keeps the review comment, which the user may delete. There is no graft command to resume here — the review settled it.
+**A comment with no numbered gap** means the review found nothing open, whichever step brought you here, but only where it is a review: its first line is `## Issue review — gaps & clarifications`, its next non-blank line is the marker alone, and it holds no `> _Answer:_` line. Otherwise stop, say which comment carries the marker without being a review, and change nothing. For a review, tell the user "The review found no gaps - marking it ready." Then, without asking, do these in order, stopping at the first that fails:
+
+1. **Record it on the issue.** Read the body afresh with `tracker: view <ref>`. A `## Confirmed decisions` section already there is kept as it is, and nothing is written. Otherwise add the one below at the end of the body, or just before its first footer section (`## Related`, `## References`, `## Links`, `## See also`), changing nothing else. Its marker line is exactly the text `tracker: marker confirmed-decisions` yields, shown here as `<!-- confirmed-decisions -->`.
+
+   ```markdown
+   ## Confirmed decisions
+
+   <!-- confirmed-decisions -->
+
+   No decisions were needed: the review found no gaps.
+   ```
+
+   Write the whole body to the scratch file `CONVENTIONS.md` → *Scratch files* names for graft with the **Write tool**, never a shell heredoc, then `tracker: body-set <ref> <scratch file>`.
+2. `tracker: state-remove <ref> needs-answers`
+3. `tracker: state-add <ref> ready`
+4. `tracker: comment-delete <ref> <id>`, the empty review comment.
+
+When all four succeed, go to step 6: there is nothing to answer or confirm. Where one fails, stop, name it and pass on what it reported. If it was the first, the states and the comment are untouched and `/gaffer:graft #N` retries. If it was a later one, give the `/gaffer:tracker` commands that finish, for it and each after it, with the reference and comment id filled in.
 
 The comment's numbered gaps are the agenda: each `**N. <title>**` block, through its `> _Answer:_` line. Work through them in number order, one at a time. Do not reorder or renumber, and do not touch the comment's table, framing, recommendations or commentary — the comment belongs to `/gaffer:reviewissue`, and graft writes only answer slots.
 
@@ -155,7 +172,7 @@ Act on its report:
 
 ### 6. Check it is queued
 
-Read the issue back rather than trusting the subagent's report:
+Read the issue back rather than trusting what was reported:
 
 - `tracker: view <ref>`
 - `tracker: comment-find <ref> review`
@@ -178,6 +195,8 @@ Keep the closing report short; the issue is the record, so do not restate it:
 - every change `/gaffer:confirmissue` reports to the title and body — the title, old and new; each passage rewritten or removed and each criterion added or tightened, named by the heading or criterion it sits under; each scenario label change, old and new — with a request to check them on the issue, or that it made none
 - whether it is done: `ready` set, `needs-answers` gone and the review comment deleted, or which failed and what to run
 - any concern noted in step 4 that belongs in its own issue
+
+After a review with no gaps there are no decisions or `/gaffer:confirmissue` changes to report: give the issue URL and title, and whether it is done.
 
 A session that stopped early reports instead where it stopped, what is saved on the issue, and the command that resumes it, where there is one.
 
