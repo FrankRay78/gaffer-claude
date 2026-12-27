@@ -102,7 +102,7 @@ When it returns, re-read the review comment (step 1's `comment-find`). Then:
 
 ### 4. Answer the gaps (inline)
 
-**A comment with no numbered gap** means the review found nothing open, whichever step brought you here. Tell the user "The review found no gaps - marking it ready." Then, without asking, do these in order, stopping at the first that fails:
+**A comment with no numbered gap** means the review found nothing open, whichever step brought you here, but only where it is a review: its first line is `## Issue review — gaps & clarifications`, its next non-blank line is the marker alone, and it holds no `> _Answer:_` line. Otherwise stop, say which comment carries the marker without being a review, and change nothing. For a review, tell the user "The review found no gaps - marking it ready." Then, without asking, do these in order, stopping at the first that fails:
 
 1. **Record it on the issue.** Read the body afresh with `tracker: view <ref>`. A `## Confirmed decisions` section already there is kept as it is, and nothing is written. Otherwise add the one below at the end of the body, or just before its first footer section (`## Related`, `## References`, `## Links`, `## See also`), changing nothing else. Its marker line is exactly the text `tracker: marker confirmed-decisions` yields, shown here as `<!-- confirmed-decisions -->`.
 
