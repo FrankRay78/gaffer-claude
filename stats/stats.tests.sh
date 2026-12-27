@@ -6,7 +6,7 @@
 # extracts in out/ built from every record file it can read. Both are provable from outside on a scratch
 # directory standing in for the stats repository; nothing reaches GitHub.
 #
-#   Usage:  bash chain/stats.tests.sh
+#   Usage:  bash stats/stats.tests.sh
 
 set -uo pipefail
 

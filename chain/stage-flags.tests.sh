@@ -219,7 +219,7 @@ ok "every stage a workflow looks up is one the plugin's file names" '[ -z "$miss
 OUTPUT=$(grep -nE -- '--model|--effort' "$ROOT"/.github/workflows/*.yml)
 # SCENARIO: one change moves every stage
 ok "no workflow names a model or an effort of its own" '[ -z "$OUTPUT" ]'
-OUTPUT=$(grep -nwiE 'opus|sonnet|haiku|fable' $(git -C "$ROOT" ls-files 'chain/*.sh' ':!chain/*.tests.sh' | sed "s|^|$ROOT/|") "$ROOT"/.github/workflows/*.yml "$ROOT/.gaffer/chain.json")
+OUTPUT=$(grep -nwiE 'opus|sonnet|haiku|fable' $(git -C "$ROOT" ls-files 'chain/*.sh' 'stats/*.sh' ':!chain/*.tests.sh' ':!stats/*.tests.sh' | sed "s|^|$ROOT/|") "$ROOT"/.github/workflows/*.yml "$ROOT/.gaffer/chain.json")
 ok "no script, workflow or repository setting names a model: the plugin's file is the one place" '[ -z "$OUTPUT" ]'
 
 echo
