@@ -222,7 +222,8 @@ OUTPUT=$(grep -nE -- '--model|--effort' "$ROOT"/.github/workflows/*.yml)
 ok "no workflow names a model or an effort of its own" '[ -z "$OUTPUT" ]'
 OUTPUT=$(grep -nwiE 'opus|sonnet|haiku|fable' $(git -C "$ROOT" ls-files 'chain/*.sh' 'stats/*.sh' ':!*.tests.sh' | sed "s|^|$ROOT/|") "$ROOT"/.github/workflows/*.yml "$ROOT/.gaffer/chain.json")
 ok "no script, workflow or repository setting names a model: the plugin's file is the one place" '[ -z "$OUTPUT" ]'
-cloned=$(grep -ohE 'RUNNER_TEMP/gaffer/[^" ]+' "$ROOT"/.github/workflows/*.yml "$ROOT"/stats/templates/*.yml | sed 's|^RUNNER_TEMP/gaffer/||' | sort -u)
+clone='(RUNNER_TEMP/gaffer|\$\{\{ steps\.gaffer\.outputs\.dir \}\})/'
+cloned=$(grep -ohE "$clone"'[^"` ]+' "$ROOT"/.github/workflows/*.yml "$ROOT"/stats/templates/*.yml | sed -E "s#^$clone##" | sort -u)
 ok "at least one workflow runs a file from its clone of gaffer" '[ -n "$cloned" ]'
 missing=
 for path in $cloned; do
