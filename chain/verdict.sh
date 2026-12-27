@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # verdict.sh — read a stage's reply: the result message of it, and the text of the verdict at the end
-# of its report. Sourced by chain.sh and refresh-pr.sh; chain.sh's *HOW A STAGE'S VERDICT IS READ*
+# of its report. Sourced by chain.sh, whose *HOW A STAGE'S VERDICT IS READ*
 # says why it is read by position, and docs/verdict-schema.md what is tolerated around it.
 # chain.tests.sh is its matrix.
 
@@ -33,7 +33,7 @@ FENCE_CLOSE='^ {0,3}(`{3,}|~{3,})[[:space:]]*$'
 # non-blank line with its decoration stripped, or the body of the fenced block that closes the
 # report. Empty when the report has no non-blank line at all, or ends on a closing fence nothing
 # opened — no verdict, like any other unreadable ending. Whether the text IS a verdict is decided
-# by the caller (chain.sh's stage_verdict, refresh-pr.sh's read_agent_verdict); this only chooses
+# by the caller (chain.sh's stage_verdict); this only chooses
 # which text is read.
 read_verdict() {
   local -a lines=()

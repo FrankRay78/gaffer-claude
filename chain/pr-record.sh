@@ -6,7 +6,7 @@
 # A RECORD is one run's name, time, reviewed commit, the gaffer commit that ran it, the model it ran
 # on and its effort, duration and turns, how it ended, cost and findings counts, or a closed pull
 # request's Closed record. chain.sh makes one per stage, and a
-# repository's workflows one per posted review round, per refresh agent session and per close. A
+# repository's workflows one per posted review round and per close. A
 # record never holds report text. The chain's Raise PR record also carries the pull request's title.
 #
 # FINDINGS. An object keyed critical, major, minor, mechanical, fixed and left. In a record a whole
@@ -526,6 +526,7 @@ BUNDLE_SHAPE="$TITLE_UNSAFE$FINDING_DEFS"'
   def matches(pattern): type == "string" and test(pattern);
   def time: matches("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z");
   def sha: . == null or matches("\\A[0-9a-f]{7,64}\\z");
+  # Refresh: nothing makes one now; one sent is still accepted.
   def run_name: matches("\\A(Build|Verify|Raise PR|Pre-review|PR Review|Refresh|Review [1-9][0-9]{0,3})\\z");
   def counted: (has("findings") | not) or (.findings
     | only(["critical", "major", "minor", "mechanical", "fixed", "left"]) and all(.[]; . == null or count));

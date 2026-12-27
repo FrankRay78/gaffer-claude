@@ -6,7 +6,6 @@
     "pre-review": { "model": "sonnet", "effort": "high" },
     "review-pr": { "model": "sonnet", "effort": "high" },
     "review-followup": { "model": "sonnet", "effort": "high" },
-    "refresh-pr": { "model": "sonnet", "effort": "high" },
     "claude-mention": { "model": "sonnet", "effort": "high" },
     "reviewissue": { "model": "sonnet", "effort": "high" },
     "confirmissue": { "model": "sonnet", "effort": "high" }
