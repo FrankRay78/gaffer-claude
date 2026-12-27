@@ -200,7 +200,7 @@ for stage in reviewissue confirmissue; do
   ok "it offers $stage, for a repository's own issue workflows" 'jq -e --arg s "$stage" ".stages | has(\$s)" "$PLUGIN_FILE" >/dev/null'
 done
 new_case
-plugin_has "$(cat "$ROOT/defaults/chain.json")"
+plugin_has "$(cat "$PLUGIN_FILE")"
 main_has '{"stages": {"refresh-pr": {"effort": "low"}}}'
 lookup build
 ok "a settings file naming refresh-pr is refused as naming an unknown stage" 'refused "no such stage: refresh-pr"'

@@ -1306,6 +1306,12 @@ jq -n '{type:"result",subtype:"error_during_execution",is_error:true,result:"API
 on_models claude-build-1
 chain 270
 ok "and so is an error the reply reports" '[ "$RC" = 1 ] && grep -q "claude reported an error (error_during_execution) — API Error: 529" <<<"$OUTPUT"'
+new_case
+all_ok
+jq -n --arg r "$(ready)" '[{type:"result",subtype:"success",is_error:false,result:"still working",session_id:"sess-1"},
+  {type:"result",subtype:"success",is_error:false,result:$r,session_id:"sess-1"}]' > "$STUB_DIR/reply-1.json"
+chain 270
+ok "of two result messages in a session, the last is the one read" '[ "$RC" = 0 ] && [ "$(calls)" = 4 ]'
 
 echo "Counts a verdict does not give are unknown, and change nothing else:"
 new_case

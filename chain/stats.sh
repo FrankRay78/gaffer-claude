@@ -166,6 +166,7 @@ ROWS="$VALUES"'
        risk: ($first.review.risk | text), human: ($first.review.humanReview | text),
        build: sum_of(. == "Build"), verify: sum_of(. == "Verify"), raise: sum_of(. == "Raise PR"),
        prereview: sum_of(. == "Pre-review"), review: sum_of(. == "PR Review"), followup1: sum_of(. == "Review 1"),
+       # Refresh: nothing makes one now; kept for records already stored.
        followup2: sum_of(startswith("Review ") and . != "Review 1"), refresh: sum_of(. == "Refresh"),
        tokens: (map(select(.run != "Closed") | tokens)
          | if length == 0 or any(. == null) then null else add / 100000 | round end),

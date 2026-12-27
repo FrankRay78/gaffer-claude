@@ -526,6 +526,7 @@ BUNDLE_SHAPE="$TITLE_UNSAFE$FINDING_DEFS"'
   def matches(pattern): type == "string" and test(pattern);
   def time: matches("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z");
   def sha: . == null or matches("\\A[0-9a-f]{7,64}\\z");
+  # Refresh: nothing makes one now; kept for records already stored.
   def run_name: matches("\\A(Build|Verify|Raise PR|Pre-review|PR Review|Refresh|Review [1-9][0-9]{0,3})\\z");
   def counted: (has("findings") | not) or (.findings
     | only(["critical", "major", "minor", "mechanical", "fixed", "left"]) and all(.[]; . == null or count));
