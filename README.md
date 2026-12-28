@@ -60,7 +60,7 @@ Report a problem, or ask for a change, as an issue on [this repository](https://
 
 ## What it ships
 
-Commands are typed as `/gaffer:<name>`. Each command's prompt under [`commands/`](commands/) is its full reference.
+Commands are typed as `/gaffer:<name>`. Each command's prompt under [`plugin/commands/`](plugin/commands/) is its full reference.
 
 | Command | What it does | Unattended? |
 |---|---|---|
@@ -120,7 +120,7 @@ Optionally, to offer it to everyone who clones a repository, commit this to the 
 
 **Which commit you run.** Each plugin's `plugin.json` carries its own `version`, and Claude Code treats an installed copy as up to date while that version is unchanged: a commit that does not bump it does not reach a machine that has the plugin installed. A change meant to reach installed copies bumps that plugin's `version`; `claude plugin marketplace update gaffer-claude` then fetches it. A consumer that wants a slower pace adds the marketplace with a ref (`FrankRay78/gaffer-claude#<tag-or-commit>`) and moves it deliberately. `main` is protected: nothing lands on it except by a pull request whose checks have passed.
 
-**Local development.** `claude --plugin-dir /path/to/gaffer-claude` runs a checkout for one session, with the commands under the same `/gaffer:` names; `--plugin-dir /path/to/gaffer-claude/stats` does the same for `gaffer-stats`.
+**Local development.** `claude --plugin-dir /path/to/gaffer-claude/plugin` runs a checkout for one session, with the commands under the same `/gaffer:` names; `--plugin-dir /path/to/gaffer-claude/stats` does the same for `gaffer-stats`.
 
 ## What a repository needs
 
@@ -132,14 +132,14 @@ Optionally, to offer it to everyone who clones a repository, commit this to the 
 - **`main` as the default branch**, `CLAUDE.md` for project context, and `.claude/memory/` for durable learnings, loaded by an `@.claude/memory/MEMORY.md` line in `CLAUDE.md`. Without that line no session sees an entry.
 - **A build-and-test command** under *Build, test and format* in the repository's `CONVENTIONS.md` before the build stage is used. It is the one convention with no default: `build`, `verify` and `pre-review` stop rather than invent one.
 
-`/gaffer:init` puts all of these in place except the tools and the plugin installs, and states the build-and-test command where a file in the repository already runs one. It commits none of it: the first `/gaffer:build`, run by hand, carries the files to the repository. How the repository's `CONVENTIONS.md` and `REVIEW.md` combine with the defaults is in [`docs/interfaces.md`](docs/interfaces.md); `/gaffer:init` starts them, and [`templates/`](templates/) holds every heading for the ones it leaves to you.
+`/gaffer:init` puts all of these in place except the tools and the plugin installs, and states the build-and-test command where a file in the repository already runs one. It commits none of it: the first `/gaffer:build`, run by hand, carries the files to the repository. How the repository's `CONVENTIONS.md` and `REVIEW.md` combine with the defaults is in [`docs/interfaces.md`](docs/interfaces.md); `/gaffer:init` starts them, and [`plugin/templates/`](plugin/templates/) holds every heading for the ones it leaves to you.
 
 ## Documentation
 
 - [`docs/getting-started.md`](docs/getting-started.md) — install, `/gaffer:init`, a first run, then filling in what init could not.
 - [`docs/workflow.md`](docs/workflow.md) — how the stages fit together, and why they are shaped this way.
 - [`docs/interfaces.md`](docs/interfaces.md) — everything that crosses between the plugin and a repository.
-- [`docs/verdict-schema.md`](docs/verdict-schema.md) — the verdict the build chain ends on, and how to read it.
+- [`plugin/contracts/verdict-schema.md`](plugin/contracts/verdict-schema.md) — the verdict the build chain ends on, and how to read it.
 - [`docs/tracker.md`](docs/tracker.md) — the tracker skill every issue command loads: its operations, states and markers, and how to replace it for another tracker.
 - [`docs/chain.md`](docs/chain.md) — running the build chain unattended: the two scripts, their settings file, the permissions opt-in and a scheduler.
 - [`docs/unattended.md`](docs/unattended.md) — running commands with nobody watching: what each touches, permissions, and the CI pattern.
@@ -150,16 +150,22 @@ Optionally, to offer it to everyone who clones a repository, commit this to the 
 ## Layout
 
 ```
-.claude-plugin/   plugin.json and marketplace.json
-commands/         the slash commands
-skills/           tracker/SKILL.md, how each tracker operation is carried out — the one file to replace for another tracker — and its test matrix
-hooks/            hooks.json, no-chmod.sh and its test matrix
-chain/            the scripts that run the chain and the runner, all but two with a test matrix beside them — run from a clone, on Linux; the commands also run stack.sh from the installed plugin
+.claude-plugin/   marketplace.json
+plugin/           the gaffer plugin: everything installed with it, and nothing else
+  .claude-plugin/   plugin.json and the icon
+  commands/         the slash commands
+  skills/           tracker/SKILL.md, how each tracker operation is carried out — the one file to replace for another tracker
+  hooks/            hooks.json and no-chmod.sh
+  init/             setup.sh, the mechanical part of /gaffer:init and the check build makes before committing what init wrote
+  scripts/          stack.sh and origin.sh, which the commands and the chain both run
+  defaults/         what the commands run on when a repository says nothing: conventions and review criteria
+  templates/        copyable starting points for a repository's own CONVENTIONS.md and REVIEW.md
+  contracts/        the verdict schema
+chain/            the scripts that run the chain and the runner, each matrix beside its script, and chain.json, every unattended stage's model and effort — run from a clone, on Linux
+plugin-tests/     the plugin's test matrices, kept outside it so they do not ship
 stats/            the gaffer-stats plugin: its command, the scripts that make and keep run records with their test matrices, and the workflows a stats repository copies
-init/             setup.sh, the mechanical part of /gaffer:init and the check build makes before committing what init wrote, and its test matrix
-defaults/         what the commands and the chain run on when a repository says nothing: conventions, review criteria and every unattended stage's model and effort
-templates/        copyable starting points for a repository's own CONVENTIONS.md and REVIEW.md
 docs/             the guides above
+.github/          this repository's CI, with the link check and the tracker matrix in scripts/
 ```
 
 ## Licence

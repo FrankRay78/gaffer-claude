@@ -17,7 +17,7 @@ Optionally an issue reference the repository's tracker recognises, such as `248`
 
 One flag, anywhere in the arguments:
 
-- `--draft` — open the pull request as a draft. The chain always passes it, so the repository's own review does not start until `/gaffer:pre-review` marks the pull request ready ([`docs/chain.md`](../docs/chain.md)). Without it — the normal case, and always the case by hand unless you type it — the pull request is opened ready for review.
+- `--draft` — open the pull request as a draft. The chain always passes it, so the repository's own review does not start until `/gaffer:pre-review` marks the pull request ready ([`docs/chain.md`](https://github.com/FrankRay78/gaffer-claude/blob/main/docs/chain.md)). Without it — the normal case, and always the case by hand unless you type it — the pull request is opened ready for review.
 
 ## Repository conventions
 
@@ -48,7 +48,7 @@ Every STOP below is a **failure**, so each ends its report with step 7's failure
 
    Where the base cannot be had, stop before anything else, and never fall back to `main`. A fetch that couldn't find the remote ref: reason `base branch <base> not found on origin`. A fetch that fails any other way, quoting git: reason `base branch <base> could not be fetched`. `git config` exiting with anything but 0 or 1, quoting git: reason `the branch's base could not be read`.
 
-   **With a base other than `main`, then settle what the pull request targets**, before anything is pushed: `bash "${CLAUDE_PLUGIN_ROOT}/chain/stack.sh" target <base>` prints what has become of the pull request from `<base>`.
+   **With a base other than `main`, then settle what the pull request targets**, before anything is pushed: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/stack.sh" target <base>` prints what has become of the pull request from `<base>`.
 
    - `open`: the pull request targets `<base>`.
    - `merged`: it targets `main`, whether or not the branch `<base>` is still there, and step 6 gets the commands that rebase it.
@@ -101,7 +101,7 @@ Every STOP below is a **failure**, so each ends its report with step 7's failure
    Then, where step 2's base is not `main`:
 
    - **The pull request targets `<base>` and step 4 linked a closing line:** GitHub links no pull request into a branch other than `main` to its issue, so link it: `tracker: pr-link <ref> <url>`, `<ref>` the candidate in its normal form. If that fails, stop, saying that the pull request is open at `<url>` and not linked. Reason: `the pull request was opened but could not be linked to its issue`.
-   - **`<base>` had merged:** `bash "${CLAUDE_PLUGIN_ROOT}/chain/stack.sh" settle <url>` puts the commands that rebase the branch onto `main` into the description and prints them; give them in step 7's report as printed. If it fails, say so there, quoting it: the pull request is open.
+   - **`<base>` had merged:** `bash "${CLAUDE_PLUGIN_ROOT}/scripts/stack.sh" settle <url>` puts the commands that rebase the branch onto `main` into the description and prints them; give them in step 7's report as printed. If it fails, say so there, quoting it: the pull request is open.
 
 7. **Output result**: First say whether the pull request was opened as a draft, against which base where it is not `main`, and where `<base>` had merged, that it targets `main` and the commands step 6 printed; then print step 4's outcome in whichever of its three forms applies — `<line> — <issue title>`, with the closing line as the lookup gave it; `No closing line: <reason>` (the branch carries no issue reference; `#<N>` is a pull request; `#<N>` is closed); or `Closing line unverified: <reason>`. Where the body carries a closing line and the pull request targets a branch other than `main`, say that step 6 linked the issue, and that it closes only once the change reaches `main`, so it needs checking after the merge. Then give the title, and say whether it was written in the form `CONVENTIONS.md` → *Pull requests* names or by the default rule. Where the form requires an issue key and step 3 left it out, say why, and name the check that enforces the form as one that will report red, so the invoker knows a retitle is owed. Where the form names no check, say the title lacks the key the form requires.
 
@@ -110,4 +110,4 @@ Every STOP below is a **failure**, so each ends its report with step 7's failure
     - `{"schema": 1, "outcome": "raised", "pr": "<url>"}` — only for a pull request this run actually opened, naming it.
     - `{"schema": 1, "outcome": "failed", "reason": "<short reason>"}` — if no PR was opened, for any reason. Never the `raised` verdict then, even when the report above quotes the URL of a PR that already exists.
 
-    The schema is [`docs/verdict-schema.md`](../docs/verdict-schema.md) in the plugin (`${CLAUDE_PLUGIN_ROOT}/docs/verdict-schema.md`). Whatever drives the chain reads only what ends the report, and takes the pull request from its `pr` field and nothing else, so a URL in the prose is not enough — a PR already open for this branch reports an error whose text contains a good PR URL. **The URL must be bare**: write `"pr": "https://github.com/o/r/pull/9"`, not a markdown autolink (`<…>`) or link (`[…](…)`). **Nothing else may share the line**: a parenthetical such as `{…} (draft, CI red)` is read as no verdict at all.
+    The schema is [`contracts/verdict-schema.md`](../contracts/verdict-schema.md) in the plugin (`${CLAUDE_PLUGIN_ROOT}/contracts/verdict-schema.md`). Whatever drives the chain reads only what ends the report, and takes the pull request from its `pr` field and nothing else, so a URL in the prose is not enough — a PR already open for this branch reports an error whose text contains a good PR URL. **The URL must be bare**: write `"pr": "https://github.com/o/r/pull/9"`, not a markdown autolink (`<…>`) or link (`[…](…)`). **Nothing else may share the line**: a parenthetical such as `{…} (draft, CI red)` is read as no verdict at all.

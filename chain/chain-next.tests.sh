@@ -209,16 +209,16 @@ new_case() {
   ORIGIN="$d/origin.git"; SEED="$d/seed"; CLONE="$d/runner"; OTHER="$d/interactive"; STATE="$d/state"
   HOME="$d/home"; mkdir -p "$HOME"
   GAFFER_ORIGIN="$d/gaffer-origin.git"; GAFFER_SEED="$d/gaffer-seed"; GAFFER="$d/gaffer"; SETTINGS="$d/chain.json"
-  mkdir -p "$STUB_DIR" "$SEED" "$GAFFER_SEED/.claude-plugin" "$GAFFER_SEED/chain" "$GAFFER_SEED/defaults"
+  mkdir -p "$STUB_DIR" "$SEED" "$GAFFER_SEED/plugin/.claude-plugin" "$GAFFER_SEED/plugin/scripts" "$GAFFER_SEED/chain"
   git init -q --bare -b main "$GAFFER_ORIGIN"
   git init -q -b main "$GAFFER_SEED"
   git -C "$GAFFER_SEED" remote add origin "$GAFFER_ORIGIN"
-  echo '{"name": "gaffer"}' > "$GAFFER_SEED/.claude-plugin/plugin.json"
-  cp "$HERE/../defaults/chain.json" "$GAFFER_SEED/defaults/chain.json"
+  echo '{"name": "gaffer"}' > "$GAFFER_SEED/plugin/.claude-plugin/plugin.json"
+  cp "$HERE/chain.json" "$GAFFER_SEED/chain/chain.json"
   cp "$RUNNER" "$GAFFER_SEED/chain/chain-next.sh"
   cp "$SB/stub-chain.sh" "$GAFFER_SEED/chain/chain.sh"
-  cp "$HERE/stack.sh" "$GAFFER_SEED/chain/stack.sh"
-  cp "$HERE/origin.sh" "$GAFFER_SEED/chain/origin.sh"
+  cp "$HERE/../plugin/scripts/stack.sh" "$GAFFER_SEED/plugin/scripts/stack.sh"
+  cp "$HERE/../plugin/scripts/origin.sh" "$GAFFER_SEED/plugin/scripts/origin.sh"
   commit_all "$GAFFER_SEED" "plugin v1"
   git -C "$GAFFER_SEED" push -q origin main
   git clone -q "$GAFFER_ORIGIN" "$GAFFER"
@@ -789,7 +789,7 @@ do
   fire
   ok "refused with nothing queried, reset or run: $bad" '[ "$RC" != 0 ] && grep -qF "chain.json" <<<"$OUTPUT" && [ -z "$(chain_calls)" ] && ! grep -q "^issue|list|" "$STUB_DIR/gh-log" 2>/dev/null && no_state'
 done
-# A chain stage's model and effort is its row in the plugin's defaults/chain.json, with the file's
+# A chain stage's model and effort is its row in the chain's chain.json, with the file's
 # row read over it field by field. The runner checks the rows the chain would refuse before it
 # selects anything, so its report mode does not pass a file every real firing would then stop on,
 # after selecting and resetting.
@@ -811,7 +811,7 @@ do
     ok "a chain stage with no usable model and effort is refused before anything is selected, reset or run${mode:+ (report mode)}:$stages" '[ "$RC" != 0 ] && grep -qF "stages" <<<"$OUTPUT" && [ -z "$(chain_calls)" ] && ! grep -q "^issue|list|" "$STUB_DIR/gh-log" 2>/dev/null && no_state && [ "$(checkout_state "$CLONE")" = "$before" ]'
   done
 done
-# A file with no rows, or rows that leave a field to the plugin's, is one the chain runs on.
+# A file with no rows, or rows that leave a field to the chain's, is one the chain runs on.
 for stages in \
   '' \
   ', "stages": {}' \
@@ -821,33 +821,33 @@ do
   issues '[{"number":5,"state":"OPEN","labels":["ready"]}]'
   settings "{\"clone\": \"$CLONE\", \"writers\": [\"User:maintainer\"], \"state_dir\": \"$STATE\"$stages}"
   fire --dry-run
-  ok "the plugin's rows stand in for any the file leaves out:${stages:- no stages}" '[ "$RC" = 0 ] && grep -qF "would build #5" <<<"$OUTPUT"'
+  ok "the chain's rows stand in for any the file leaves out:${stages:- no stages}" '[ "$RC" = 0 ] && grep -qF "would build #5" <<<"$OUTPUT"'
 done
-# A broken plugin file is refused as chain.sh refuses it, whatever the repository's file supplies:
+# A broken chain file is refused as chain.sh refuses it, whatever the repository's file supplies:
 # every row it names needs a model and an effort, and the chain's four must be there. Otherwise
 # report mode would pass a file every real firing then stops on, after selecting and resetting.
-# plugin_file <text>|-- — the plugin's defaults/chain.json as its main holds it, or absent for --.
-plugin_file() {
-  if [ "$1" = -- ]; then git -C "$GAFFER_SEED" rm -q defaults/chain.json; else printf '%s' "$1" > "$GAFFER_SEED/defaults/chain.json"; fi
-  commit_all "$GAFFER_SEED" "plugin defaults" && git -C "$GAFFER_SEED" push -q origin main && git -C "$GAFFER" pull -q --ff-only
+# chain_file <text>|-- — the chain's chain.json as gaffer's main holds it, or absent for --.
+chain_file() {
+  if [ "$1" = -- ]; then git -C "$GAFFER_SEED" rm -q chain/chain.json; else printf '%s' "$1" > "$GAFFER_SEED/chain/chain.json"; fi
+  commit_all "$GAFFER_SEED" "chain rows" && git -C "$GAFFER_SEED" push -q origin main && git -C "$GAFFER" pull -q --ff-only
 }
-good_plugin=$(cat "$HERE/../defaults/chain.json")
-for plugin in \
+good_rows=$(cat "$HERE/chain.json")
+for rows in \
   -- \
   '{"stages": ' \
   '{"stages": ["build"]}' \
-  "$(jq -c 'del(.stages.confirmissue.effort)' <<<"$good_plugin")" \
-  "$(jq -c 'del(.stages.build.effort)' <<<"$good_plugin")" \
-  "$(jq -c 'del(.stages["pre-review"])' <<<"$good_plugin")"
+  "$(jq -c 'del(.stages.confirmissue.effort)' <<<"$good_rows")" \
+  "$(jq -c 'del(.stages.build.effort)' <<<"$good_rows")" \
+  "$(jq -c 'del(.stages["pre-review"])' <<<"$good_rows")"
 do
   for mode in --dry-run ''; do
     new_case
     issues '[{"number":5,"state":"OPEN","labels":["ready"]}]'
-    plugin_file "$plugin"
+    chain_file "$rows"
     settings "{\"clone\": \"$CLONE\", \"writers\": [\"User:maintainer\"], \"state_dir\": \"$STATE\", \"stages\": {\"build\": {\"effort\": \"high\"}}}"
     before="$(checkout_state "$CLONE")"
     fire $mode
-    ok "a plugin file chain.sh would refuse is refused before anything is selected, reset or run${mode:+ (report mode)}: ${plugin:0:60}" '[ "$RC" != 0 ] && grep -qF "defaults/chain.json" <<<"$OUTPUT" && [ -z "$(chain_calls)" ] && ! grep -q "^issue|list|" "$STUB_DIR/gh-log" 2>/dev/null && no_state && [ "$(checkout_state "$CLONE")" = "$before" ]'
+    ok "a chain file chain.sh would refuse is refused before anything is selected, reset or run${mode:+ (report mode)}: ${rows:0:60}" '[ "$RC" != 0 ] && grep -qF "chain/chain.json" <<<"$OUTPUT" && [ -z "$(chain_calls)" ] && ! grep -q "^issue|list|" "$STUB_DIR/gh-log" 2>/dev/null && no_state && [ "$(checkout_state "$CLONE")" = "$before" ]'
   done
 done
 new_case
@@ -1034,10 +1034,15 @@ ok "a checkout with local commits stops the firing even when origin has not move
 ok "and its local commit is still its head" '[ "$(git -C "$GAFFER" rev-parse HEAD)" = "$local_head" ]'
 new_case
 issues '[{"number":5,"state":"OPEN","labels":["ready"]}]'
-echo "an edit" >> "$GAFFER/.claude-plugin/plugin.json"
+echo "an edit" >> "$GAFFER/plugin/.claude-plugin/plugin.json"
 fire
 ok "a checkout with an uncommitted edit stops the firing" '[ "$RC" != 0 ] && grep -qF "uncommitted or untracked" <<<"$OUTPUT" && [ -z "$(chain_calls)" ] && [ "$(gh_writes)" = 0 ]'
-ok "and the edit is kept" 'grep -qF "an edit" "$GAFFER/.claude-plugin/plugin.json"'
+ok "and the edit is kept" 'grep -qF "an edit" "$GAFFER/plugin/.claude-plugin/plugin.json"'
+new_case
+issues '[{"number":5,"state":"OPEN","labels":["ready"]}]'
+echo " " >> "$GAFFER/chain/chain.json"
+fire
+ok "so does an edit outside the plugin folder" '[ "$RC" != 0 ] && grep -qF "uncommitted or untracked" <<<"$OUTPUT" && [ -z "$(chain_calls)" ] && [ "$(gh_writes)" = 0 ]'
 new_case
 issues '[{"number":5,"state":"OPEN","labels":["ready"]}]'
 mkdir -p "$GAFFER/commands"; echo "# planted" > "$GAFFER/commands/planted.md"
@@ -1045,12 +1050,12 @@ fire
 ok "a checkout with an untracked file stops the firing" '[ "$RC" != 0 ] && grep -qF "uncommitted or untracked" <<<"$OUTPUT" && [ -z "$(chain_calls)" ] && [ "$(gh_writes)" = 0 ]'
 new_case
 issues '[{"number":5,"state":"OPEN","labels":["ready"]}]'
-echo "an edit" >> "$GAFFER/.claude-plugin/plugin.json"
+echo "an edit" >> "$GAFFER/plugin/.claude-plugin/plugin.json"
 fire --dry-run
 ok "report mode refuses an edited checkout too, so the fault is seen before the next firing" '[ "$RC" != 0 ] && grep -qF "uncommitted or untracked" <<<"$OUTPUT"'
 new_case
 issues '[{"number":5,"state":"OPEN","labels":["ready"]}]'
-rm "$GAFFER/.claude-plugin/plugin.json"; commit_all "$GAFFER" "not a plugin"; git -C "$GAFFER" push -q origin main
+rm "$GAFFER/plugin/.claude-plugin/plugin.json"; commit_all "$GAFFER" "not a plugin"; git -C "$GAFFER" push -q origin main
 fire
 ok "a checkout that is not a plugin is refused before selecting anything" '[ "$RC" != 0 ] && grep -qF "plugin.json" <<<"$OUTPUT" && [ -z "$(chain_calls)" ] && ! grep -q "^issue|list|" "$STUB_DIR/gh-log" 2>/dev/null'
 new_case

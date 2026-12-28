@@ -7,7 +7,7 @@
 # nobody opens at the time, so this check is what makes the cost visible on the pull request that
 # causes it, instead of to a reader months later.
 #
-# TWO CHECKS, both over the tracked `*.md` files:
+# THREE CHECKS, all over the tracked `*.md` files:
 #
 #   1. A markdown link — `[text](target)`. Three kinds of target are resolved, every one of them
 #      against the files in this branch and none of them fetched:
@@ -23,6 +23,9 @@
 #      file, so a renamed section fails here just as a renamed `#anchor` does. Only the first
 #      `→ *Heading*` after a link is read, and only when the link carries no title. An unlinked
 #      `File.md` → *Heading* is left out: with no link there is no path to resolve it against.
+#   3. A link in a file under `plugin/` stays inside that folder or is a full URL. An installed copy
+#      of the plugin holds nothing else, so a root-relative path, or a relative one that climbs out,
+#      is broken there however well it resolves here.
 #
 # HOW A HEADING IS MATCHED. GitHub derives a heading's anchor by lowercasing the text, dropping
 # everything that is not a letter, digit, hyphen or underscore, turning each remaining space into a
@@ -207,6 +210,28 @@ resolve_target() {
   esac
 }
 
+# --- leaves_plugin FILE TARGET_PATH -----------------------------------------------
+# Whether a link in FILE, a file under `plugin/`, is one only a clone of the repository can follow:
+# root-relative, or a relative path that climbs out of the plugin folder, even to come back in by
+# its name. A URL or a `mailto:` is followed from anywhere, so it never leaves.
+leaves_plugin() {
+  local seg depth=0
+  local -a segs=()
+  case "$2" in
+    mailto:*|*://*) return 1 ;;
+    /*) return 0 ;;
+  esac
+  IFS='/' read -r -a segs <<< "$(dirname "${1#plugin/}")/$2"
+  for seg in "${segs[@]}"; do
+    case "$seg" in
+      ''|.) ;;
+      ..) depth=$((depth - 1)); [ "$depth" -ge 0 ] || return 0 ;;
+      *) depth=$((depth + 1)) ;;
+    esac
+  done
+  return 1
+}
+
 # --- slugify ----------------------------------------------------------------------
 # Reads heading text a line at a time and prints the GitHub anchor of each, without the counter a
 # repeated heading takes.
@@ -277,6 +302,7 @@ scanned=0
 : > "$TMP/missing"
 : > "$TMP/noheading"
 : > "$TMP/above"
+: > "$TMP/leaves"
 
 while IFS= read -r -d '' file; do
   path="$REPO_ROOT/$file"
@@ -354,6 +380,10 @@ while IFS= read -r -d '' file; do
 
     if [ -z "$target_path" ]; then
       resolved="$file"                               # an anchor-only target names a heading here
+    elif [[ $file == plugin/* ]] && leaves_plugin "$file" "$target_path"; then
+      checked=$((checked + 1))
+      printf '%s\t%s\n' "$file" "$target" >> "$TMP/leaves"
+      continue
     else
       resolved="$(resolve_target "$dir" "$target_path")"
       case $? in
@@ -417,8 +447,16 @@ done < "$TMP/tracked"
 # --- the verdict ------------------------------------------------------------------
 # Both verdicts carry the counts, which makes a run self-diagnosing after the fact — "2 references
 # checked" alongside a clean verdict reads very differently from "431".
-if [ -s "$TMP/missing" ] || [ -s "$TMP/above" ] || [ -s "$TMP/noheading" ]; then
+if [ -s "$TMP/missing" ] || [ -s "$TMP/above" ] || [ -s "$TMP/noheading" ] || [ -s "$TMP/leaves" ]; then
   {
+    if [ -s "$TMP/leaves" ]; then
+      printf 'link-check: FAIL — these links leave the plugin folder, which is all an installed copy holds:\n'
+      sort -u "$TMP/leaves" | sed $'s/\t/ → /; s/^/  - /'
+      printf '\n'
+      printf 'Link to a file outside plugin/ by its full https://github.com/…/blob/main/… URL, or move\n'
+      printf 'what the link needs into the plugin folder.\n'
+      { [ -s "$TMP/missing" ] || [ -s "$TMP/above" ] || [ -s "$TMP/noheading" ]; } && printf '\n'
+    fi
     if [ -s "$TMP/missing" ]; then
       printf 'link-check: FAIL — these links name a file that is not in the repository:\n'
       sort -u "$TMP/missing" | sed $'s/\t/ → /; s/^/  - /'

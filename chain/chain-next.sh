@@ -2,9 +2,9 @@
 #
 # chain-next.sh — build the next ready issue to a pull request, from a timer, unattended.
 #
-# With "stack": true in the settings file, the issue is built on the branch stack.sh, beside this
-# file, picks from the open pull requests of the account gh is signed in as, and a blocking issue
-# whose pull request is that branch's, or below it, counts as met.
+# With "stack": true in the settings file, the issue is built on the branch the plugin's
+# scripts/stack.sh picks from the open pull requests of the account gh is signed in as, and a
+# blocking issue whose pull request is that branch's, or below it, counts as met.
 #
 # Each firing reads one settings file (docs/chain.md), as origin's main holds it where the file
 # sits in the clone, picks the lowest-numbered eligible issue of the repository the settings
@@ -56,7 +56,8 @@
 set -uo pipefail
 
 CHAIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PLUGIN_ROOT="$(cd "$CHAIN_DIR/.." && pwd)"
+CHECKOUT="$(cd "$CHAIN_DIR/.." && pwd)"
+PLUGIN_ROOT="$CHECKOUT/plugin"
 
 usage() {
   echo "usage: chain-next.sh [--dry-run] <settings-file>" >&2
@@ -73,10 +74,10 @@ CHAIN_CONFIG_EXIT=78
 
 say() { echo "chain-next: $*"; }
 die() { echo "chain-next: $*" >&2; exit 1; }
-# shellcheck source=origin.sh
-source "$CHAIN_DIR/origin.sh" || die "refused — $CHAIN_DIR/origin.sh could not be loaded; nothing was run."
-# shellcheck source=stack.sh
-source "$CHAIN_DIR/stack.sh" || die "refused — $CHAIN_DIR/stack.sh could not be loaded; nothing was run."
+# shellcheck source=../plugin/scripts/origin.sh
+source "$PLUGIN_ROOT/scripts/origin.sh" || die "refused — $PLUGIN_ROOT/scripts/origin.sh could not be loaded; nothing was run."
+# shellcheck source=../plugin/scripts/stack.sh
+source "$PLUGIN_ROOT/scripts/stack.sh" || die "refused — $PLUGIN_ROOT/scripts/stack.sh could not be loaded; nothing was run."
 
 # expand_home <path> — a leading `~/` as the current user's home, so a committed settings file can
 # name a path without naming the machine's user.
@@ -134,31 +135,31 @@ read_settings() {
       and (.lines == null or (.lines | type == "object" and (keys - ["tests", "docs"] | length == 0)
         and all(.[]; . == null or (type == "array" and all(.[]; type == "string" and length > 0))))))' <<<"$s" >/dev/null 2>&1 \
     || die "refused — in $f, stats must be an object naming the stats repository as \"repo\": \"<owner>/<name>\", and optionally \"lines\" with \"tests\", \"docs\" or both as lists of path patterns. Nothing was run."
-  # The chain's stage rows, checked as chain.sh checks them: each is the plugin's row in
-  # defaults/chain.json with the file's read over it, and the plugin's names are the stages there
+  # The chain's stage rows, checked as chain.sh checks them: each is the row in chain.json beside
+  # this file with the settings file's read over it, and chain.json's names are the stages there
   # are. chain.sh refuses a row it cannot run on only once a firing has selected an issue and reset
   # the clone, where report mode would never reach it.
-  local plugin_file="$PLUGIN_ROOT/defaults/chain.json" plugin stage
-  plugin=$(jq -c 'if type == "object" and (.stages | type) == "object" then .stages else error("x") end' "$plugin_file" 2>/dev/null) \
-    || die "refused — the plugin's $plugin_file is missing, or not a JSON object with \"stages\" as an object. Nothing was run."
+  local chain_file="$CHAIN_DIR/chain.json" rows stage
+  rows=$(jq -c 'if type == "object" and (.stages | type) == "object" then .stages else error("x") end' "$chain_file" 2>/dev/null) \
+    || die "refused — the chain's $chain_file is missing, or not a JSON object with \"stages\" as an object. Nothing was run."
   # Checked whole, as chain.sh checks it, before the repository's rows are read over it: a row
-  # the plugin leaves incomplete is refused even where this file would cover it.
-  unknown=$(jq -r 'to_entries[] | select((.value | type) != "object" or (.value.model | type) != "string" or (.value.model | length) == 0 or ((.value.effort | IN("low", "medium", "high", "xhigh", "max")) | not)) | .key' <<<"$plugin" | paste -sd' ')
-  [ -z "$unknown" ] || die "refused — the plugin's $plugin_file does not give these stages a model and an effort: $unknown. Nothing was run."
+  # chain.json leaves incomplete is refused even where this file would cover it.
+  unknown=$(jq -r 'to_entries[] | select((.value | type) != "object" or (.value.model | type) != "string" or (.value.model | length) == 0 or ((.value.effort | IN("low", "medium", "high", "xhigh", "max")) | not)) | .key' <<<"$rows" | paste -sd' ')
+  [ -z "$unknown" ] || die "refused — the chain's $chain_file does not give these stages a model and an effort: $unknown. Nothing was run."
   for stage in build verify raise-pr pre-review; do
-    jq -e --arg st "$stage" 'has($st)' <<<"$plugin" >/dev/null || die "refused — the plugin's $plugin_file has no stages.$stage row. Nothing was run."
+    jq -e --arg st "$stage" 'has($st)' <<<"$rows" >/dev/null || die "refused — the chain's $chain_file has no stages.$stage row. Nothing was run."
   done
   jq -e '.stages == null or (.stages | type) == "object"' <<<"$s" >/dev/null 2>&1 \
     || die "refused — in $f, \"stages\" is not an object. Nothing was run."
-  unknown=$(jq -r --argjson p "$plugin" '(.stages // {}) | keys - ($p | keys) | .[]' <<<"$s" | paste -sd' ')
+  unknown=$(jq -r --argjson p "$rows" '(.stages // {}) | keys - ($p | keys) | .[]' <<<"$s" | paste -sd' ')
   [ -z "$unknown" ] || die "refused — in $f, \"stages\" names no such stage: $unknown. Nothing was run."
   for stage in build verify raise-pr pre-review; do
-    jq -e --arg st "$stage" --argjson p "$plugin" '
+    jq -e --arg st "$stage" --argjson p "$rows" '
       (if (.stages // {} | has($st)) | not then $p[$st]
        elif (.stages[$st] | type) == "object" and ($p[$st] | type) == "object" then $p[$st] * .stages[$st]
        else .stages[$st] end)
       | type == "object" and (.model | type == "string" and length > 0) and (.effort | IN("low", "medium", "high", "xhigh", "max"))' <<<"$s" >/dev/null 2>&1 \
-      || die "refused — in $f, over the plugin's $plugin_file, stages.$stage must come to a non-empty model and an effort of low, medium, high, xhigh or max. Nothing was run."
+      || die "refused — in $f, over the chain's $chain_file, stages.$stage must come to a non-empty model and an effort of low, medium, high, xhigh or max. Nothing was run."
   done
   CLONE=$(jq -r 'if (.clone | type) == "string" and (.clone | length) > 0 then .clone else error("x") end' <<<"$s" 2>/dev/null) \
     || die "refused — $f must name the runner's dedicated clone as \"clone\"; nothing was run."
@@ -304,23 +305,23 @@ keep_attempts() {
   done
 }
 
-# check_plugin — this checkout is a plugin, on main, clean, and holds nothing its origin's main
-# does not. Checked against the origin/main the last fetch left, with no network call of its own:
+# check_plugin — this checkout holds the plugin, is on main, clean, and holds nothing its origin's
+# main does not. Checked against the origin/main the last fetch left, with no network call of its own:
 # the scheduler's update step is what fetches, and a checkout that step could not fast-forward is
 # refused here rather than run from. Nothing is changed to clear the way.
 check_plugin() {
   local branch dirty
   [ -f "$PLUGIN_ROOT/.claude-plugin/plugin.json" ] \
     || die "refused — $PLUGIN_ROOT is not a plugin checkout (no .claude-plugin/plugin.json); nothing was run."
-  branch=$(git -C "$PLUGIN_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null) \
-    || die "refused — $PLUGIN_ROOT is not a git checkout, so what it holds cannot be checked; nothing was run."
-  [ "$branch" = main ] || die "refused — $PLUGIN_ROOT has $branch checked out, not main; nothing was run."
-  dirty=$(git -C "$PLUGIN_ROOT" status --porcelain) || die "could not read the state of $PLUGIN_ROOT; nothing was run."
-  [ -z "$dirty" ] || die "refused — $PLUGIN_ROOT has uncommitted or untracked files; nothing was run."
-  git -C "$PLUGIN_ROOT" rev-parse -q --verify refs/remotes/origin/main >/dev/null \
-    || die "refused — $PLUGIN_ROOT has no origin/main to compare with; nothing was run."
-  git -C "$PLUGIN_ROOT" merge-base --is-ancestor HEAD refs/remotes/origin/main \
-    || die "refused — $PLUGIN_ROOT has local commits its origin's main does not; nothing was run."
+  branch=$(git -C "$CHECKOUT" rev-parse --abbrev-ref HEAD 2>/dev/null) \
+    || die "refused — $CHECKOUT is not a git checkout, so what it holds cannot be checked; nothing was run."
+  [ "$branch" = main ] || die "refused — $CHECKOUT has $branch checked out, not main; nothing was run."
+  dirty=$(git -C "$CHECKOUT" status --porcelain) || die "could not read the state of $CHECKOUT; nothing was run."
+  [ -z "$dirty" ] || die "refused — $CHECKOUT has uncommitted or untracked files; nothing was run."
+  git -C "$CHECKOUT" rev-parse -q --verify refs/remotes/origin/main >/dev/null \
+    || die "refused — $CHECKOUT has no origin/main to compare with; nothing was run."
+  git -C "$CHECKOUT" merge-base --is-ancestor HEAD refs/remotes/origin/main \
+    || die "refused — $CHECKOUT has local commits its origin's main does not; nothing was run."
 }
 
 # check_repo — gh, asked with no repository named, must choose the one the tracker skill sends every
@@ -478,7 +479,7 @@ main() {
 
   STAMP=$(date -u +%Y%m%dT%H%M%SZ)
   say "building #$n in $CLONE${base:+ on $base}"
-  say "gaffer at $(git -C "$PLUGIN_ROOT" rev-parse --short HEAD) in $PLUGIN_ROOT"
+  say "gaffer at $(git -C "$CHECKOUT" rev-parse --short HEAD) in $CHECKOUT"
   reset_clone
   attempts=$(keep_attempts "$n") || die "could not set aside an earlier attempt at #$n; nothing was run."
   for kept in $attempts; do say "kept an earlier attempt at #$n as $kept"; done

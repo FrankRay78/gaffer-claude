@@ -15,7 +15,7 @@
 #
 # Run from the repository's root. The repository is origin's, under its current name. A lookup
 # that fails is an error, never an empty answer. chain-next.sh sources the functions; chain.sh and
-# the stage commands run it. Tests: stack.tests.sh beside this file.
+# the stage commands run it. Tests: plugin-tests/stack.tests.sh in the plugin's repository.
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/origin.sh" || { echo "stack: origin.sh could not be loaded" >&2; exit 1; }
 
