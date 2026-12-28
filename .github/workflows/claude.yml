@@ -59,18 +59,18 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # The model and effort come from gaffer's defaults/chain.json with main's .gaffer/chain.json
+      # The model and effort come from gaffer's chain/chain.json with main's .gaffer/chain.json
       # read over it, through gaffer's lookup, all as main holds them — this repository is gaffer —
-      # so a change to any of them takes effect on merge. The lookup finds the plugin's file beside
-      # its own directory, so both are laid out as they sit in the plugin. A row claude could not
+      # so a change to any of them takes effect on merge. The lookup finds chain.json beside itself,
+      # so both are laid out as they sit under chain/. A row claude could not
       # run on fails here, before claude starts (docs/chain.md → *Workflow stages*).
       - name: Look up this stage's model
         id: model
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/lookup/chain" "$RUNNER_TEMP/lookup/defaults"
+          mkdir -p "$RUNNER_TEMP/lookup/chain"
           git show origin/main:chain/stage-flags.sh > "$RUNNER_TEMP/lookup/chain/stage-flags.sh"
-          git show origin/main:defaults/chain.json > "$RUNNER_TEMP/lookup/defaults/chain.json"
+          git show origin/main:chain/chain.json > "$RUNNER_TEMP/lookup/chain/chain.json"
           args=$(bash "$RUNNER_TEMP/lookup/chain/stage-flags.sh" claude-mention)
           echo "args=$args" >> "$GITHUB_OUTPUT"
 

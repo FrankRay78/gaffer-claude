@@ -5,7 +5,7 @@
 # `files` wires a repository for the plugin, in the checkout as it stands: the files every command
 # assumes. The judgement part of init (reading the repository and filling CONVENTIONS.md and
 # REVIEW.md) is the command's; `files` does only what a person would otherwise type from
-# docs/getting-started.md, so it can be tested without a model.
+# the repository's docs/getting-started.md, so it can be tested without a model.
 #
 #   bash setup.sh check [<repo>]                 can init run here? Changes nothing.
 #   bash setup.sh files [--install-plugins] [<repo>]
@@ -37,8 +37,8 @@
 # for something already there, and `skipped:` for the CONVENTIONS.md import when there is no
 # CONVENTIONS.md, for the plugin entries without --install-plugins, and for the gaffer marketplace
 # and plugin entries when this script runs from a local checkout (see LOCAL_CHECKOUT) and the
-# settings lack them. An added marketplace names its source and the ref it is pinned to, or says
-# it is unpinned. `missing: <plugin> (...)` names a plugin the commands need that is not installed
+# settings enable no gaffer@ plugin; where they do, both are `present:`. An added marketplace names
+# its source and the ref it is pinned to, or says it is unpinned. `missing: <plugin> (...)` names a plugin the commands need that is not installed
 # for this repository on this machine, with the command that installs it. `ignored: <path>` names
 # any file it manages that the repository git-ignores, since a commit will not carry it.
 # `carry` prints `clean`; or one `carry: <path>` per uncommitted file, then `subject: <subject>` for
@@ -58,11 +58,12 @@
 
 set -uo pipefail
 
-# The marketplace this copy of the plugin ships in is named by its own manifest, so a distribution
-# published under another marketplace name wires itself and not this one. Its source is where this
-# machine added it from. Set by read_marketplace, which needs jq.
+# The marketplace this copy of the plugin was installed from, as Claude Code records the install,
+# so a distribution published under another marketplace name wires itself and not this one. Its
+# source is where this machine added it from. Set by read_marketplace, which needs jq, and never
+# from a local checkout.
 MARKETPLACE=''
-MARKETPLACE_SOURCE=''
+MARKETPLACE_SOURCE='null'
 GAFFER_PLUGIN=''
 PLUGINS=('pr-review-toolkit@claude-plugins-official')
 ASK_RULE='Bash(chmod:*)'
@@ -116,16 +117,25 @@ do_check() {
 # files
 # ---------------------------------------------------------------------------------------------
 
-# read_marketplace — MARKETPLACE and GAFFER_PLUGIN, from the manifest beside this script's plugin,
-# and, where the gaffer entries will be written, MARKETPLACE_SOURCE: the marketplace's entry as
-# Claude Code recorded it when this machine added it, ref included.
+# read_marketplace — MARKETPLACE and GAFFER_PLUGIN, from the gaffer@<marketplace> install record
+# whose installPath is this copy, and, where the gaffer entries will be written,
+# MARKETPLACE_SOURCE: the marketplace's entry as Claude Code recorded it when this machine added it,
+# ref included.
 read_marketplace() {
-  local manifest="$plugin_root/.claude-plugin/marketplace.json" known="$installed_dir/known_marketplaces.json"
-  MARKETPLACE=$(jq -er '.name | select(type == "string" and test("^[A-Za-z0-9._-]+$"))' "$manifest" 2>/dev/null) \
-    || fail "cannot read the marketplace name from $manifest (the settings were not changed)"
+  local record="$installed_dir/installed_plugins.json" known="$installed_dir/known_marketplaces.json"
+  local installs name path
+  installs=$(jq -r '.plugins | to_entries[] | select(.key | startswith("gaffer@"))
+    | (.key | ltrimstr("gaffer@")) as $m | .value[] | "\($m)\t\(.installPath)"' "$record" 2>/dev/null) || installs=''
+  while IFS=$'\t' read -r name path; do
+    # Compared as physical paths, since either may reach the copy through a symlink.
+    [ -n "$path" ] && [ "$(cd "$path" 2>/dev/null && pwd -P)" = "$plugin_root" ] || continue
+    MARKETPLACE=$name
+    break
+  done <<<"$installs"
+  [[ $MARKETPLACE =~ ^[A-Za-z0-9._-]+$ ]] \
+    || fail "cannot read the marketplace name: $record records no gaffer install at $plugin_root; if gaffer was just updated, restart the session (the settings were not changed)"
   GAFFER_PLUGIN="gaffer@$MARKETPLACE"
-  MARKETPLACE_SOURCE='null'
-  if [ "$INSTALL_PLUGINS" = 1 ] && [ -z "$LOCAL_CHECKOUT" ]; then
+  if [ "$INSTALL_PLUGINS" = 1 ]; then
     MARKETPLACE_SOURCE=$(jq -ec --arg m "$MARKETPLACE" '.[$m].source | select(type == "object" and (.source | type) == "string") | {source: .}' "$known" 2>/dev/null) \
       || fail "cannot read where marketplace $MARKETPLACE was added from, in $known (the settings were not changed)"
   fi
@@ -159,8 +169,9 @@ read_settings() {
 
 # Prints what the settings are missing, one item per line, and writes the merged $SETTINGS to $1.
 # An entry already there is kept as it is, so a plugin the repository turned off stays off. Without
-# --install-plugins no plugin entry is written, and from a local checkout the gaffer marketplace
-# and plugin are not; either way they are listed when missing.
+# --install-plugins no plugin entry is written, and what would have been is still listed. From a
+# local checkout the gaffer marketplace and plugin are neither written nor listed
+# (report_checkout_gaffer).
 settings_merge() {
   local out=$1 json local_checkout=false plugins=false
   [ -z "$LOCAL_CHECKOUT" ] || local_checkout=true
@@ -173,21 +184,35 @@ settings_merge() {
     | (if $plugins then reduce $ARGS.positional[] as $p (.; ensure(["enabledPlugins", $p]; true)) else . end)
     | if (.permissions.ask // [] | index($ask)) then . else .permissions.ask = ((.permissions.ask // []) + [$ask]) end
   ' "${PLUGINS[@]}" <<<"$json" > "$out" || fail "could not merge $SETTINGS"
-  jq -r --arg m "$MARKETPLACE" --arg g "$GAFFER_PLUGIN" --arg ask "$ASK_RULE" --args '
-    (if .extraKnownMarketplaces[$m] == null then "marketplace \($m)" else empty end),
-    (. as $s | [$g] + $ARGS.positional | .[] as $p | if $s.enabledPlugins[$p] == null then "plugin \($p)" else empty end),
+  jq -r --arg m "$MARKETPLACE" --arg g "$GAFFER_PLUGIN" --arg ask "$ASK_RULE" --argjson local "$local_checkout" --args '
+    (if $local or .extraKnownMarketplaces[$m] != null then empty else "marketplace \($m)" end),
+    (. as $s | (if $local then [] else [$g] end) + $ARGS.positional | .[] as $p | if $s.enabledPlugins[$p] == null then "plugin \($p)" else empty end),
     (if (.permissions.ask // [] | index($ask)) then empty else "permission ask \($ask)" end)
   ' "${PLUGINS[@]}" <<<"$json"
 }
 
+# From a local checkout the gaffer entries are never written, so there is no marketplace to name
+# unless the settings already enable a gaffer.
+report_checkout_gaffer() {
+  local reason=$1 name
+  name=$(jq -r 'first(.enabledPlugins // {} | to_entries[] | select(.value == true and (.key | startswith("gaffer@"))) | .key | ltrimstr("gaffer@"))' "$SETTINGS" 2>/dev/null)
+  if [ -n "$name" ]; then
+    echo "present: $SETTINGS marketplace $name"
+    echo "present: $SETTINGS plugin gaffer@$name"
+  else
+    echo "skipped: $SETTINGS gaffer marketplace $reason"
+    echo "skipped: $SETTINGS gaffer plugin $reason"
+  fi
+}
+
 report_settings() {
   local tmp missing written item reason source
-  local -a gaffer_items=("marketplace $MARKETPLACE" "plugin $GAFFER_PLUGIN") skippable=()
+  local -a gaffer_items=() skippable=()
+  [ -n "$LOCAL_CHECKOUT" ] || gaffer_items=("marketplace $MARKETPLACE" "plugin $GAFFER_PLUGIN")
   if [ "$INSTALL_PLUGINS" = 0 ]; then
-    skippable=("${gaffer_items[@]}" "${PLUGINS[@]/#/plugin }")
+    skippable=(${gaffer_items[@]+"${gaffer_items[@]}"} "${PLUGINS[@]/#/plugin }")
     reason="(not offered to this repository's clones; --install-plugins writes it)"
-  elif [ -n "$LOCAL_CHECKOUT" ]; then
-    skippable=("${gaffer_items[@]}")
+  else
     reason="(gaffer runs from the local checkout $LOCAL_CHECKOUT, not a marketplace install)"
   fi
   tmp=$(mktemp) || fail "mktemp failed"
@@ -205,7 +230,8 @@ report_settings() {
   source=$(jq -r '.source | (.repo // .url // .path // .source | tostring)
     + if .ref then " at \(.ref)" elif .source == "github" or .source == "git" then ", unpinned: follows its default branch" else "" end' \
     <<<"$MARKETPLACE_SOURCE" 2>/dev/null)
-  for item in "${gaffer_items[@]}" "${PLUGINS[@]/#/plugin }" "permission ask $ASK_RULE"; do
+  [ -z "$LOCAL_CHECKOUT" ] || report_checkout_gaffer "$reason"
+  for item in ${gaffer_items[@]+"${gaffer_items[@]}"} "${PLUGINS[@]/#/plugin }" "permission ask $ASK_RULE"; do
     if ! grep -qxF "$item" <<<"$missing"; then
       echo "present: $SETTINGS $item"
     elif ! grep -qxF "$item" <<<"$written"; then
@@ -286,7 +312,7 @@ ensure_import() {
 
 do_files() {
   command -v jq >/dev/null || fail "jq is not on the path"
-  read_marketplace
+  [ -n "$LOCAL_CHECKOUT" ] || read_marketplace
   report_settings
   report_missing_plugins
   ensure_ignored

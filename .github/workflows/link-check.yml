@@ -28,7 +28,7 @@ jobs:
   # a failure, so a required `link-check` context is satisfied by one that never ran — and since
   # `pull_request` workflows are evaluated from the merge ref, the branch adding the filter is the
   # branch it stops gating. A docs-only `paths` filter would be especially wrong here: a branch
-  # that deletes a linked-to script under `chain/` or `hooks/` is exactly what this catches.
+  # that deletes a linked-to script under `chain/` or `plugin/` is exactly what this catches.
   link-check:
     name: link-check
     runs-on: ubuntu-latest

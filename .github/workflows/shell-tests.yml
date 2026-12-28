@@ -2,8 +2,8 @@ name: Shell Tests
 
 # Every committed `*.tests.sh` matrix runs here. The scripts are discovered by name rather than
 # listed, so a new matrix is gated the moment it is committed and each failure names its own
-# script. A second job validates the plugin manifests: every JSON file the plugin ships parses,
-# and `claude plugin validate` accepts the layout.
+# script. A second job validates the plugin manifests: every committed JSON file parses, and
+# `claude plugin validate` accepts the marketplace and both plugin folders.
 
 # Every pull request, whatever its base, so a PR stacked on another feature branch is tested too.
 # `edited` is listed because changing a PR's base sends only that, and a green run against the old
@@ -99,7 +99,8 @@ jobs:
         set -euo pipefail
         npm install -g @anthropic-ai/claude-code
         claude plugin validate .
-        # The call above does not read the command files of a second plugin.
+        # The call above does not read a plugin's command files or hooks.
+        claude plugin validate ./plugin
         claude plugin validate ./stats
 
   # The one check with a stable name, so branch protection has something to require: the matrix

@@ -10,7 +10,7 @@ name: Publish Jira Distribution
 # *Build the distribution* step excludes — with the files of the `jira-tracker-skill` branch laid
 # over it. The exclusions are listed there, not as `export-ignore` rules in a .gitattributes file,
 # because Claude's plugin directory refuses a plugin that has such rules. That branch is an orphan
-# holding only the files that differ in the Jira distribution (skills/tracker/SKILL.md and
+# holding only the files that differ in the Jira distribution (plugin/skills/tracker/SKILL.md and
 # .claude-plugin/marketplace.json), so `main` never carries a second tracker skill. To change the
 # Jira skill, commit to that branch.
 #
@@ -33,9 +33,9 @@ name: Publish Jira Distribution
 #
 #   2. The orphan branch, seeded with the Jira files:
 #        git switch --orphan jira-tracker-skill
-#        # add skills/tracker/SKILL.md (the Jira skill) and .claude-plugin/marketplace.json
+#        # add plugin/skills/tracker/SKILL.md (the Jira skill) and .claude-plugin/marketplace.json
 #        # (a copy of main's, with "name": "gaffer-claude-jira")
-#        git add skills/tracker/SKILL.md .claude-plugin/marketplace.json
+#        git add plugin/skills/tracker/SKILL.md .claude-plugin/marketplace.json
 #        git commit -m "Seed the Jira tracker overlay"
 #        git push -u origin jira-tracker-skill
 #

@@ -5,7 +5,7 @@
 # Runs the plugin's /gaffer:build, /gaffer:verify, /gaffer:raise-pr --draft and /gaffer:pre-review
 # for the named issue, each as its own headless `claude -p` process, starting a stage only after
 # the previous one reported its own success verdict at the end of its report. The plugin is loaded from this script's own
-# checkout — the directory above this one, which is the plugin root — never from whatever copy
+# checkout — plugin/ beside this directory — never from whatever copy
 # happens to be installed on the machine, so the stage commands always come from the same commit
 # as the script reading their verdicts. Every stage starts a fresh session and inherits no
 # context. The first stage that fails — a failure verdict, a verdict the chain cannot read, a
@@ -14,7 +14,7 @@
 #
 # With --base <branch> the issue is built on that branch instead, and the pull request is stacked
 # on it; the run still starts from main. With "stack": true in the settings file and no --base,
-# the branch is the one stack.sh beside this file picks from the open pull requests. A pull
+# the branch is the one the plugin's scripts/stack.sh picks from the open pull requests. A pull
 # request so stacked is, once the last stage has succeeded, linked as a GitHub stack, or, where
 # its base has merged meanwhile, given the commands that rebase it.
 #
@@ -62,10 +62,10 @@
 # checked before the first stage starts, so a missing one names itself; sign-in is not checked.
 # Tests: chain.tests.sh beside this file.
 #
-# SETTINGS. Each stage's `model` and `effort` is its row in the plugin's own defaults/chain.json,
+# SETTINGS. Each stage's `model` and `effort` is its row in chain.json beside this file,
 # which names every stage there is and gives each both. The target repository may carry
 # .gaffer/chain.json (docs/chain.md), or `--settings <file>` names another; a row there is read
-# over the plugin's field by field, and a run with neither runs on the plugin's rows alone. Of the
+# over that one field by field, and a run with neither runs on the rows of chain.json alone. Of the
 # repository's file the chain reads three keys: `stages` — rows for the stages a workflow starts sit
 # there too, for stage-flags.sh, and change nothing here — `skip_permissions` (see PERMISSIONS)
 # and `stack` (above). It refuses a file that still names `pre_review`, the opt-in that made the
@@ -74,7 +74,7 @@
 # THE ISSUE is named however the repository's tracker names it, and is handed to the stages as
 # typed: this script never looks it up, and reads it only to keep the issue's own pull request
 # from being chosen as its base. Reading it is an operation of the tracker skill
-# (skills/tracker/SKILL.md, which every stage command loads), so the build stage's first read of
+# (plugin/skills/tracker/SKILL.md, which every stage command loads), so the build stage's first read of
 # the issue is what stops a reference the tracker does not recognise, before anything changes.
 # Overrides: CHAIN_MODEL replaces every stage's model; the effort stays as configured.
 # CHAIN_STAGE_TIMEOUT (seconds) replaces every stage's time limit.
@@ -84,9 +84,10 @@
 set -uo pipefail
 
 CHAIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# The plugin root: the checkout this script is part of, which --plugin-dir loads the stages from.
-PLUGIN_ROOT="$(cd "$CHAIN_DIR/.." && pwd)"
-PR_RECORD="$PLUGIN_ROOT/stats/pr-record.sh"
+# The checkout this script is part of, and its plugin root, which --plugin-dir loads the stages from.
+CHECKOUT="$(cd "$CHAIN_DIR/.." && pwd)"
+PLUGIN_ROOT="$CHECKOUT/plugin"
+PR_RECORD="$CHECKOUT/stats/pr-record.sh"
 
 # Per-stage time limits in seconds, conservative until tuned from real runs.
 BUILD_LIMIT=${CHAIN_STAGE_TIMEOUT:-7200}
@@ -99,8 +100,8 @@ RAISE_PR_LIMIT=${CHAIN_STAGE_TIMEOUT:-1800}
 # limit until a measured run says otherwise.
 PRE_REVIEW_LIMIT=${CHAIN_STAGE_TIMEOUT:-7200}
 
-# The plugin's own settings: every stage's model and effort, and so the list of stages there are.
-PLUGIN_SETTINGS="$PLUGIN_ROOT/defaults/chain.json"
+# The chain's own settings: every stage's model and effort, and so the list of stages there are.
+CHAIN_SETTINGS="$CHAIN_DIR/chain.json"
 
 # The chain's own exit code for a stage the account's usage limit cut off, so a runner can tell
 # that stop from every other failure without parsing the closing line's prose. 75 is sysexits'
@@ -150,26 +151,25 @@ config_refused() {
 # jq reads the settings; without it a file would be blamed for a tool that is not installed.
 command -v jq >/dev/null 2>&1 || { echo "chain: refused — jq is not on PATH; no stage was started."; exit 1; }
 
-# The checkout this script sits in must be the plugin, or --plugin-dir would load nothing and the
-# first stage would fail on an unknown command after a session had been spent, blaming the issue;
-# and its defaults/chain.json, read next, would be blamed for a checkout that is not a plugin.
+# The checkout this script sits in must hold the plugin, or --plugin-dir would load nothing and the
+# first stage would fail on an unknown command after a session had been spent, blaming the issue.
 [ -f "$PLUGIN_ROOT/.claude-plugin/plugin.json" ] \
   || config_refused "$PLUGIN_ROOT is not a plugin checkout (no .claude-plugin/plugin.json), so the stages cannot be loaded from it"
 # shellcheck source=verdict.sh
 source "$CHAIN_DIR/verdict.sh" || config_refused "$CHAIN_DIR/verdict.sh could not be loaded"
-# shellcheck source=origin.sh
-source "$CHAIN_DIR/origin.sh" || config_refused "$CHAIN_DIR/origin.sh could not be loaded"
+# shellcheck source=../plugin/scripts/origin.sh
+source "$PLUGIN_ROOT/scripts/origin.sh" || config_refused "$PLUGIN_ROOT/scripts/origin.sh could not be loaded"
 
-# THE PLUGIN'S STAGE ROWS, checked whole: every stage it names has a model and an effort, since
+# THE CHAIN'S STAGE ROWS, checked whole: every stage it names has a model and an effort, since
 # a repository may leave any of them to it. Its names are the stages there are: one in the
 # repository's file that it does not name is a typo, refused, since it would otherwise be a row
 # that never reaches the stage it was meant for.
-PLUGIN_STAGES=$(jq -e 'if type == "object" and (.stages | type) == "object" then .stages else error("x") end' "$PLUGIN_SETTINGS" 2>/dev/null) \
-  || config_refused "the plugin's $PLUGIN_SETTINGS is missing, or not a JSON object with \"stages\" as an object"
-incomplete=$(jq -r 'to_entries[] | select((.value | type) != "object" or (.value.model | type) != "string" or (.value.model | length) == 0 or ((.value.effort | IN("low", "medium", "high", "xhigh", "max")) | not)) | .key' <<<"$PLUGIN_STAGES" | paste -sd' ')
-[ -z "$incomplete" ] || config_refused "the plugin's $PLUGIN_SETTINGS does not give these stages a model and an effort: $incomplete"
+CHAIN_STAGES=$(jq -e 'if type == "object" and (.stages | type) == "object" then .stages else error("x") end' "$CHAIN_SETTINGS" 2>/dev/null) \
+  || config_refused "the chain's $CHAIN_SETTINGS is missing, or not a JSON object with \"stages\" as an object"
+incomplete=$(jq -r 'to_entries[] | select((.value | type) != "object" or (.value.model | type) != "string" or (.value.model | length) == 0 or ((.value.effort | IN("low", "medium", "high", "xhigh", "max")) | not)) | .key' <<<"$CHAIN_STAGES" | paste -sd' ')
+[ -z "$incomplete" ] || config_refused "the chain's $CHAIN_SETTINGS does not give these stages a model and an effort: $incomplete"
 for stage in build verify raise-pr pre-review; do
-  jq -e --arg s "$stage" 'has($s)' <<<"$PLUGIN_STAGES" >/dev/null || config_refused "the plugin's $PLUGIN_SETTINGS has no stages.$stage row"
+  jq -e --arg s "$stage" 'has($s)' <<<"$CHAIN_STAGES" >/dev/null || config_refused "the chain's $CHAIN_SETTINGS has no stages.$stage row"
 done
 
 # The repository's file, when there is one. A file that cannot be read at all, or that names
@@ -178,9 +178,9 @@ done
 # permissions a real run would use, and a `stack` that is neither true nor false.
 REPO_STAGES='{}'
 STACK=false
-settings_shown="$PLUGIN_SETTINGS"
+settings_shown="$CHAIN_SETTINGS"
 if [ -n "$settings_file" ]; then
-  settings_shown="$settings_file, over $PLUGIN_SETTINGS"
+  settings_shown="$settings_file, over $CHAIN_SETTINGS"
   [ -f "$settings_file" ] || config_refused "the settings file $settings_file does not exist"
   jq -e 'type == "object"' "$settings_file" >/dev/null 2>&1 \
     || config_refused "the settings file $settings_file is not a JSON object"
@@ -194,12 +194,12 @@ if [ -n "$settings_file" ]; then
     || config_refused "in $settings_file, stack is not true or false"
   REPO_STAGES=$(jq -e 'if .stages == null then {} elif (.stages | type) == "object" then .stages else error("x") end' "$settings_file" 2>/dev/null) \
     || config_refused "in $settings_file, \"stages\" is not an object"
-  unknown=$(jq -r --argjson p "$PLUGIN_STAGES" 'keys - ($p | keys) | .[]' <<<"$REPO_STAGES" | paste -sd' ')
+  unknown=$(jq -r --argjson p "$CHAIN_STAGES" 'keys - ($p | keys) | .[]' <<<"$REPO_STAGES" | paste -sd' ')
   [ -z "$unknown" ] || config_refused "in $settings_file, \"stages\" names no such stage: $unknown"
 fi
 
 # stage_model_effort <stage> — the stage's model and effort, space-separated, CHAIN_MODEL over the
-# model: the plugin's row with the repository's read over it field by field. Read for every stage
+# model: the chain's row with the repository's read over it field by field. Read for every stage
 # before any starts, so a stage the file misdescribes stops the run with nothing done, a stage that
 # rewrites the file cannot change a later stage's model, and a dry run names each stage's model. A
 # field that is not a string, or an effort claude would refuse, stops the run here rather than
@@ -209,7 +209,7 @@ stage_model_effort() {
   row=$(jq -c --arg s "$stage" --argjson r "$REPO_STAGES" '
     if ($r | has($s)) | not then .[$s]
     elif ($r[$s] | type) == "object" then .[$s] * $r[$s]
-    else $r[$s] end' <<<"$PLUGIN_STAGES")
+    else $r[$s] end' <<<"$CHAIN_STAGES")
   model=$(jq -r 'if type == "object" and (.model | type) == "string" and (.model | length) > 0 then .model else error("x") end' <<<"$row" 2>/dev/null) \
     || config_refused "in $settings_shown, stages.$stage has no model that is a non-empty string"
   effort=$(jq -r 'if (.effort | type) == "string" then .effort else error("x") end' <<<"$row" 2>/dev/null) \
@@ -230,7 +230,7 @@ STAGE_COUNT=4
 # the base: it records it on the branch it creates, and the later stages read it from there.
 choose_base() {
   if [ -z "$base" ] && [ "$STACK" = true ]; then
-    base=$(bash "$CHAIN_DIR/stack.sh" pick "$issue" </dev/null) || {
+    base=$(bash "$PLUGIN_ROOT/scripts/stack.sh" pick "$issue" </dev/null) || {
       echo "chain: refused — the open pull requests could not be read, so no base was chosen; no stage was started."
       exit 1
     }
@@ -296,7 +296,7 @@ done
 # because an unclosed fence hid correctly written verdicts. Position cannot be faked by anything
 # the report quotes, and it removes pattern tolerance instead of adding to it.
 #
-# WHAT IT READS THERE: one JSON object, the verdict docs/verdict-schema.md states — a schema
+# WHAT IT READS THERE: one JSON object, the verdict plugin/contracts/verdict-schema.md states — a schema
 # version, an outcome, and that outcome's payload. The version is checked before anything else is
 # read, and one this script does not know stops the run naming it, so a verdict the chain cannot
 # read is never guessed at. Fields it does not know are ignored, so a prompt can add to the verdict
@@ -324,7 +324,7 @@ done
 
 # The verdicts this script reads are written by the plugin's stage commands: build (ready), verify
 # (verified), raise-pr (raised) and pre-review (pre-reviewed), and all four write failed. Their shape is the one
-# docs/verdict-schema.md states, and this is the one version of it this script reads. The commands
+# plugin/contracts/verdict-schema.md states, and this is the one version of it this script reads. The commands
 # and this script sit in one checkout, so a schema change lands in both in one commit.
 VERDICT_SCHEMA=1
 
@@ -767,11 +767,11 @@ report_records() {
 # onto the stack below it, last, so that no draft is linked. Neither changes the run's outcome.
 finish_stack() {
   local note
-  if ! note=$(bash "$CHAIN_DIR/stack.sh" settle "$1" </dev/null); then
+  if ! note=$(bash "$PLUGIN_ROOT/scripts/stack.sh" settle "$1" </dev/null); then
     echo "chain: warning — settling $1 against $base failed, as above, so it was not linked as a GitHub stack; check its target and description."
   elif [ -n "$note" ]; then
     printf '%s\n' "$note"
-  elif note=$(bash "$CHAIN_DIR/stack.sh" link "$1" 2>&1 </dev/null); then
+  elif note=$(bash "$PLUGIN_ROOT/scripts/stack.sh" link "$1" 2>&1 </dev/null); then
     [ -z "$note" ] || printf '%s\n' "$note"
   else
     echo "chain: warning — $1 was not linked as a GitHub stack, so merging the pull request below it will not rebase it: $(tr -s '[:space:]' ' ' <<<"$note")"

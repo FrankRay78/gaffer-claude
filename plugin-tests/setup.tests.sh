@@ -7,7 +7,7 @@
 # first on PATH, and the last case checks it never was. Exits non-zero on any failure. Run it
 # after any edit to setup.sh.
 #
-#   Usage:  bash init/setup.tests.sh
+#   Usage:  bash plugin-tests/setup.tests.sh
 
 set -uo pipefail
 
@@ -17,14 +17,25 @@ SB="$(mktemp -d)"
 trap 'rm -rf "$SB"' EXIT
 
 # Most cases run a copy of setup.sh placed where Claude Code installs a marketplace plugin, under
-# the config directory's plugins/, since that is how init usually runs. LOCAL_SETUP is this
-# checkout's own copy, as `claude --plugin-dir <checkout>` runs it.
+# the config directory's plugins/, since that is how init usually runs. LOCAL_SETUP sits in a
+# checkout's plugin/ folder, as `claude --plugin-dir <checkout>/plugin` runs it: a copy of that
+# folder alone, beside a marketplace manifest it must not read.
 export CLAUDE_CONFIG_DIR="$SB/config"
-# install_copy <plugin root> [<marketplace name>] — setup.sh and the marketplace manifest it reads
-# its marketplace from; a name stands in for a distribution published under another marketplace.
+PLUGIN="$(cd "$HERE/.." && pwd)/plugin"
+# record_install <installed record file> <key> <plugin root> — as Claude Code records an install.
+record_install() {
+  mkdir -p "$(dirname "$1")"
+  [ -f "$1" ] || echo '{"version": 2, "plugins": {}}' > "$1"
+  jq --arg k "$2" --arg p "$3" '.plugins[$k] += [{scope: "user", installPath: $p}]' "$1" > "$1.tmp" && mv "$1.tmp" "$1"
+}
+# copy_plugin <plugin root> — setup.sh alone: an installed copy holds no marketplace manifest.
+copy_plugin() { mkdir -p "$1/init" && cp "$PLUGIN/init/setup.sh" "$1/init/setup.sh"; }
+# install_copy <plugin root> [<marketplace name>] — copy_plugin, and the record of the install in
+# the config directory the root sits under; a name stands in for a distribution published under
+# another marketplace.
 install_copy() {
-  mkdir -p "$1/init" "$1/.claude-plugin" && cp "$HERE/setup.sh" "$1/init/setup.sh"
-  jq --arg n "${2:-gaffer-claude}" '.name = $n' "$HERE/../.claude-plugin/marketplace.json" > "$1/.claude-plugin/marketplace.json"
+  copy_plugin "$1"
+  record_install "${1%%/plugins/*}/plugins/installed_plugins.json" "gaffer@${2:-gaffer-claude}" "$1"
 }
 install_copy "$CLAUDE_CONFIG_DIR/plugins/cache/gaffer-claude/gaffer/0.0.0"
 # Where this machine added each marketplace from, as Claude Code records it. --install-plugins copies
@@ -38,10 +49,16 @@ JSON
 }
 known "$CLAUDE_CONFIG_DIR"
 INSTALLED="$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json"
+cp "$INSTALLED" "$SB/installed.base"
+# toolkit <json entries> — the install record with pr-review-toolkit's entries beside gaffer's.
+toolkit() { jq --argjson e "$1" '.plugins["pr-review-toolkit@claude-plugins-official"] = $e' "$SB/installed.base" > "$INSTALLED"; }
 UNOFFERED="(not offered to this repository's clones; --install-plugins writes it)"
 PRT_MISSING="missing: pr-review-toolkit@claude-plugins-official (not installed for this repository; /gaffer:verify needs it: claude plugin install pr-review-toolkit@claude-plugins-official)"
 SETUP="$CLAUDE_CONFIG_DIR/plugins/cache/gaffer-claude/gaffer/0.0.0/init/setup.sh"
-LOCAL_SETUP="$HERE/setup.sh"
+mkdir -p "$SB/checkout/.claude-plugin" && cp -R "$PLUGIN" "$SB/checkout/plugin"
+echo '{"name": "decoy-marketplace"}' > "$SB/checkout/.claude-plugin/marketplace.json"
+LOCAL_ROOT="$(cd "$SB/checkout/plugin" && pwd -P)"
+LOCAL_SETUP="$LOCAL_ROOT/init/setup.sh"
 
 # The heredoc is unquoted, so $SB is fixed when the stub is written; the escaped \$@ stays for gh.
 mkdir -p "$SB/bin"
@@ -204,45 +221,58 @@ ok "an unreadable record file → error, nothing changed" '[ $RC = 1 ] && grep -
 mv "$SB/known.bak" "$CLAUDE_CONFIG_DIR/plugins/known_marketplaces.json"
 
 echo "files, pr-review-toolkit on this machine:"
-fresh; echo '{"version":2,"plugins":{"pr-review-toolkit@claude-plugins-official":[{"scope":"user","installPath":"/x"}]}}' > "$INSTALLED"; run files "$R"
+fresh; toolkit '[{"scope":"user","installPath":"/x"}]'; run files "$R"
 ok "installed for the user → not reported missing" '[ $RC = 0 ] && ! grep -q "^missing:" <<<"$OUT"'
-fresh; jq -n --arg p "$(cd "$R" && pwd -P)" '{version: 2, plugins: {"pr-review-toolkit@claude-plugins-official": [{scope: "project", projectPath: $p}]}}' > "$INSTALLED"; run files "$R"
+fresh; toolkit "$(jq -nc --arg p "$(cd "$R" && pwd -P)" '[{scope: "project", projectPath: $p}]')"; run files "$R"
 ok "installed for this repository's project → not reported missing" '[ $RC = 0 ] && ! grep -q "^missing:" <<<"$OUT"'
-fresh; echo '{"version":2,"plugins":{"pr-review-toolkit@claude-plugins-official":[{"scope":"project","projectPath":"/elsewhere"}]}}' > "$INSTALLED"; run files "$R"
+fresh; toolkit '[{"scope":"project","projectPath":"/elsewhere"}]'; run files "$R"
 ok "installed only for another project → reported missing" 'grep -qxF "$PRT_MISSING" <<<"$OUT"'
-fresh; echo '[1' > "$INSTALLED"; run files "$R"
-ok "an unreadable install record → reported missing, and setup still runs" '[ $RC = 0 ] && grep -qxF "$PRT_MISSING" <<<"$OUT"'
-fresh; echo '{"version":2,"plugins":{"pr-review-toolkit@claude-plugins-official":[{"scope":"user"}]}}' > "$INSTALLED"; run files --install-plugins "$R"
+fresh; echo '[1' > "$INSTALLED"; OUT=$(bash "$LOCAL_SETUP" files "$R" 2>&1); RC=$?
+ok "an unreadable install record → reported missing, and setup from a checkout still runs" '[ $RC = 0 ] && grep -qxF "$PRT_MISSING" <<<"$OUT"'
+fresh; toolkit '[{"scope":"user"}]'; run files --install-plugins "$R"
 ok "with --install-plugins too, an installed plugin is not reported missing" '[ $RC = 0 ] && ! grep -q "^missing:" <<<"$OUT"'
-rm -f "$INSTALLED"
+cp "$SB/installed.base" "$INSTALLED"
 
 echo "files --install-plugins, run from a local checkout rather than a marketplace install:"
 fresh; OUT=$(bash "$LOCAL_SETUP" files --install-plugins "$R" 2>&1); RC=$?
 ok "exits 0" '[ $RC = 0 ]'
 ok "no gaffer marketplace and no gaffer plugin written" 'jq -e ".extraKnownMarketplaces == null and .enabledPlugins[\"gaffer@gaffer-claude\"] == null" "$R/.claude/settings.json" >/dev/null'
 ok "pr-review-toolkit and the chmod rule still written" 'jq -e ".enabledPlugins[\"pr-review-toolkit@claude-plugins-official\"] == true and (.permissions.ask | index(\"Bash(chmod:*)\"))" "$R/.claude/settings.json" >/dev/null'
-ok "both reported skipped, naming the checkout" '[ "$(grep -c "^skipped: .claude/settings.json .*(gaffer runs from the local checkout $(cd "$HERE/.." && pwd -P), not a marketplace install)$" <<<"$OUT")" = 2 ] && grep -q "^skipped: .claude/settings.json marketplace gaffer-claude " <<<"$OUT" && grep -q "^skipped: .claude/settings.json plugin gaffer@gaffer-claude " <<<"$OUT"'
+skipped_local() { grep -c "^skipped: .claude/settings.json .*(gaffer runs from the local checkout $LOCAL_ROOT, not a marketplace install)$" <<<"$OUT"; }
+ok "both reported skipped, naming the checkout" '[ "$(skipped_local)" = 2 ] && grep -q "^skipped: .claude/settings.json .*marketplace" <<<"$OUT" && grep -q "^skipped: .claude/settings.json .*plugin" <<<"$OUT"'
+ok "no marketplace is named, not even the one beside the plugin folder" '! grep -q "gaffer@\|gaffer-claude\|decoy" <<<"$OUT"'
 ok "everything else reported as added" '[ "$(grep -c "^added:" <<<"$OUT")" = 5 ] && ! grep -q "^present:" <<<"$OUT"'
 before=$(snapshot); OUT=$(bash "$LOCAL_SETUP" files --install-plugins "$R" 2>&1); RC=$?
 ok "second run changes no byte, and skips the two again" '[ "$(snapshot)" = "$before" ] && ! grep -q "^added:" <<<"$OUT" && [ "$(grep -c "^skipped: .claude/settings.json" <<<"$OUT")" = 2 ]'
 fresh; mkdir -p "$R/.claude"; echo '{"enabledPlugins":{"pr-review-toolkit@claude-plugins-official":true},"permissions":{"ask":["Bash(chmod:*)"]}}' > "$R/.claude/settings.json"
 before=$(snapshot); OUT=$(bash "$LOCAL_SETUP" files --install-plugins "$R" 2>&1); RC=$?
 ok "settings needing only the skipped entries → settings.json not rewritten" '[ $RC = 0 ] && [ "$(sha256sum < "$R/.claude/settings.json")" = "$(cd "$R" && grep " ./.claude/settings.json$" <<<"$before" | cut -d" " -f1)  -" ]'
-fresh; mkdir -p "$R/.claude"; echo '{"extraKnownMarketplaces":{"gaffer-claude":{"source":{"source":"github","repo":"FrankRay78/gaffer-claude"}}},"enabledPlugins":{"gaffer@gaffer-claude":true}}' > "$R/.claude/settings.json"
-OUT=$(bash "$LOCAL_SETUP" files --install-plugins "$R" 2>&1)
-ok "gaffer entries already there are kept and reported present" 'jq -e ".enabledPlugins[\"gaffer@gaffer-claude\"] == true and .extraKnownMarketplaces[\"gaffer-claude\"] != null" "$R/.claude/settings.json" >/dev/null && grep -q "^present: .claude/settings.json marketplace gaffer-claude$" <<<"$OUT" && grep -q "^present: .claude/settings.json plugin gaffer@gaffer-claude$" <<<"$OUT"'
+# from_checkout <settings json> [option] — files from the checkout, over those settings.
+from_checkout() { fresh; mkdir -p "$R/.claude"; echo "$1" > "$R/.claude/settings.json"; OUT=$(bash "$LOCAL_SETUP" files ${2:-} "$R" 2>&1); RC=$?; }
+present() { grep -qx "present: .claude/settings.json marketplace $1" <<<"$OUT" && grep -qx "present: .claude/settings.json plugin gaffer@$1" <<<"$OUT"; }
+ENABLED='{"extraKnownMarketplaces":{"gaffer-claude":{"source":{"source":"github","repo":"FrankRay78/gaffer-claude"}}},"enabledPlugins":{"gaffer@gaffer-claude":true}}'
+from_checkout "$ENABLED" --install-plugins
+ok "gaffer entries already there are kept and reported present" 'jq -e ".enabledPlugins[\"gaffer@gaffer-claude\"] == true and .extraKnownMarketplaces[\"gaffer-claude\"] != null" "$R/.claude/settings.json" >/dev/null && present gaffer-claude'
+from_checkout '{"enabledPlugins":{"gaffer@gaffer-claude-jira":true}}' --install-plugins
+ok "a gaffer of any marketplace enabled → present under that name, and none added" 'present gaffer-claude-jira && jq -e ".extraKnownMarketplaces == null and (.enabledPlugins | keys) == [\"gaffer@gaffer-claude-jira\", \"pr-review-toolkit@claude-plugins-official\"]" "$R/.claude/settings.json" >/dev/null'
+from_checkout '{"enabledPlugins":{"gaffer@gaffer-claude":false}}' --install-plugins
+ok "a gaffer turned off is not one enabled → skipped, and left off" '[ "$(skipped_local)" = 2 ] && jq -e ".enabledPlugins[\"gaffer@gaffer-claude\"] == false" "$R/.claude/settings.json" >/dev/null'
+from_checkout '{"enabledPlugins":{"gaffer-stats@gaffer-claude":true}}' --install-plugins
+ok "the companion plugin enabled is not gaffer → skipped" '[ "$(skipped_local)" = 2 ]'
 mv "$CLAUDE_CONFIG_DIR/plugins/known_marketplaces.json" "$SB/known.bak"
 fresh; OUT=$(bash "$LOCAL_SETUP" files --install-plugins "$R" 2>&1); RC=$?
-ok "no record of the marketplace → not needed from a local checkout, and the gaffer entries skipped" '[ $RC = 0 ] && [ "$(grep -c "^skipped: .claude/settings.json .*(gaffer runs from the local checkout " <<<"$OUT")" = 2 ]'
+ok "no record of the marketplace → not needed from a local checkout, and the gaffer entries skipped" '[ $RC = 0 ] && [ "$(skipped_local)" = 2 ]'
 mv "$SB/known.bak" "$CLAUDE_CONFIG_DIR/plugins/known_marketplaces.json"
 
 echo "files, run from a local checkout without --install-plugins:"
 fresh; OUT=$(bash "$LOCAL_SETUP" files "$R" 2>&1); RC=$?
 ok "exits 0, and no plugin entry is written" '[ $RC = 0 ] && jq -e ".extraKnownMarketplaces == null and .enabledPlugins == null" "$R/.claude/settings.json" >/dev/null'
-ok "the marketplace, gaffer and pr-review-toolkit all reported skipped, none added" '[ "$(grep -c "^skipped: .claude/settings.json \(marketplace\|plugin\) " <<<"$OUT")" = 3 ] && ! grep -q "^added: .claude/settings.json \(marketplace\|plugin\) " <<<"$OUT"'
+ok "the marketplace, gaffer and pr-review-toolkit all reported skipped, none added" '[ "$(grep -c "^skipped: .claude/settings.json .*\(marketplace\|plugin\)" <<<"$OUT")" = 3 ] && ! grep -q "^added: .claude/settings.json \(marketplace\|plugin\) " <<<"$OUT"'
 fresh; mkdir -p "$R/.claude"; echo '{"permissions":{"ask":["Bash(chmod:*)"]}}' > "$R/.claude/settings.json"
 before=$(snapshot); OUT=$(bash "$LOCAL_SETUP" files "$R" 2>&1); RC=$?
 ok "settings needing only the plugin entries → settings.json not rewritten" '[ $RC = 0 ] && [ "$(sha256sum < "$R/.claude/settings.json")" = "$(cd "$R" && grep " ./.claude/settings.json$" <<<"$before" | cut -d" " -f1)  -" ]'
+from_checkout "$ENABLED"
+ok "a gaffer enabled → both entries reported present" '[ $RC = 0 ] && present gaffer-claude'
 
 fresh; install_copy "$SB/home/.claude/plugins/cache/gaffer-claude/gaffer/0.0.0"; known "$SB/home/.claude"
 OUT=$(env -u CLAUDE_CONFIG_DIR HOME="$SB/home" bash "$SB/home/.claude/plugins/cache/gaffer-claude/gaffer/0.0.0/init/setup.sh" files --install-plugins "$R" 2>&1)
@@ -260,16 +290,30 @@ ok "both reported as added under that name, the marketplace with the ref it is p
 before=$(snapshot); OUT=$(bash "$JIRA/init/setup.sh" files --install-plugins "$R" 2>&1); RC=$?
 ok "second run changes no byte" '[ $RC = 0 ] && [ "$(snapshot)" = "$before" ] && ! grep -q "^added:" <<<"$OUT"'
 
-echo "files, with no usable marketplace manifest:"
-NOMAN="$CLAUDE_CONFIG_DIR/plugins/cache/gaffer-claude/gaffer/0.0.1"
-install_copy "$NOMAN"; rm "$NOMAN/.claude-plugin/marketplace.json"
-fresh; before=$(snapshot); OUT=$(bash "$NOMAN/init/setup.sh" files "$R" 2>&1); RC=$?
-ok "manifest missing → error naming it, nothing changed" '[ $RC = 1 ] && grep -q "cannot read the marketplace name from .*/.claude-plugin/marketplace.json" <<<"$OUT" && [ "$(snapshot)" = "$before" ]'
-echo '{"name":"../x y"}' > "$NOMAN/.claude-plugin/marketplace.json"
-fresh; before=$(snapshot); OUT=$(bash "$NOMAN/init/setup.sh" files "$R" 2>&1); RC=$?
-ok "a name that is no marketplace name → error, nothing changed" '[ $RC = 1 ] && grep -q "cannot read the marketplace name" <<<"$OUT" && [ "$(snapshot)" = "$before" ]'
-fresh; OUT=$(bash "$NOMAN/init/setup.sh" check "$R" 2>&1); RC=$?
-ok "check does not read the manifest" '[ $RC = 0 ] && [ "$OUT" = "ready" ]'
+echo "files, from an installed copy the install record does not name:"
+UNRECORDED="$CLAUDE_CONFIG_DIR/plugins/cache/gaffer-claude/gaffer/0.0.1"
+copy_plugin "$UNRECORDED"
+# refused_record — the last run failed naming the record, and changed nothing.
+refused_record() { [ $RC = 1 ] && grep -q "installed_plugins.json" <<<"$OUT" && [ "$(snapshot)" = "$before" ]; }
+unrecorded() { fresh; before=$(snapshot); OUT=$(bash "$UNRECORDED/init/setup.sh" files "$R" 2>&1); RC=$?; }
+unrecorded
+ok "a copy not in the record → error naming the record, nothing changed" 'refused_record'
+cp "$SB/installed.base" "$INSTALLED"; record_install "$INSTALLED" gaffer-stats@gaffer-claude "$UNRECORDED"; unrecorded
+ok "recorded only as another plugin → error" 'refused_record'
+cp "$SB/installed.base" "$INSTALLED"; record_install "$INSTALLED" "gaffer@../x y" "$UNRECORDED"; unrecorded
+ok "a name that is no marketplace name → error" 'refused_record'
+rm "$INSTALLED"; unrecorded
+ok "no record file at all → error" 'refused_record'
+echo '[1' > "$INSTALLED"; unrecorded
+ok "an unreadable record file → error" 'refused_record'
+fresh; OUT=$(bash "$UNRECORDED/init/setup.sh" check "$R" 2>&1); RC=$?
+ok "check does not read the record" '[ $RC = 0 ] && [ "$OUT" = "ready" ]'
+cp "$SB/installed.base" "$INSTALLED"
+ln -s "$CLAUDE_CONFIG_DIR/plugins/cache" "$SB/cache-link"
+record_install "$INSTALLED" gaffer@gaffer-claude-linked "$SB/cache-link/gaffer-claude/gaffer/0.0.1"
+fresh; OUT=$(bash "$UNRECORDED/init/setup.sh" files "$R" 2>&1); RC=$?
+ok "a record naming this copy by another path to it is this copy's" '[ $RC = 0 ] && grep -qx "skipped: .claude/settings.json plugin gaffer@gaffer-claude-linked $UNOFFERED" <<<"$OUT"'
+cp "$SB/installed.base" "$INSTALLED"
 
 echo "carry:"
 # origin/main is only ever a ref here: carry reads it and fetches nothing.

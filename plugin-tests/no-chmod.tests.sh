@@ -5,18 +5,18 @@
 # The hook is a single PreToolUse(Bash) gate over the command string, so every branch is provable
 # by piping synthetic hook JSON — no dev stack and no filesystem fixture required. The `--check`
 # block near the end drives the second mode through CLI arguments instead, and the wiring block
-# reads `hooks/hooks.json`. Exits non-zero on any failure. Run it after any edit to the hook.
+# reads `plugin/hooks/hooks.json`. Exits non-zero on any failure. Run it after any edit to the hook.
 #
 # The matrix is the gate's RED-GREEN evidence: it is the real tool that decides whether the
 # matcher blocks what it must and waves through what it must not, and it runs in CI via
 # shell-tests.yml.
 #
-#   Usage:  bash hooks/no-chmod.tests.sh
+#   Usage:  bash plugin-tests/no-chmod.tests.sh
 
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-HOOK="$HERE/no-chmod.sh"
+HOOK="$HERE/../plugin/hooks/no-chmod.sh"
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -248,7 +248,7 @@ ok "...and still refuses a real chmod chained onto it" '[ "$RC" = 1 ]'
 # plugin cannot set permission rules; the README states that obligation, and no file here can
 # assert it.
 echo "hooks.json wiring (a recorded decision):"
-HOOKS_JSON="$HERE/hooks.json"
+HOOKS_JSON="$HERE/../plugin/hooks/hooks.json"
 ok "hook is registered on PreToolUse(Bash) without an \`if\` clause" \
   'jq -e "[.hooks.PreToolUse[] | select(.matcher == \"Bash\") | .hooks[] | select(.command | contains(\"no-chmod.sh\"))] | length == 1 and (.[0] | has(\"if\") | not)" "$HOOKS_JSON" >/dev/null'
 ok "hook is invoked via bash from the plugin root, so it needs no executable bit" \

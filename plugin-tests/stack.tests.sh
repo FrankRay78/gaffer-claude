@@ -8,12 +8,12 @@
 # runs it in a throwaway git repo under a mktemp sandbox with a stub `gh` first on PATH, so
 # nothing reaches GitHub. Exits non-zero on any failure. Run it after any edit to the script.
 #
-#   Usage:  bash chain/stack.tests.sh
+#   Usage:  bash plugin-tests/stack.tests.sh
 
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-STACK="$HERE/stack.sh"
+STACK="$HERE/../plugin/scripts/stack.sh"
 
 SB="$(mktemp -d)"
 trap 'rm -rf "$SB"' EXIT

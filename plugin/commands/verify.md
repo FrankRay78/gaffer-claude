@@ -172,7 +172,7 @@ Report, in this order:
 
 `findings` counts this run's own confirmed findings, each once, as step 2's table placed them: `critical` those of Blocker severity, `major` Important, `minor` Suggestion, a cleaned-diff hunk among them; `fixed` those fixed and committed; `left` those confirmed and not fixed. A finding rejected as not real is not counted, nor is an edit `pr-review-toolkit:code-simplifier` made without reporting a finding. `mechanical` is always `null`: this command has no such category. Where no reviewer and no `/gaffer:review-slop` pass ran, every count is `null`, which says not looked for, as `0` does not, and there is no `items`. The `failed` verdict carries no `findings`.
 
-`findings` also carries `items`, the review's entries ([`docs/chain.md`](../docs/chain.md) → *What a finding entry holds*), which the run's own record keeps and derives its counts from, so give them from the same decisions as the counts. Give one for every candidate a reviewer or the `/gaffer:review-slop` pass raised, a finding several of them reported once, and `[]` where they raised none. Each entry has:
+`findings` also carries `items`, the review's entries ([`contracts/verdict-schema.md`](../contracts/verdict-schema.md) → *What a finding entry holds*), which the run's own record keeps and derives its counts from, so give them from the same decisions as the counts. Give one for every candidate a reviewer or the `/gaffer:review-slop` pass raised, a finding several of them reported once, and `[]` where they raised none. Each entry has:
 
 - `severity`: `critical` for Blocker, `major` for Important, `minor` for Suggestion, as step 2 rated it. A finding rejected as not real keeps the severity its reviewer gave it, on the same rule for an unrated one. There is no `mechanical` entry.
 - `kind`: the one that fits what the finding is about, of `correctness`, `security`, `contracts`, `tests`, `conventions`, `call-chain` and `other`, `other` where none does, and `conventions` for a cleaned-diff hunk.
@@ -182,7 +182,7 @@ Report, in this order:
 
 The entries carry no `n`.
 
-The schema — its fields, what each outcome carries, how it is read — is [`docs/verdict-schema.md`](../docs/verdict-schema.md) in the plugin (`${CLAUDE_PLUGIN_ROOT}/docs/verdict-schema.md`). The fixed reasons this command emits are `formatting failed` (step 1a or step 3), step 0's precondition reasons, those of *The branch's base*, `conventions missing: <heading>` and `defaults unreadable: <full path>` (*Repository conventions*), and the `suite failed: …` forms *When a suite run is not green* gives. Anything else is a short reason of your own.
+The schema — its fields, what each outcome carries, how it is read — is [`contracts/verdict-schema.md`](../contracts/verdict-schema.md) in the plugin (`${CLAUDE_PLUGIN_ROOT}/contracts/verdict-schema.md`). The fixed reasons this command emits are `formatting failed` (step 1a or step 3), step 0's precondition reasons, those of *The branch's base*, `conventions missing: <heading>` and `defaults unreadable: <full path>` (*Repository conventions*), and the `suite failed: …` forms *When a suite run is not green* gives. Anything else is a short reason of your own.
 
 What ends the report is the whole of what the chain reads:
 

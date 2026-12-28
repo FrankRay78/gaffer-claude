@@ -13,7 +13,7 @@ Hold these constant across all arms, or the comparison is void:
 
 ### 1. Arms
 
-Each arm is a gaffer-claude worktree, detached at a fixed commit, passed as `--plugin-dir`. Detaching keeps the arm still while its branch moves on, and lets the branch stay checked out in your own clone:
+Each arm is a gaffer-claude worktree, detached at a fixed commit, its `plugin/` folder passed as `--plugin-dir`. Detaching keeps the arm still while its branch moves on, and lets the branch stay checked out in your own clone:
 
 ```bash
 cd ~/Repos/gaffer-claude    # your gaffer-claude clone
@@ -89,7 +89,7 @@ Check the clone is clean, and that `.claude/scratch/review-pr-<N>` doesn't exist
 ```bash
 cd ~/Repos/gaffer-trial-netpace
 claude -p "/gaffer:review-pr <scratch-PR> --dry-run" \
-  --plugin-dir ~/Repos/gaffer-arm-X \
+  --plugin-dir ~/Repos/gaffer-arm-X/plugin \
   --model opus \
   --output-format stream-json --verbose \
   --allowedTools "Bash(gh:*)" "Bash(git:*)" "Bash(rtk gh:*)" "Bash(rtk git:*)" Read Grep Glob Agent \

@@ -2,7 +2,7 @@
 #
 # verdict.sh — read a stage's reply: the result message of it, and the text of the verdict at the end
 # of its report. Sourced by chain.sh, whose *HOW A STAGE'S VERDICT IS READ*
-# says why it is read by position, and docs/verdict-schema.md what is tolerated around it.
+# says why it is read by position, and plugin/contracts/verdict-schema.md what is tolerated around it.
 # chain.tests.sh is its matrix.
 
 # result_message <reply> — the result message of what `claude -p --output-format json --verbose`

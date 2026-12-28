@@ -18,7 +18,7 @@
 # are waved through and remain governed by the repository's own permission rules. A plugin
 # cannot set permission rules, so the `Bash(chmod:*)` ask rule is the REPOSITORY'S to keep, in
 # its `.claude/settings.json`, as the fail-open backstop for the cases this gate declines to
-# decide. The plugin README states that obligation.
+# decide. The repository's README states that obligation.
 #
 # DESIGN RULE: fail OPEN. Any missing tool, unparseable input, or undecidable mode
 # (`--reference=`, a `g+u` copy form) exits 0 with no objection — announced on stderr for a
@@ -32,7 +32,7 @@
 # through an argument of another command is not seen: `find … -exec chmod +x {} \;`, `… | xargs
 # chmod +x`, `bash -c "chmod +x f"`. An unbalanced quote or a command substitution likewise merges
 # segments and can hide one. Every such case falls through to the `ask` rule. Each is pinned as an
-# explicit allow-case in no-chmod.tests.sh so a reader can tell a declined case from an
+# explicit allow-case in plugin-tests/no-chmod.tests.sh so a reader can tell a declined case from an
 # unconsidered one.
 #
 # Escape hatch (harness-safety: override-first, then tighten): GAFFER_ALLOW_CHMOD=1 makes hook
@@ -42,7 +42,7 @@
 # Wired into hooks/hooks.json as a PreToolUse(Bash) hook WITHOUT an `if` clause, so the segment
 # scan below does all the filtering. The clause is simply not relied upon: what an `if` matcher
 # does with a chained command (`cd /repo && chmod +x t.sh`) is not established, and the scan costs
-# one `*chmod*` test on the calls that do not match. The wiring is asserted in no-chmod.tests.sh,
+# one `*chmod*` test on the calls that do not match. The wiring is asserted in that matrix,
 # since editing it away silently un-gates the rule.
 #
 # Two modes:

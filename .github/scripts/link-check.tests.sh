@@ -542,6 +542,44 @@ commit_file "docs/guide.md" 'Three [c](c.md).'
 check
 ok "all three dangling references are named" 'failed && names "docs/a.md" && names "docs/b.md" && names "c.md"'
 
+# --- the plugin boundary: an installed copy holds plugin/ and nothing else ------------
+# Each case commits the file a link names, so only the boundary can be what fails it.
+new_case
+commit_file "plugin/commands/a.md" 'The [chain](../../docs/chain.md).'
+commit_file "docs/chain.md" '# Chain'
+check
+ok "a relative link out of the plugin folder fails, though the file is there" \
+  'failed && names "leave the plugin folder" && names "plugin/commands/a.md → ../../docs/chain.md"'
+
+new_case
+commit_file "plugin/commands/a.md" 'The [schema](../contracts/schema.md#fields), [here](#top), and [this folder](..).
+
+## Top'
+commit_file "plugin/contracts/schema.md" '## Fields'
+check
+ok "a relative link that stays inside the plugin folder passes" 'clean'
+
+new_case
+commit_file "plugin/commands/a.md" "The [chain](${MAINURL}/blob/main/docs/chain.md), and [mail](mailto:a@example.invalid)."
+commit_file "docs/chain.md" '# Chain'
+check
+ok "a full link to a doc outside the plugin folder passes, since it works from an installed copy" 'clean'
+
+for target in '/docs/chain.md' '/plugin/commands/a.md' '../../plugin/commands/a.md' '../../../../issues' '../../docs/chain.md#chain'; do
+  new_case
+  commit_file "plugin/commands/a.md" "A [link]($target)."
+  commit_file "docs/chain.md" '# Chain'
+  check
+  ok "a plugin file's link that only a clone can follow fails: $target" 'failed && names "leave the plugin folder" && names "plugin/commands/a.md → $target"'
+done
+
+new_case
+commit_file "plugin-tests/notes.md" 'The [chain](../docs/chain.md).'
+commit_file "docs/chain.md" 'The [command](../plugin/commands/a.md).'
+commit_file "plugin/commands/a.md" '# A'
+check
+ok "a file outside the plugin folder links where it likes, plugin-tests/ included" 'clean'
+
 # --- fail closed ------------------------------------------------------------------
 new_case
 rm -rf "$REPO/.git" || setup_fail "rm .git"
