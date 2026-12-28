@@ -76,13 +76,27 @@ Commands are typed as `/gaffer:<name>`. Each command's prompt under [`commands/`
 | `review-pr` | Multi-pass verified review of an open PR: triage map, specialist passes, inline comments, risk tier, how much human review it needs. | Yes |
 | `review-followup` | A later round on a reviewed PR: evaluates replies, verifies fixes, re-reviews only the new diff. Caps at three rounds. | Yes |
 | `review-slop` | Reviews a branch diff for AI-generated slop and emits a cleaned diff. | No prompts, no side effects |
-| `stats-pr-summary` | Reads the stats repository `stats.repo` names and prints everything it has recorded for one pull request — each run's cost, time, outcome, findings counts and findings, then the totals. Only of use once `stats.repo` is set. | No prompts; reads only, writes nothing |
 | `audit-codebase` | Whole-tree audit across five lenses, every finding challenged before it is reported, raised as one issue. | Once given a `<since-ref>` |
 | `audit-deadcode` | Dead-code audit from the real entry points. Writes `DEADCODE.md` to the git-ignored `.claude/scratch/` and shows it in chat. | No prompts; changes no tracked file |
 | `capture-learnings` | Mines a session and a branch for durable learnings and applies the approved ones. | No — you pick candidates |
 | `context-gardening` | Prunes `CLAUDE.md`, its linked docs and `.claude/memory/`. | No — you pick candidates |
 
 Plus the **`no-chmod` hook**, which refuses a `chmod` that would set the executable bit and names `bash script.sh` instead, so an unattended run is redirected rather than stalled on a permission prompt, and **the chain** under [`chain/`](chain/): `chain.sh` runs the build stages for one issue, ending in the pre-review, and `chain-next.sh` picks the next ready issue from a timer and parks the ones that fail. With `"stack": true` in `.gaffer/chain.json`, both chain scripts build each issue on top of your open pull requests. All are run from a clone of this repository, not from the installed plugin ([`docs/chain.md`](docs/chain.md)). The shell chain, the runner and the test matrices are supported on Linux only (WSL2 included), as a non-root user; the commands run wherever Claude Code does.
+
+## gaffer-stats
+
+A companion plugin in the same marketplace, under [`stats/`](stats/), for a repository that keeps run records, which is one whose `.gaffer/chain.json` names a stats repository ([`docs/chain.md`](docs/chain.md) → *The record*). It installs on its own, with or without `gaffer`, and `/gaffer:init` does not offer it:
+
+```bash
+claude plugin marketplace add FrankRay78/gaffer-claude
+claude plugin install gaffer-stats@gaffer-claude
+```
+
+| Command | What it does | Unattended? |
+|---|---|---|
+| `/gaffer-stats:pr-summary` | Reads the stats repository `stats.repo` names and prints everything it has recorded for one pull request — each run's cost, time, outcome, findings counts and findings, then the totals. Takes a pull request number or URL, or none for the current branch's open pull request. | No prompts; reads only, writes nothing |
+
+The same folder holds what makes and keeps the records. `stats/pr-record.sh` makes and ships them, run by the chain and by a repository's workflows from a clone of this repository, so keeping records needs no plugin installed. `stats/stats.sh` stores them and builds the extracts in a stats repository, which copies its two workflows from [`stats/templates/`](stats/templates/) ([`docs/chain.md`](docs/chain.md) → *Setting up a stats repository*).
 
 ## Installing
 
@@ -104,9 +118,9 @@ Optionally, to offer it to everyone who clones a repository, commit this to the 
 }
 ```
 
-**Which commit you run.** `plugin.json` carries a `version`, and Claude Code treats an installed copy as up to date while that version is unchanged: a commit that does not bump it does not reach a machine that has the plugin installed. A change meant to reach installed copies bumps `version`; `claude plugin marketplace update gaffer-claude` then fetches it. A consumer that wants a slower pace adds the marketplace with a ref (`FrankRay78/gaffer-claude#<tag-or-commit>`) and moves it deliberately. `main` is protected: nothing lands on it except by a pull request whose checks have passed.
+**Which commit you run.** Each plugin's `plugin.json` carries its own `version`, and Claude Code treats an installed copy as up to date while that version is unchanged: a commit that does not bump it does not reach a machine that has the plugin installed. A change meant to reach installed copies bumps that plugin's `version`; `claude plugin marketplace update gaffer-claude` then fetches it. A consumer that wants a slower pace adds the marketplace with a ref (`FrankRay78/gaffer-claude#<tag-or-commit>`) and moves it deliberately. `main` is protected: nothing lands on it except by a pull request whose checks have passed.
 
-**Local development.** `claude --plugin-dir /path/to/gaffer-claude` runs a checkout for one session, with the commands under the same `/gaffer:` names.
+**Local development.** `claude --plugin-dir /path/to/gaffer-claude` runs a checkout for one session, with the commands under the same `/gaffer:` names; `--plugin-dir /path/to/gaffer-claude/stats` does the same for `gaffer-stats`.
 
 ## What a repository needs
 
@@ -140,10 +154,11 @@ Optionally, to offer it to everyone who clones a repository, commit this to the 
 commands/         the slash commands
 skills/           tracker/SKILL.md, how each tracker operation is carried out — the one file to replace for another tracker — and its test matrix
 hooks/            hooks.json, no-chmod.sh and its test matrix
-chain/            the scripts that run the chain, the runner and a stats repository's records, all but two with a test matrix beside them — run from a clone, on Linux; the commands also run stack.sh and pr-record.sh from the installed plugin
+chain/            the scripts that run the chain and the runner, all but two with a test matrix beside them — run from a clone, on Linux; the commands also run stack.sh from the installed plugin
+stats/            the gaffer-stats plugin: its command, the scripts that make and keep run records with their test matrices, and the workflows a stats repository copies
 init/             setup.sh, the mechanical part of /gaffer:init and the check build makes before committing what init wrote, and its test matrix
 defaults/         what the commands and the chain run on when a repository says nothing: conventions, review criteria and every unattended stage's model and effort
-templates/        copyable starting points: a repository's own CONVENTIONS.md and REVIEW.md, and the workflows a stats repository copies
+templates/        copyable starting points for a repository's own CONVENTIONS.md and REVIEW.md
 docs/             the guides above
 ```
 

@@ -29,7 +29,7 @@ on:
         required: true
         type: string
       record:
-        description: The schema 2 record bundle chain/pr-record.sh made
+        description: The schema 2 record bundle stats/pr-record.sh made
         required: true
         type: string
     secrets:
@@ -59,7 +59,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          stats=$(bash "$RUNNER_TEMP/gaffer/chain/pr-record.sh" stats-repo "$GITHUB_REPOSITORY")
+          stats=$(bash "$RUNNER_TEMP/gaffer/stats/pr-record.sh" stats-repo "$GITHUB_REPOSITORY")
           if [ -z "$stats" ]; then
             echo "main's .gaffer/chain.json names no stats repository: nothing is shipped."
           else
@@ -81,7 +81,7 @@ jobs:
             || { echo "::error::main names a stats repository, but GAFFER_STATS_APP_ID and GAFFER_STATS_APP_KEY were not both passed to this workflow."; exit 1; }
           file="$RUNNER_TEMP/record.json"
           printf '%s' "$RECORD" > "$file"
-          bash "$RUNNER_TEMP/gaffer/chain/pr-record.sh" check "$file"
+          bash "$RUNNER_TEMP/gaffer/stats/pr-record.sh" check "$file"
           jq -e --arg pr "$PR_NUMBER" --arg repo "$GITHUB_REPOSITORY" \
             '.schema == 2 and (.pr | tostring) == $pr and (.repo | ascii_downcase) == ($repo | ascii_downcase)' "$file" >/dev/null \
             || { echo "::error::The record is not a schema 2 bundle for $GITHUB_REPOSITORY#$PR_NUMBER."; exit 1; }
@@ -107,4 +107,4 @@ jobs:
           STATS: ${{ steps.target.outputs.repo }}
         run: |
           set -euo pipefail
-          bash "$RUNNER_TEMP/gaffer/chain/pr-record.sh" ship "$STATS" "$RUNNER_TEMP/record.json"
+          bash "$RUNNER_TEMP/gaffer/stats/pr-record.sh" ship "$STATS" "$RUNNER_TEMP/record.json"

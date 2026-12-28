@@ -24,7 +24,7 @@ SB="$(mktemp -d)"
 trap 'rm -rf "$SB"' EXIT
 
 # Where a tracker call may not appear, relative to a checkout's root.
-GUARDED="commands defaults templates chain init hooks"
+GUARDED="commands defaults templates chain stats init hooks"
 
 # calls <skill file> — every line inside a bash, sh or shell fence, one call a line.
 calls() {
@@ -110,6 +110,10 @@ ok "a tree that makes none passes" '[ -z "$(violations "$FIX" "$FIXSKILL")" ]'
 printf 'Read it with `trk issue view 12`.\n' > "$FIX/commands/a.md"
 ok "a command that makes a call is named, with its line" '[ "$(violations "$FIX" "$FIXSKILL")" = "commands/a.md:1:Read it with \`trk issue view 12\`." ]'
 rm "$FIX/commands/a.md"
+mkdir -p "$FIX/stats/commands"
+printf 'Read it with `trk issue view 12`.\n' > "$FIX/stats/commands/a.md"
+ok "so is one the companion plugin ships" 'violations "$FIX" "$FIXSKILL" | grep -q "^stats/commands/a.md:1:"'
+rm "$FIX/stats/commands/a.md"
 printf 'trk api things/o/r/issues/7/notes\n' > "$FIX/chain/chain.sh"
 ok "a script that reaches the same path is named" 'violations "$FIX" "$FIXSKILL" | grep -q "^chain/chain.sh:1:"'
 rm "$FIX/chain/chain.sh"

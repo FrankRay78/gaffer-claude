@@ -99,6 +99,8 @@ jobs:
         set -euo pipefail
         npm install -g @anthropic-ai/claude-code
         claude plugin validate .
+        # The call above does not read the command files of a second plugin.
+        claude plugin validate ./stats
 
   # The one check with a stable name, so branch protection has something to require: the matrix
   # job's own names are derived from filenames and change whenever a matrix is added or renamed.

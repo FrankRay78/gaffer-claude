@@ -1255,7 +1255,7 @@ ok "exits 0, the closing line still naming the pull request" '[ "$RC" = 0 ] && [
 ok "one dispatch, to the stats repository's gaffer-record.yml by name, for that pull request" \
   '[ "$(dispatches)" = 1 ] && grep -q "^workflow|run|gaffer-record.yml|--repo|o/stats|-f|pr=9|-f|record=" "$STUB_DIR/gh-log"'
 ok "the description is not written" 'untouched'
-ok "the record passes the shape check" 'bash "$HERE/pr-record.sh" check "$STUB_DIR/dispatched" >/dev/null'
+ok "the record passes the shape check" 'bash "$HERE/../stats/pr-record.sh" check "$STUB_DIR/dispatched" >/dev/null'
 ok "a record per stage, in order, for that pull request" '[ "$(sent "[.pr] + [.records[].run]")" = "[9,\"Build\",\"Verify\",\"Raise PR\",\"Pre-review\"]" ]'
 ok "each carries its own stage's cost" '[ "$(sent "[.records[].cost.total_cost_usd * 100]")" = "[100,250,25,400]" ]'
 ok "verify and pre-review carry the counts their verdicts reported" \
@@ -1354,7 +1354,7 @@ all_ok; all_costs
 jq -rjn '"a\u2028b\u202ec\td" + ("x" * 300)' > "$STUB_DIR/pr-title"
 chain 270
 ok "cleaned and cut to 256 characters, in a bundle that passes the shape check" \
-  '[ "$RC" = 0 ] && [ "$(sent ".records[2].title | [.[0:7], length]")" = "[\"a b c d\",256]" ] && bash "$HERE/pr-record.sh" check "$STUB_DIR/dispatched" >/dev/null'
+  '[ "$RC" = 0 ] && [ "$(sent ".records[2].title | [.[0:7], length]")" = "[\"a b c d\",256]" ] && bash "$HERE/../stats/pr-record.sh" check "$STUB_DIR/dispatched" >/dev/null'
 
 echo "Where main names a stats repository, the records go there, as schema 2:"
 new_case
@@ -1365,7 +1365,7 @@ ok "exits 0, the closing line naming the pull request" '[ "$RC" = 0 ] && [ "$(la
 ok "one dispatch, to the stats repository's gaffer-record.yml, and none to origin's" \
   '[ "$(dispatches)" = 1 ] && grep -q "^workflow|run|gaffer-record.yml|--repo|o/r-stats|-f|pr=9|-f|record=" "$STUB_DIR/gh-log"'
 ok "a schema 2 bundle naming origin's repository and the pull request, which passes the shape check" \
-  '[ "$(sent "[.schema, .repo, .pr]")" = "[2,\"o/r\",9]" ] && bash "$HERE/pr-record.sh" check "$STUB_DIR/dispatched" >/dev/null'
+  '[ "$(sent "[.schema, .repo, .pr]")" = "[2,\"o/r\",9]" ] && bash "$HERE/../stats/pr-record.sh" check "$STUB_DIR/dispatched" >/dev/null'
 ok "where no reply shows a model, each stage's record names the model and effort it was configured with" \
   '[ "$(sent "[.records[] | \"\\(.run) \\(.model) \\(.effort)\"]")" = "[\"Build $DEFAULT_BUILD\",\"Verify $DEFAULT_VERIFY\",\"Raise PR $DEFAULT_RAISE_PR\",\"Pre-review $DEFAULT_PRE_REVIEW\"]" ]'
 ok "no record carries a variant" '[ "$(sent "[.records[] | has(\"variant\")] | unique")" = "[false]" ]'
@@ -1470,7 +1470,7 @@ all_counted
 reply 4 "$(failed $'one\n\ttwo \xe2\x80\xae three '"$(head -c 400 /dev/zero | tr '\0' x)")"; costs 4 4000 4.00
 chain 270
 ok "a reason is kept on one line and cut to a bounded length, whatever the verdict held" \
-  '[ "$(sent ".records[3].reason | length")" = 200 ] && ! grep -q "‮" "$STUB_DIR/dispatched" && bash "$HERE/pr-record.sh" check "$STUB_DIR/dispatched" >/dev/null'
+  '[ "$(sent ".records[3].reason | length")" = 200 ] && ! grep -q "‮" "$STUB_DIR/dispatched" && bash "$HERE/../stats/pr-record.sh" check "$STUB_DIR/dispatched" >/dev/null'
 new_case
 all_counted
 jq -n '{type:"result",subtype:"error_during_execution",is_error:true,result:"API Error: 529 overloaded LEAKCHECK",session_id:"sess-4"}' > "$STUB_DIR/reply-4.json"

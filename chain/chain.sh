@@ -40,8 +40,8 @@
 # RECORDS. Each stage's reply carries the tokens and API cost of its run, and the verify and
 # pre-review verdicts their findings counts. Where raise-pr's verdict named the pull request it
 # opened, every stage that started gets a record, naming its model and effort — its cost unknown
-# where its reply carried no figures — and the chain sends them, through pr-record.sh beside this
-# file, once, after the last stage that ran, success or failure, to the gaffer-record.yml of the
+# where its reply carried no figures — and the chain sends them, through stats/pr-record.sh,
+# once, after the last stage that ran, success or failure, to the gaffer-record.yml of the
 # stats repository main's .gaffer/chain.json names as stats.repo. Where it names none, nothing is
 # recorded. The Raise PR record carries the pull request's title. The verdict's URL is a model's,
 # so records are sent only for a pull request confirmed as the checked-out branch's on origin's
@@ -86,6 +86,7 @@ set -uo pipefail
 CHAIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # The plugin root: the checkout this script is part of, which --plugin-dir loads the stages from.
 PLUGIN_ROOT="$(cd "$CHAIN_DIR/.." && pwd)"
+PR_RECORD="$PLUGIN_ROOT/stats/pr-record.sh"
 
 # Per-stage time limits in seconds, conservative until tuned from real runs.
 BUILD_LIMIT=${CHAIN_STAGE_TIMEOUT:-7200}
@@ -697,7 +698,7 @@ make_records() {
     title=()
     [ "${STAGE_ROW[pos]}" != 'Raise PR' ] || title=(--title "$pr_title")
     file="$COST_DIR/record-$pos.json"
-    bash "$CHAIN_DIR/pr-record.sh" make --run "${STAGE_ROW[pos]}" --result "$COST_DIR/$pos.json" \
+    bash "$PR_RECORD" make --run "${STAGE_ROW[pos]}" --result "$COST_DIR/$pos.json" \
       --at "${STAGE_AT[pos]}" --commit "${STAGE_COMMIT[pos]}" "${findings[@]}" \
       --model "${STAGE_MODEL[pos]}" --effort "${STAGE_EFFORT[pos]}" \
       --outcome "${STAGE_OUTCOME[pos]:-succeeded}" ${reason[@]+"${reason[@]}"} ${title[@]+"${title[@]}"} \
@@ -715,7 +716,7 @@ send_records() {
   unconfirmed_pr "$url" || return 1
   repo=$repo_name number=${url##*/}
   bundle="$COST_DIR/bundle.json"
-  if ! stats=$(bash "$CHAIN_DIR/pr-record.sh" stats-repo "$repo" </dev/null 2>"$COST_DIR/stats-repo.err"); then
+  if ! stats=$(bash "$PR_RECORD" stats-repo "$repo" </dev/null 2>"$COST_DIR/stats-repo.err"); then
     echo "main's .gaffer/chain.json in $repo did not say whether it names a stats repository: $(tr -s '[:space:]' ' ' <"$COST_DIR/stats-repo.err")"
     return 1
   fi
@@ -726,11 +727,11 @@ send_records() {
   fi
   # To stderr: the caller reads stdout as the stats repository's name.
   grep '^warning: pr-record ' "$COST_DIR/make.err" >&2
-  if ! bash "$CHAIN_DIR/pr-record.sh" bundle --repo "$repo" "$number" "${RECORD_FILES[@]}" </dev/null > "$bundle" 2>/dev/null; then
+  if ! bash "$PR_RECORD" bundle --repo "$repo" "$number" "${RECORD_FILES[@]}" </dev/null > "$bundle" 2>/dev/null; then
     echo "the record made is malformed"
     return 1
   fi
-  if ! why=$(bash "$CHAIN_DIR/pr-record.sh" ship "$stats" "$bundle" 2>&1); then
+  if ! why=$(bash "$PR_RECORD" ship "$stats" "$bundle" 2>&1); then
     echo "the records were not shipped to $stats: $(tr -s '[:space:]' ' ' <<<"$why")"
     return 1
   fi

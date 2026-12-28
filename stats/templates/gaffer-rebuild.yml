@@ -43,7 +43,7 @@ jobs:
               git fetch -q origin "$GITHUB_REF_NAME" && git reset -q --hard FETCH_HEAD \
                 || { echo "::error::Moving to the new main failed, so out/ was not rebuilt. See the log above and run this job again."; exit 1; }
             fi
-            bash "$RUNNER_TEMP/gaffer/chain/stats.sh" build .
+            bash "$RUNNER_TEMP/gaffer/stats/stats.sh" build .
             git add -A out
             if git diff --cached --quiet; then
               echo "out/ is already what the records build; nothing to commit."

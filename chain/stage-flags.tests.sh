@@ -8,7 +8,8 @@
 # whose defaults/chain.json the case controls, from a throwaway git repository whose origin/main is
 # a local ref, so nothing reaches a remote. The last group checks this repository's own plugin
 # file and workflows: every stage a workflow looks up resolves, the plugin's file gives every stage
-# a model and an effort, and nothing else names a model or an effort. Exits non-zero on any failure.
+# a model and an effort, and nothing else names a model or an effort. It also checks that every file
+# a workflow or stats template names in its clone of gaffer exists. Exits non-zero on any failure.
 #
 #   Usage:  bash chain/stage-flags.tests.sh
 
@@ -219,8 +220,17 @@ ok "every stage a workflow looks up is one the plugin's file names" '[ -z "$miss
 OUTPUT=$(grep -nE -- '--model|--effort' "$ROOT"/.github/workflows/*.yml)
 # SCENARIO: one change moves every stage
 ok "no workflow names a model or an effort of its own" '[ -z "$OUTPUT" ]'
-OUTPUT=$(grep -nwiE 'opus|sonnet|haiku|fable' $(git -C "$ROOT" ls-files 'chain/*.sh' ':!chain/*.tests.sh' | sed "s|^|$ROOT/|") "$ROOT"/.github/workflows/*.yml "$ROOT/.gaffer/chain.json")
+OUTPUT=$(grep -nwiE 'opus|sonnet|haiku|fable' $(git -C "$ROOT" ls-files 'chain/*.sh' 'stats/*.sh' ':!*.tests.sh' | sed "s|^|$ROOT/|") "$ROOT"/.github/workflows/*.yml "$ROOT/.gaffer/chain.json")
 ok "no script, workflow or repository setting names a model: the plugin's file is the one place" '[ -z "$OUTPUT" ]'
+clone='(RUNNER_TEMP/gaffer|\$\{\{ steps\.gaffer\.outputs\.dir \}\})/'
+cloned=$(grep -ohE "$clone"'[^"` ]+' "$ROOT"/.github/workflows/*.yml "$ROOT"/stats/templates/*.yml | sed -E "s#^$clone##" | sort -u)
+ok "at least one workflow runs a file from its clone of gaffer" '[ -n "$cloned" ]'
+missing=
+for path in $cloned; do
+  [ -f "$ROOT/$path" ] || missing="$missing $path"
+done
+OUTPUT=$missing; RC=
+ok "every file a workflow or template names in that clone exists" '[ -z "$missing" ]'
 
 echo
 echo "$pass passed, $fail failed"

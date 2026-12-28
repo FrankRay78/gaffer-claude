@@ -3,7 +3,7 @@ name: Gaffer Record
 # Keeps the records a source repository ships here, and rebuilds out/ from every record kept
 # (gaffer's docs/chain.md → Setting up a stats repository). A source repository's shipping job, or
 # gaffer's chain, dispatches this workflow by this file's name with a schema 2 bundle. Each record is
-# written to records/<owner>/<repo>/<pr>/ by gaffer's chain/stats.sh, a record already kept is left
+# written to records/<owner>/<repo>/<pr>/ by gaffer's stats/stats.sh, a record already kept is left
 # alone, and out/ is rebuilt and committed in this same job: a commit pushed with GITHUB_TOKEN
 # starts no other workflow, so no push-triggered rebuild would ever run.
 #
@@ -22,7 +22,7 @@ on:
         required: true
         type: string
       record:
-        description: The schema 2 record bundle gaffer's chain/pr-record.sh made
+        description: The schema 2 record bundle gaffer's stats/pr-record.sh made
         required: true
         type: string
 
@@ -61,7 +61,7 @@ jobs:
           set -euo pipefail
           file="$RUNNER_TEMP/record.json"
           printf '%s' "$RECORD" > "$file"
-          bash "$RUNNER_TEMP/gaffer/chain/pr-record.sh" check "$file"
+          bash "$RUNNER_TEMP/gaffer/stats/pr-record.sh" check "$file"
           [ "$(jq -r .pr "$file")" = "$PR_NUMBER" ] \
             || { echo "::error::The record is not for pull request $PR_NUMBER."; exit 1; }
           git config user.name "github-actions[bot]"
@@ -71,8 +71,8 @@ jobs:
               git fetch -q origin "$GITHUB_REF_NAME" && git reset -q --hard FETCH_HEAD \
                 || { echo "::error::Moving to the new main failed, so the record for pull request $PR_NUMBER was not kept. See the log above and run this job again."; exit 1; }
             fi
-            bash "$RUNNER_TEMP/gaffer/chain/stats.sh" store "$file" .
-            bash "$RUNNER_TEMP/gaffer/chain/stats.sh" build . \
+            bash "$RUNNER_TEMP/gaffer/stats/stats.sh" store "$file" .
+            bash "$RUNNER_TEMP/gaffer/stats/stats.sh" build . \
               || { echo "::error::The build failed, so the record for pull request $PR_NUMBER was not kept. Fix the cause in the log above and run this job again."; exit 1; }
             git add -A records out
             if git diff --cached --quiet; then

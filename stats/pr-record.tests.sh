@@ -11,7 +11,7 @@
 # dispatch's, on a line each, to dispatches. A gh-fail-pull, gh-fail-files, gh-fail-settings or
 # gh-fail-dispatch file fails that one call; gh-fail-dispatch-second fails every dispatch after the first.
 #
-#   Usage:  bash chain/pr-record.tests.sh
+#   Usage:  bash stats/pr-record.tests.sh
 
 set -uo pipefail
 
@@ -824,7 +824,7 @@ ok "the counts are the entries', and nothing is said, since nothing was dropped"
 echo "A path the record cannot keep is dropped with its line, and every entry is kept:"
 new_case
 result a.json 1000 1.00
-kept=$(entry '.file = "chain/pr-record.sh"')
+kept=$(entry '.file = "stats/pr-record.sh"')
 noted paths --run Verify --result a.json --findings "$(detailed "$(f 0 9 0 n 0 9)" \
   "$(entry '.file = "/home/me/repo/a.sh"')" "$(entry '.file = "../a.sh"')" "$(entry '.file = "a/../b"')" \
   "$(entry '.file = "café.md"')" "$(entry '.file = "a|b"')" "$(entry '.file = ""')" "$(entry '.file = ("x" * 301)')" \
