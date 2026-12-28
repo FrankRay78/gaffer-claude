@@ -122,6 +122,8 @@ jobs:
           set -euo pipefail
           git clone -q --depth 1 --branch main https://github.com/FrankRay78/gaffer-claude.git "$RUNNER_TEMP/gaffer"
           echo "gaffer $(git -C "$RUNNER_TEMP/gaffer" rev-parse HEAD)"
+          # Fails where a branch moves a command and gaffer's main does not have it there yet.
+          [ -f "$RUNNER_TEMP/gaffer/plugin/commands/review-pr.md" ] || { echo "::error::gaffer's main has no plugin/commands/review-pr.md."; exit 1; }
           # Read-only before the agent starts: --add-dir makes the clone's plugin/ one of the agent's
           # working directories, and the plugin's hook runs from it on every Bash call, so a writable clone
           # would let text the agent was handed get a script run with this job's token. Nothing

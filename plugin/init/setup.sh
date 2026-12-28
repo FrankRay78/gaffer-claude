@@ -5,7 +5,7 @@
 # `files` wires a repository for the plugin, in the checkout as it stands: the files every command
 # assumes. The judgement part of init (reading the repository and filling CONVENTIONS.md and
 # REVIEW.md) is the command's; `files` does only what a person would otherwise type from
-# the repository's docs/getting-started.md, so it can be tested without a model.
+# gaffer's docs/getting-started.md, so it can be tested without a model.
 #
 #   bash setup.sh check [<repo>]                 can init run here? Changes nothing.
 #   bash setup.sh files [--install-plugins] [<repo>]
@@ -37,10 +37,12 @@
 # for something already there, and `skipped:` for the CONVENTIONS.md import when there is no
 # CONVENTIONS.md, for the plugin entries without --install-plugins, and for the gaffer marketplace
 # and plugin entries when this script runs from a local checkout (see LOCAL_CHECKOUT) and the
-# settings enable no gaffer@ plugin; where they do, both are `present:`. An added marketplace names
-# its source and the ref it is pinned to, or says it is unpinned. `missing: <plugin> (...)` names a plugin the commands need that is not installed
-# for this repository on this machine, with the command that installs it. `ignored: <path>` names
-# any file it manages that the repository git-ignores, since a commit will not carry it.
+# settings enable no gaffer@ plugin; where they do, the plugin is `present:`, and the marketplace
+# is too where the settings name it. An added marketplace names its source and the ref it is pinned
+# to, or says it is unpinned. `missing: <plugin> (...)` names a plugin the commands need that is not
+# installed for this repository on this machine, with the command that installs it.
+# `ignored: <path>` names any file it manages that the repository git-ignores, since a commit will
+# not carry it.
 # `carry` prints `clean`; or one `carry: <path>` per uncommitted file, then `subject: <subject>` for
 # the commit that holds them, then any `ignored:` setup file; or, refusing, only the paths in the
 # way: `other: <path> (<why>)` and `upstream: <path> (<why>)`.
@@ -50,9 +52,10 @@
 # rewritten when something in it is missing; .claude/settings.json is then re-serialised by jq, so
 # its entries are kept but its indentation may change.
 #
-# EXIT. 0 on success (including `ready`); 1 on `not ready`, an unreadable settings file,
-# --install-plugins with no readable record of the gaffer marketplace, or a `carry` refused or
-# unable to read git, with nothing changed by the step that failed; 2 on bad usage.
+# EXIT. 0 on success (including `ready`); 1 on `not ready`, an unreadable settings file, `files`
+# from an installed copy the install record does not name, --install-plugins with no readable
+# record of the gaffer marketplace, or a `carry` refused or unable to read git, with nothing
+# changed by the step that failed; 2 on bad usage.
 #
 # Needs git, and jq for `check` and `files`. Run with `bash`; nothing relies on an executable bit.
 
@@ -125,7 +128,8 @@ read_marketplace() {
   local record="$installed_dir/installed_plugins.json" known="$installed_dir/known_marketplaces.json"
   local installs name path
   installs=$(jq -r '.plugins | to_entries[] | select(.key | startswith("gaffer@"))
-    | (.key | ltrimstr("gaffer@")) as $m | .value[] | "\($m)\t\(.installPath)"' "$record" 2>/dev/null) || installs=''
+    | (.key | ltrimstr("gaffer@")) as $m | .value[] | "\($m)\t\(.installPath)"' "$record" 2>/dev/null) \
+    || fail "cannot read the marketplace name: cannot read the install record $record (the settings were not changed)"
   while IFS=$'\t' read -r name path; do
     # Compared as physical paths, since either may reach the copy through a symlink.
     [ -n "$path" ] && [ "$(cd "$path" 2>/dev/null && pwd -P)" = "$plugin_root" ] || continue
@@ -194,13 +198,16 @@ settings_merge() {
 # From a local checkout the gaffer entries are never written, so there is no marketplace to name
 # unless the settings already enable a gaffer.
 report_checkout_gaffer() {
-  local reason=$1 name
+  local name reason="(gaffer runs from the local checkout $LOCAL_CHECKOUT, not a marketplace install)"
   name=$(jq -r 'first(.enabledPlugins // {} | to_entries[] | select(.value == true and (.key | startswith("gaffer@"))) | .key | ltrimstr("gaffer@"))' "$SETTINGS" 2>/dev/null)
-  if [ -n "$name" ]; then
+  if [ -n "$name" ] && jq -e --arg m "$name" '.extraKnownMarketplaces[$m] != null' "$SETTINGS" >/dev/null 2>&1; then
     echo "present: $SETTINGS marketplace $name"
-    echo "present: $SETTINGS plugin gaffer@$name"
   else
     echo "skipped: $SETTINGS gaffer marketplace $reason"
+  fi
+  if [ -n "$name" ]; then
+    echo "present: $SETTINGS plugin gaffer@$name"
+  else
     echo "skipped: $SETTINGS gaffer plugin $reason"
   fi
 }
@@ -212,8 +219,6 @@ report_settings() {
   if [ "$INSTALL_PLUGINS" = 0 ]; then
     skippable=(${gaffer_items[@]+"${gaffer_items[@]}"} "${PLUGINS[@]/#/plugin }")
     reason="(not offered to this repository's clones; --install-plugins writes it)"
-  else
-    reason="(gaffer runs from the local checkout $LOCAL_CHECKOUT, not a marketplace install)"
   fi
   tmp=$(mktemp) || fail "mktemp failed"
   missing=$(settings_merge "$tmp") || { rm -f "$tmp"; exit 1; }
@@ -230,7 +235,7 @@ report_settings() {
   source=$(jq -r '.source | (.repo // .url // .path // .source | tostring)
     + if .ref then " at \(.ref)" elif .source == "github" or .source == "git" then ", unpinned: follows its default branch" else "" end' \
     <<<"$MARKETPLACE_SOURCE" 2>/dev/null)
-  [ -z "$LOCAL_CHECKOUT" ] || report_checkout_gaffer "$reason"
+  [ -z "$LOCAL_CHECKOUT" ] || report_checkout_gaffer
   for item in ${gaffer_items[@]+"${gaffer_items[@]}"} "${PLUGINS[@]/#/plugin }" "permission ask $ASK_RULE"; do
     if ! grep -qxF "$item" <<<"$missing"; then
       echo "present: $SETTINGS $item"

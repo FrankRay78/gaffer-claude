@@ -80,7 +80,7 @@ ok "a stats entry beside the stages changes no stage's flags" '[ "$RC" = 0 ] && 
 new_case
 main_bare
 lookup deploy
-ok "a stage the plugin does not name is refused as a typo, naming it" 'refused "deploy"'
+ok "a stage chain.json does not name is refused as a typo, naming it" 'refused "deploy"'
 
 echo "A stage the repository's settings file names:"
 new_case
@@ -149,7 +149,7 @@ main_has '{"stages": {"review-pr": {"effort": "hgih"}}}'
 lookup review-pr
 ok "a bad row's refusal names its stage" 'refused "stages.review-pr"'
 
-echo "A plugin whose own file is unusable stops the workflow:"
+echo "A chain whose own file is unusable stops the workflow:"
 for bad in \
   '{"stages": {"review-pr": {"model": "p-review"}}}' \
   '{"stages": {"review-pr": {"model": "", "effort": "high"}}}' \
@@ -167,7 +167,7 @@ main_bare
 rm -f "$SANDBOX/chain/chain.json"
 lookup review-pr
 ok "and so does a checkout with no file" 'refused "chain/chain.json"'
-# Checked whole, as chain.sh and the runner check it: a row the plugin leaves incomplete is refused
+# Checked whole, as chain.sh and the runner check it: a row chain.json leaves incomplete is refused
 # whichever stage is looked up, and whatever the repository's row supplies.
 new_case
 main_bare
@@ -232,7 +232,7 @@ for path in $cloned; do
 done
 OUTPUT=$missing; RC=
 ok "every file a workflow or template names in that clone exists" '[ -z "$missing" ]'
-# Each folder of the clone a workflow hands claude as --plugin-dir, the clone itself being empty.
+# Each folder of the clone a workflow hands claude as --plugin-dir; an empty entry is the clone's root.
 loaded=$(grep -ohE -- '--plugin-dir \$\{\{ steps\.gaffer\.outputs\.dir \}\}[^ ]*' "$ROOT"/.github/workflows/*.yml | sed -E 's#^.*\}\}##' | sort -u)
 ok "at least one workflow loads the plugin from its clone" 'grep -qF -- "--plugin-dir" "$ROOT"/.github/workflows/*.yml'
 missing=

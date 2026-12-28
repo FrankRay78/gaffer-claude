@@ -48,10 +48,10 @@
 # repository, and not at all when the pre-review names another one. Records not sent, or a dispatch
 # refused, are reported in one line and change no outcome.
 #
-# PERMISSIONS. By default each stage runs under the repository's own permission rules, with this
-# checkout added as a working directory (--add-dir), and a headless session denies anything
-# neither allows — without prompting, so a stage can carry on degraded and still report success.
-# `--skip-permissions` runs every stage with
+# PERMISSIONS. By default each stage runs under the repository's own permission rules, with the
+# checkout's plugin/ added as a working directory (--add-dir), and a headless session denies
+# anything neither allows — without prompting, so a stage can carry on degraded and still report
+# success. `--skip-permissions` runs every stage with
 # --dangerously-skip-permissions instead: nothing is denied, including a write anywhere on the
 # machine, so it is an opt-in for a dedicated clone on a machine set aside for the runner, and
 # docs/chain.md says what it exposes. `"skip_permissions": true` in the settings file does the same,
@@ -119,7 +119,7 @@ usage() {
   echo "  --base <branch>: build the issue on this branch, as origin holds it, instead of main or the branch the stack setting picks" >&2
   echo "  --dry-run: list the stages that would run, and run nothing" >&2
   echo "  --skip-permissions: run every stage with --dangerously-skip-permissions (see docs/chain.md)" >&2
-  echo "  --settings <file>: the settings file read over the plugin's for stage models, and for skip_permissions and stack (default .gaffer/chain.json, if present)" >&2
+  echo "  --settings <file>: the settings file read over the chain's for stage models, and for skip_permissions and stack (default .gaffer/chain.json, if present)" >&2
 }
 
 dry_run=0
@@ -525,11 +525,11 @@ run_stage() {
   # ends, then stops them and returns that turn's text as the report — /gaffer:verify's
   # code-simplifier has run past it, ending the stage on a progress message with no verdict. The
   # ceiling is lifted so a stage finishes its own work; the stage time limit stays the stall
-  # detector. --plugin-dir loads this checkout, so the /gaffer: command the prompt names resolves
-  # to this checkout's copy whatever else is installed on the machine. --add-dir lets the stage read
-  # the plugin's defaults, which sit outside the repository where a headless session is otherwise
-  # refused; it takes several values, so no bare word may follow it. --verbose makes the reply the
-  # whole session, whose init message is where the stage's record reads the model it ran on.
+  # detector. --plugin-dir loads this checkout's plugin/, so the /gaffer: command the prompt names
+  # resolves to this checkout's copy whatever else is installed on the machine. --add-dir lets the
+  # stage read the plugin's defaults, which sit outside the repository where a headless session is
+  # otherwise refused; it takes several values, so no bare word may follow it. --verbose makes the
+  # reply the whole session, whose init message is where the stage's record reads the model it ran on.
   local -a cmd=(claude -p "$prompt" --plugin-dir "$PLUGIN_ROOT" --add-dir "$PLUGIN_ROOT" --model "$model" --effort "$effort" --output-format json --verbose)
   [ "$skip_permissions" = 0 ] || cmd+=(--dangerously-skip-permissions)
   started=$SECONDS

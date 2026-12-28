@@ -103,6 +103,12 @@ jobs:
           ':(exclude)REVIEW.md' \
           ':(exclude)*.tests.sh' | tar -x -C "$out"
         git archive "origin/$OVERLAY_BRANCH" | tar -x -C "$out"
+        # An overlay left on an older layout would publish a broken distribution.
+        git ls-tree -r --name-only "origin/$OVERLAY_BRANCH" | while IFS= read -r f; do
+          git cat-file -e "HEAD:$f" 2>/dev/null || { echo "::error::Overlay file $f has no counterpart in main."; exit 1; }
+        done
+        src=$(jq -er '.plugins[] | select(.name == "gaffer").source' "$out/.claude-plugin/marketplace.json")
+        [ -f "$out/$src/.claude-plugin/plugin.json" ] || { echo "::error::The marketplace's gaffer source, $src, is not a plugin."; exit 1; }
         {
           echo "UPSTREAM_SHA=$(git rev-parse HEAD)"
           echo "OVERLAY_SHA=$(git rev-parse "origin/$OVERLAY_BRANCH")"

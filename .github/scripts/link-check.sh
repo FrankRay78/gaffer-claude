@@ -455,7 +455,7 @@ if [ -s "$TMP/missing" ] || [ -s "$TMP/above" ] || [ -s "$TMP/noheading" ] || [ 
       printf '\n'
       printf 'Link to a file outside plugin/ by its full https://github.com/…/blob/main/… URL, or move\n'
       printf 'what the link needs into the plugin folder.\n'
-      [ -s "$TMP/missing" ] || [ -s "$TMP/above" ] || [ -s "$TMP/noheading" ] && printf '\n'
+      { [ -s "$TMP/missing" ] || [ -s "$TMP/above" ] || [ -s "$TMP/noheading" ]; } && printf '\n'
     fi
     if [ -s "$TMP/missing" ]; then
       printf 'link-check: FAIL — these links name a file that is not in the repository:\n'

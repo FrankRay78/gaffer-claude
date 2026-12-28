@@ -239,7 +239,8 @@ ok "exits 0" '[ $RC = 0 ]'
 ok "no gaffer marketplace and no gaffer plugin written" 'jq -e ".extraKnownMarketplaces == null and .enabledPlugins[\"gaffer@gaffer-claude\"] == null" "$R/.claude/settings.json" >/dev/null'
 ok "pr-review-toolkit and the chmod rule still written" 'jq -e ".enabledPlugins[\"pr-review-toolkit@claude-plugins-official\"] == true and (.permissions.ask | index(\"Bash(chmod:*)\"))" "$R/.claude/settings.json" >/dev/null'
 skipped_local() { grep -c "^skipped: .claude/settings.json .*(gaffer runs from the local checkout $LOCAL_ROOT, not a marketplace install)$" <<<"$OUT"; }
-ok "both reported skipped, naming the checkout" '[ "$(skipped_local)" = 2 ] && grep -q "^skipped: .claude/settings.json .*marketplace" <<<"$OUT" && grep -q "^skipped: .claude/settings.json .*plugin" <<<"$OUT"'
+gaffer_skipped() { grep -q "^skipped: .claude/settings.json gaffer marketplace " <<<"$OUT" && grep -q "^skipped: .claude/settings.json gaffer plugin " <<<"$OUT"; }
+ok "both reported skipped, naming the checkout" '[ "$(skipped_local)" = 2 ] && gaffer_skipped'
 ok "no marketplace is named, not even the one beside the plugin folder" '! grep -q "gaffer@\|gaffer-claude\|decoy" <<<"$OUT"'
 ok "everything else reported as added" '[ "$(grep -c "^added:" <<<"$OUT")" = 5 ] && ! grep -q "^present:" <<<"$OUT"'
 before=$(snapshot); OUT=$(bash "$LOCAL_SETUP" files --install-plugins "$R" 2>&1); RC=$?
@@ -254,7 +255,7 @@ ENABLED='{"extraKnownMarketplaces":{"gaffer-claude":{"source":{"source":"github"
 from_checkout "$ENABLED" --install-plugins
 ok "gaffer entries already there are kept and reported present" 'jq -e ".enabledPlugins[\"gaffer@gaffer-claude\"] == true and .extraKnownMarketplaces[\"gaffer-claude\"] != null" "$R/.claude/settings.json" >/dev/null && present gaffer-claude'
 from_checkout '{"enabledPlugins":{"gaffer@gaffer-claude-jira":true}}' --install-plugins
-ok "a gaffer of any marketplace enabled → present under that name, and none added" 'present gaffer-claude-jira && jq -e ".extraKnownMarketplaces == null and (.enabledPlugins | keys) == [\"gaffer@gaffer-claude-jira\", \"pr-review-toolkit@claude-plugins-official\"]" "$R/.claude/settings.json" >/dev/null'
+ok "a gaffer of any marketplace enabled → the plugin present under that name, the marketplace the settings lack skipped" 'grep -qx "present: .claude/settings.json plugin gaffer@gaffer-claude-jira" <<<"$OUT" && grep -q "^skipped: .claude/settings.json gaffer marketplace " <<<"$OUT" && ! grep -q "^present: .claude/settings.json marketplace" <<<"$OUT" && jq -e ".extraKnownMarketplaces == null and (.enabledPlugins | keys) == [\"gaffer@gaffer-claude-jira\", \"pr-review-toolkit@claude-plugins-official\"]" "$R/.claude/settings.json" >/dev/null'
 from_checkout '{"enabledPlugins":{"gaffer@gaffer-claude":false}}' --install-plugins
 ok "a gaffer turned off is not one enabled → skipped, and left off" '[ "$(skipped_local)" = 2 ] && jq -e ".enabledPlugins[\"gaffer@gaffer-claude\"] == false" "$R/.claude/settings.json" >/dev/null'
 from_checkout '{"enabledPlugins":{"gaffer-stats@gaffer-claude":true}}' --install-plugins
@@ -267,7 +268,7 @@ mv "$SB/known.bak" "$CLAUDE_CONFIG_DIR/plugins/known_marketplaces.json"
 echo "files, run from a local checkout without --install-plugins:"
 fresh; OUT=$(bash "$LOCAL_SETUP" files "$R" 2>&1); RC=$?
 ok "exits 0, and no plugin entry is written" '[ $RC = 0 ] && jq -e ".extraKnownMarketplaces == null and .enabledPlugins == null" "$R/.claude/settings.json" >/dev/null'
-ok "the marketplace, gaffer and pr-review-toolkit all reported skipped, none added" '[ "$(grep -c "^skipped: .claude/settings.json .*\(marketplace\|plugin\)" <<<"$OUT")" = 3 ] && ! grep -q "^added: .claude/settings.json \(marketplace\|plugin\) " <<<"$OUT"'
+ok "the marketplace, gaffer and pr-review-toolkit all reported skipped, none added" '[ "$(grep -c "^skipped: .claude/settings.json " <<<"$OUT")" = 3 ] && [ "$(skipped_local)" = 2 ] && gaffer_skipped && grep -q "^skipped: .claude/settings.json plugin pr-review-toolkit@" <<<"$OUT" && ! grep -q "^added: .claude/settings.json \(marketplace\|plugin\) " <<<"$OUT"'
 fresh; mkdir -p "$R/.claude"; echo '{"permissions":{"ask":["Bash(chmod:*)"]}}' > "$R/.claude/settings.json"
 before=$(snapshot); OUT=$(bash "$LOCAL_SETUP" files "$R" 2>&1); RC=$?
 ok "settings needing only the plugin entries → settings.json not rewritten" '[ $RC = 0 ] && [ "$(sha256sum < "$R/.claude/settings.json")" = "$(cd "$R" && grep " ./.claude/settings.json$" <<<"$before" | cut -d" " -f1)  -" ]'
