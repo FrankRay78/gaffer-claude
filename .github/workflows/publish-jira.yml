@@ -22,9 +22,10 @@ name: Publish Jira Distribution
 # names the commits it was built from. The downstream is publish output only: anything committed
 # there is gone at the next publish. When the files would not change, nothing is pushed.
 #
-# Deliberately runs no test and no check before it pushes. If `main` changes the tracker
-# operations, that reaches the Jira distribution before the Jira skill is updated; keeping the
-# skill current is the maintainer's job.
+# Before it pushes, it checks only the layout of what it built: every overlay file has a
+# counterpart in `main`, and the marketplace's gaffer source is a plugin. It runs no test and does
+# not check the content it ships. If `main` changes the tracker operations, that reaches the Jira
+# distribution before the Jira skill is updated; keeping the skill current is the maintainer's job.
 #
 # ONE-OFF SETUP, taken by hand before this workflow's first run:
 #
@@ -40,8 +41,9 @@ name: Publish Jira Distribution
 #        git push -u origin jira-tracker-skill
 #
 #   3. The ruleset that keeps the branch from being deleted, and lets only the Repository admin
-#      role push to it, force pushes included. Nothing checks what this workflow publishes, so a
-#      push by anyone else, such as `@claude` with the Claude app's token (claude.yml), is refused:
+#      role push to it, force pushes included. Nothing checks the content this workflow publishes,
+#      so a push by anyone else, such as `@claude` with the Claude app's token (claude.yml), is
+#      refused:
 #        gh api -X POST repos/FrankRay78/gaffer-claude/rulesets --input .github/ruleset-jira-tracker-skill.json
 #
 #   4. The credential: a fine-grained personal access token whose only repository is

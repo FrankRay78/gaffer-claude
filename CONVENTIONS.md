@@ -13,7 +13,7 @@ This repository is mostly prose: the commands, skills, defaults, templates and d
 
 - **A Markdown change has no RED step.** No test here can fail on a `*.md` file before an edit and pass after it, so `/gaffer:build` makes the edit the acceptance criteria call for, runs the build-and-test command, which must be green, and commits. In place of RED evidence its final report says: `No RED step: Markdown change (CONVENTIONS.md → Test-driven development)`.
 - **Never write a test that checks a Markdown file's wording**, or that a sentence or heading is present. It pins mechanism, CI runs it from then on, and it stays green whatever the prose now tells an agent to do. The one test a Markdown change may add is a check of an invariant across the whole tree, as [`.github/scripts/tracker.tests.sh`](.github/scripts/tracker.tests.sh) and the link check are, where an acceptance criterion is that invariant.
-- **A shell script is built test-first**, under the default rule, against the matrix beside it — [`docs/contributing.md`](docs/contributing.md) → *Tests and checks*. An issue that changes both a script and Markdown builds each part its own way.
+- **A shell script is built test-first**, under the default rule, against its matrix: the one beside it, or for a script under `plugin/` the one in `plugin-tests/` — [`docs/contributing.md`](docs/contributing.md) → *Tests and checks*. An issue that changes both a script and Markdown builds each part its own way.
 
 ## Testing
 
