@@ -274,6 +274,11 @@ before=$(snapshot); OUT=$(bash "$LOCAL_SETUP" files "$R" 2>&1); RC=$?
 ok "settings needing only the plugin entries → settings.json not rewritten" '[ $RC = 0 ] && [ "$(sha256sum < "$R/.claude/settings.json")" = "$(cd "$R" && grep " ./.claude/settings.json$" <<<"$before" | cut -d" " -f1)  -" ]'
 from_checkout "$ENABLED"
 ok "a gaffer enabled → both entries reported present" '[ $RC = 0 ] && present gaffer-claude'
+NAMED_ONLY='{"extraKnownMarketplaces":{"gaffer-claude":{"source":{"source":"directory","path":"/x"}}}}'
+for option in '' --install-plugins; do
+  from_checkout "$NAMED_ONLY" $option
+  ok "a gaffer marketplace named but no gaffer enabled${option:+, $option} → both skipped, the entry kept" '[ $RC = 0 ] && [ "$(skipped_local)" = 2 ] && gaffer_skipped && jq -e --argjson was "$NAMED_ONLY" ".extraKnownMarketplaces == \$was.extraKnownMarketplaces and (.enabledPlugins // {} | has(\"gaffer@gaffer-claude\") | not)" "$R/.claude/settings.json" >/dev/null'
+done
 
 fresh; install_copy "$SB/home/.claude/plugins/cache/gaffer-claude/gaffer/0.0.0"; known "$SB/home/.claude"
 OUT=$(env -u CLAUDE_CONFIG_DIR HOME="$SB/home" bash "$SB/home/.claude/plugins/cache/gaffer-claude/gaffer/0.0.0/init/setup.sh" files --install-plugins "$R" 2>&1)
@@ -307,13 +312,35 @@ rm "$INSTALLED"; unrecorded
 ok "no record file at all → error" 'refused_record'
 echo '[1' > "$INSTALLED"; unrecorded
 ok "an unreadable record file → error" 'refused_record'
-fresh; OUT=$(bash "$UNRECORDED/init/setup.sh" check "$R" 2>&1); RC=$?
-ok "check does not read the record" '[ $RC = 0 ] && [ "$OUT" = "ready" ]'
 cp "$SB/installed.base" "$INSTALLED"
 ln -s "$CLAUDE_CONFIG_DIR/plugins/cache" "$SB/cache-link"
 record_install "$INSTALLED" gaffer@gaffer-claude-linked "$SB/cache-link/gaffer-claude/gaffer/0.0.1"
 fresh; OUT=$(bash "$UNRECORDED/init/setup.sh" files "$R" 2>&1); RC=$?
 ok "a record naming this copy by another path to it is this copy's" '[ $RC = 0 ] && grep -qx "skipped: .claude/settings.json plugin gaffer@gaffer-claude-linked $UNOFFERED" <<<"$OUT"'
+run_check() { fresh; before=$(snapshot); OUT=$(bash "$1" check "$R" 2>&1); RC=$?; }
+run_check "$UNRECORDED/init/setup.sh"
+ok "check: a record naming this copy by another path to it → ready" '[ $RC = 0 ] && [ "$OUT" = "ready" ]'
+cp "$SB/installed.base" "$INSTALLED"
+
+echo "check, from an installed copy the install record does not name:"
+# not_ready — the last check refused, naming the record, and changed nothing.
+not_ready() { refused_record && grep -q "^not ready: " <<<"$OUT" && ! grep -qx "ready" <<<"$OUT"; }
+# SCENARIO: init stops before writing when the install record does not name this copy
+run_check "$UNRECORDED/init/setup.sh"
+ok "a copy not in the record → not ready, naming the record and saying to restart, nothing changed" 'not_ready && grep -q "restart the session" <<<"$OUT"'
+record_install "$INSTALLED" gaffer-stats@gaffer-claude "$UNRECORDED"; run_check "$UNRECORDED/init/setup.sh"
+ok "recorded only as another plugin → not ready" 'not_ready && grep -q "restart the session" <<<"$OUT"'
+rm "$INSTALLED"; run_check "$UNRECORDED/init/setup.sh"
+ok "no record file at all → not ready" 'not_ready'
+echo '[1' > "$INSTALLED"; run_check "$UNRECORDED/init/setup.sh"
+ok "an unreadable record file → not ready" 'not_ready'
+# SCENARIO: init stops before writing when the install record does not name this copy
+run_check "$LOCAL_SETUP"
+ok "a local checkout, the record unreadable → still ready" '[ $RC = 0 ] && [ "$OUT" = "ready" ]'
+rm "$INSTALLED"; run_check "$LOCAL_SETUP"
+ok "a local checkout, no record file → still ready" '[ $RC = 0 ] && [ "$OUT" = "ready" ]'
+echo '{"version": 2, "plugins": {}}' > "$INSTALLED"; run_check "$LOCAL_SETUP"
+ok "a local checkout, a record naming no gaffer → still ready" '[ $RC = 0 ] && [ "$OUT" = "ready" ]'
 cp "$SB/installed.base" "$INSTALLED"
 
 echo "carry:"
