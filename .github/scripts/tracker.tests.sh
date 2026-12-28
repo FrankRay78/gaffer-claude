@@ -72,7 +72,7 @@ violations() {
     pat=$(pattern "$call")
     [ -n "$pat" ] || continue
     (cd "$root" && grep -rnE --exclude=chain-next.sh --exclude=chain-next.tests.sh -e "$pat" "${where[@]}")
-  done | awk -v own="$own" 'index($0, own) != 1' | sort -u
+  done | awk -v own="$own" 'index($0, own) != 1' | LC_ALL=C sort -u
 }
 
 PASS=0; FAIL=0
