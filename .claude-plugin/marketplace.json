@@ -9,7 +9,7 @@
   "plugins": [
     {
       "name": "gaffer",
-      "source": "./",
+      "source": "./plugin",
       "description": "SDLC commands and the no-chmod hook. Commands are typed as /gaffer:<name>.",
       "category": "development"
     }
