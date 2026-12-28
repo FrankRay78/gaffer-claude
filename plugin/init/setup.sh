@@ -37,12 +37,12 @@
 # is missing or unreadable or does not name this copy. `files` prints `added:` for something it
 # puts in place and `present:` for something already there, and `skipped:` for the CONVENTIONS.md
 # import when there is no CONVENTIONS.md, for the plugin entries without --install-plugins, and
-# for the gaffer marketplace
-# and plugin entries when this script runs from a local checkout (see LOCAL_CHECKOUT) and the
-# settings enable no gaffer@ plugin; where they do, the plugin is `present:`, and the marketplace
-# is too where the settings name it. An added marketplace names its source and the ref it is pinned
-# to, or says it is unpinned. `missing: <plugin> (...)` names a plugin the commands need that is not
-# installed for this repository on this machine, with the command that installs it.
+# for the gaffer marketplace and plugin entries when this script runs from a local checkout (see
+# LOCAL_CHECKOUT) and the settings enable no gaffer@ plugin; where they do, the plugin is
+# `present:`, and the marketplace is too where the settings name it. An added marketplace names its
+# source and the ref it is pinned to, or says it is unpinned. `missing: <plugin> (...)` names a
+# plugin the commands need that is not installed for this repository on this machine, with the
+# command that installs it.
 # `ignored: <path>` names any file it manages that the repository git-ignores, since a commit will
 # not carry it.
 # `carry` prints `clean`; or one `carry: <path>` per uncommitted file, then `subject: <subject>` for
@@ -65,8 +65,8 @@ set -uo pipefail
 
 # The marketplace this copy of the plugin was installed from, as Claude Code records the install,
 # so a distribution published under another marketplace name wires itself and not this one. Its
-# source is where this machine added it from. Set by read_marketplace, which needs jq, and never
-# from a local checkout.
+# source is where this machine added it from. Set by find_marketplace and read_marketplace, which
+# need jq, and never from a local checkout.
 MARKETPLACE=''
 MARKETPLACE_SOURCE='null'
 GAFFER_PLUGIN=''
@@ -144,9 +144,9 @@ find_marketplace() {
     || { REFUSAL="cannot read the marketplace name: $record records no gaffer install at $plugin_root; if gaffer was just updated, restart the session"; return 1; }
 }
 
-# read_marketplace — find_marketplace and GAFFER_PLUGIN, and, where the gaffer entries will be
-# written, MARKETPLACE_SOURCE: the marketplace's entry as Claude Code recorded it when this machine
-# added it, ref included.
+# read_marketplace — MARKETPLACE (by find_marketplace), GAFFER_PLUGIN and, where the gaffer entries
+# will be written, MARKETPLACE_SOURCE: the marketplace's entry as Claude Code recorded it when this
+# machine added it, ref included.
 read_marketplace() {
   local known="$installed_dir/known_marketplaces.json"
   find_marketplace || fail "$REFUSAL (the settings were not changed)"

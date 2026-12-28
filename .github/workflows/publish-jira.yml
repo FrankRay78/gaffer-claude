@@ -23,9 +23,10 @@ name: Publish Jira Distribution
 # there is gone at the next publish. When the files would not change, nothing is pushed.
 #
 # Before it pushes, it checks only the layout of what it built: every overlay file has a
-# counterpart in `main`, and the marketplace's gaffer source is a plugin. It runs no test and does
-# not check the content it ships. If `main` changes the tracker operations, that reaches the Jira
-# distribution before the Jira skill is updated; keeping the skill current is the maintainer's job.
+# counterpart in `main`, and the marketplace's gaffer source is a plugin. It deliberately runs no
+# test and does not check the content it ships. If `main` changes the tracker operations, that
+# reaches the Jira distribution before the Jira skill is updated; keeping the skill current is the
+# maintainer's job.
 #
 # ONE-OFF SETUP, taken by hand before this workflow's first run:
 #

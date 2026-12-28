@@ -323,7 +323,6 @@ ok "check: a record naming this copy by another path to it → ready" '[ $RC = 0
 cp "$SB/installed.base" "$INSTALLED"
 
 echo "check, from an installed copy the install record does not name:"
-# not_ready — the last check refused, naming the record, and changed nothing.
 not_ready() { refused_record && grep -q "^not ready: " <<<"$OUT" && ! grep -qx "ready" <<<"$OUT"; }
 # SCENARIO: init stops before writing when the install record does not name this copy
 run_check "$UNRECORDED/init/setup.sh"
@@ -331,9 +330,9 @@ ok "a copy not in the record → not ready, naming the record and saying to rest
 record_install "$INSTALLED" gaffer-stats@gaffer-claude "$UNRECORDED"; run_check "$UNRECORDED/init/setup.sh"
 ok "recorded only as another plugin → not ready" 'not_ready && grep -q "restart the session" <<<"$OUT"'
 rm "$INSTALLED"; run_check "$UNRECORDED/init/setup.sh"
-ok "no record file at all → not ready" 'not_ready'
+ok "no record file at all → not ready" 'not_ready && grep -q "cannot read the install record" <<<"$OUT"'
 echo '[1' > "$INSTALLED"; run_check "$UNRECORDED/init/setup.sh"
-ok "an unreadable record file → not ready" 'not_ready'
+ok "an unreadable record file → not ready" 'not_ready && grep -q "cannot read the install record" <<<"$OUT"'
 # SCENARIO: init stops before writing when the install record does not name this copy
 run_check "$LOCAL_SETUP"
 ok "a local checkout, the record unreadable → still ready" '[ $RC = 0 ] && [ "$OUT" = "ready" ]'
