@@ -32,15 +32,17 @@
 # .claude/memory/), it is not unmerged, and origin/main, as last fetched, has not changed it since
 # this checkout branched from it.
 #
-# OUTPUT. One line per item, `<status>: <item>`, for the command's report. `check` prints `ready`
-# or `not ready: <reason>`. `files` prints `added:` for something it puts in place and `present:`
-# for something already there, and `skipped:` for the CONVENTIONS.md import when there is no
-# CONVENTIONS.md, for the plugin entries without --install-plugins, and for the gaffer marketplace
-# and plugin entries when this script runs from a local checkout (see LOCAL_CHECKOUT) and the
-# settings enable no gaffer@ plugin; where they do, the plugin is `present:`, and the marketplace
-# is too where the settings name it. An added marketplace names its source and the ref it is pinned
-# to, or says it is unpinned. `missing: <plugin> (...)` names a plugin the commands need that is not
-# installed for this repository on this machine, with the command that installs it.
+# OUTPUT. One line per item, `<status>: <item>`, for the command's report. `check` prints `ready`,
+# or `not ready: <reason>` when jq is missing or, from an installed copy, when the install record
+# is missing or unreadable or does not name this copy. `files` prints `added:` for something it
+# puts in place and `present:` for something already there, and `skipped:` for the CONVENTIONS.md
+# import when there is no CONVENTIONS.md, for the plugin entries without --install-plugins, and
+# for the gaffer marketplace and plugin entries when this script runs from a local checkout (see
+# LOCAL_CHECKOUT) and the settings enable no gaffer@ plugin; where they do, the plugin is
+# `present:`, and the marketplace is too where the settings name it. An added marketplace names its
+# source and the ref it is pinned to, or says it is unpinned. `missing: <plugin> (...)` names a
+# plugin the commands need that is not installed for this repository on this machine, with the
+# command that installs it.
 # `ignored: <path>` names any file it manages that the repository git-ignores, since a commit will
 # not carry it.
 # `carry` prints `clean`; or one `carry: <path>` per uncommitted file, then `subject: <subject>` for
@@ -63,8 +65,8 @@ set -uo pipefail
 
 # The marketplace this copy of the plugin was installed from, as Claude Code records the install,
 # so a distribution published under another marketplace name wires itself and not this one. Its
-# source is where this machine added it from. Set by read_marketplace, which needs jq, and never
-# from a local checkout.
+# source is where this machine added it from. Set by find_marketplace and read_marketplace, which
+# need jq, and never from a local checkout.
 MARKETPLACE=''
 MARKETPLACE_SOURCE='null'
 GAFFER_PLUGIN=''
@@ -111,8 +113,13 @@ top=$(git rev-parse --show-toplevel 2>/dev/null) || fail "not a git repository: 
 # ---------------------------------------------------------------------------------------------
 # check
 # ---------------------------------------------------------------------------------------------
+not_ready() { echo "not ready: $*"; exit 1; }
+
+# The install record is tested here, not only in `files`, since init writes CONVENTIONS.md and
+# REVIEW.md between the two.
 do_check() {
-  command -v jq >/dev/null || { echo "not ready: jq is not on the path"; exit 1; }
+  command -v jq >/dev/null || not_ready "jq is not on the path"
+  [ -n "$LOCAL_CHECKOUT" ] || find_marketplace || not_ready "$REFUSAL"
   echo "ready"
 }
 
@@ -120,16 +127,13 @@ do_check() {
 # files
 # ---------------------------------------------------------------------------------------------
 
-# read_marketplace — MARKETPLACE and GAFFER_PLUGIN, from the gaffer@<marketplace> install record
-# whose installPath is this copy, and, where the gaffer entries will be written,
-# MARKETPLACE_SOURCE: the marketplace's entry as Claude Code recorded it when this machine added it,
-# ref included.
-read_marketplace() {
-  local record="$installed_dir/installed_plugins.json" known="$installed_dir/known_marketplaces.json"
-  local installs name path
+# find_marketplace — MARKETPLACE, from the gaffer@<marketplace> install record whose installPath is
+# this copy; fails with the reason in REFUSAL.
+find_marketplace() {
+  local record="$installed_dir/installed_plugins.json" installs name path
   installs=$(jq -r '.plugins | to_entries[] | select(.key | startswith("gaffer@"))
     | (.key | ltrimstr("gaffer@")) as $m | .value[] | "\($m)\t\(.installPath)"' "$record" 2>/dev/null) \
-    || fail "cannot read the marketplace name: cannot read the install record $record (the settings were not changed)"
+    || { REFUSAL="cannot read the marketplace name: cannot read the install record $record"; return 1; }
   while IFS=$'\t' read -r name path; do
     # Compared as physical paths, since either may reach the copy through a symlink.
     [ -n "$path" ] && [ "$(cd "$path" 2>/dev/null && pwd -P)" = "$plugin_root" ] || continue
@@ -137,7 +141,15 @@ read_marketplace() {
     break
   done <<<"$installs"
   [[ $MARKETPLACE =~ ^[A-Za-z0-9._-]+$ ]] \
-    || fail "cannot read the marketplace name: $record records no gaffer install at $plugin_root; if gaffer was just updated, restart the session (the settings were not changed)"
+    || { REFUSAL="cannot read the marketplace name: $record records no gaffer install at $plugin_root; if gaffer was just updated, restart the session"; return 1; }
+}
+
+# read_marketplace — MARKETPLACE (by find_marketplace), GAFFER_PLUGIN and, where the gaffer entries
+# will be written, MARKETPLACE_SOURCE: the marketplace's entry as Claude Code recorded it when this
+# machine added it, ref included.
+read_marketplace() {
+  local known="$installed_dir/known_marketplaces.json"
+  find_marketplace || fail "$REFUSAL (the settings were not changed)"
   GAFFER_PLUGIN="gaffer@$MARKETPLACE"
   if [ "$INSTALL_PLUGINS" = 1 ]; then
     MARKETPLACE_SOURCE=$(jq -ec --arg m "$MARKETPLACE" '.[$m].source | select(type == "object" and (.source | type) == "string") | {source: .}' "$known" 2>/dev/null) \

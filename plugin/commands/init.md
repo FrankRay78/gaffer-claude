@@ -42,7 +42,7 @@ The plugin's own files are read from `${CLAUDE_PLUGIN_ROOT}`: the setup script `
    bash "${CLAUDE_PLUGIN_ROOT}/init/setup.sh" check
    ```
 
-   It prints `ready`, or `not ready: <reason>` when `jq` is missing, or an error when the current directory is not the root of a git work tree. On anything but `ready`, **stop before changing anything**, and report the reason and what to do about it. The branch, the state of the working tree and the remote are not checked: none of them matters to what follows.
+   It prints `ready`; or `not ready: <reason>` when `jq` is missing or, from an installed copy, when Claude Code's install record is missing or unreadable or does not name the copy that is running, as after gaffer is updated while a session is open (restart the session); or an error when the current directory is not the root of a git work tree. On anything but `ready`, **stop before changing anything**, and report the reason and what to do about it. The branch, the state of the working tree and the remote are not checked: none of them matters to what follows.
 
 2. **Read the headings and what the repository already has.**
    - The heading list is the `## ` headings of `${CLAUDE_PLUGIN_ROOT}/templates/CONVENTIONS.md` and `${CLAUDE_PLUGIN_ROOT}/templates/REVIEW.md`, in their order. Read the template's placeholder under each heading, and the matching section of the plugin's defaults, for what the heading carries.
