@@ -150,7 +150,7 @@ Two named exceptions, because the project reserves them for discussion. `CONVENT
 
    **Then correct the text your change made stale.** This is the command's own rule and always runs, whatever those sections say, `Replaces the default.` included; text they except from correction stays as it is.
 
-   - **Work out what changed**, from `git diff "origin/<base>...HEAD"`: every name, option, path, output field and behaviour the branch renamed, removed or altered. What it added counts where that alters something text already states, such as a count, a list or what a member rejects.
+   - **Work out what changed**, from `git diff --merge-base "origin/<base>"`: every name, option, path, output field and behaviour the branch renamed, removed or altered. What it added counts where that alters something text already states, such as a count, a list or what a member rejects.
    - **Search the whole repository** for text still describing the old version, not only the files the branch changed. Search for each old name and path. A behaviour or a count has no one string to match, so also search for the words that describe it and read the files that would.
    - **Correct the docs, code comments, file headers and public API documentation the branch made false**, including documentation that now omits something a caller needs because of the change. Change only what the branch made false: leave what is still true as written, and text that was already wrong before the branch as it was.
    - **A comment or header made false is corrected wherever it is**, or deleted where nothing true is left to say, even in a file the branch had not touched: here this overrides the comment rule's leaving untouched comments alone. What you write is held to that rule.
