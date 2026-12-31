@@ -41,7 +41,7 @@ The steps in this file are generic. The conventions they run on — the build, t
 | `Dependencies` | the dependency-controlled library the *Autonomy contract* protects |
 | `Public API and breaking changes` | the protected public API, and any stance that lifts the discussion duty on it |
 | `Commit messages` | the commit-message form step 6 uses |
-| `Documentation` | the documentation obligations step 8 discharges |
+| `Documentation` | the documentation obligations step 8 discharges, and any text it excepts from step 8's search for stale text |
 | `Change-intent records` | whether the project keeps them, and the convention step 9 runs |
 | `Hooks, scripts and plugins` | the hooks that enforce the bans step 5 names, and what a port must bring |
 
@@ -148,7 +148,18 @@ Two named exceptions, because the project reserves them for discussion. `CONVENT
 
 8. **Discharge the documentation obligations** `CONVENTIONS.md` → *Documentation* lists — every one your change triggers, and no more.
 
-   Re-run the suite if any of this touched code, then commit.
+   **Then correct the text your change made stale.** This is the command's own rule and always runs, whatever those sections say, `Replaces the default.` included; text they except from correction stays as it is.
+
+   - **Work out what changed**, from `git diff "origin/<base>...HEAD"`: every name, option, path, output field and behaviour the branch renamed, removed or altered. What it added counts where that alters something text already states, such as a count, a list or what a member rejects.
+   - **Search the whole repository** for text still describing the old version, not only the files the branch changed. Search for each old name and path. A behaviour or a count has no one string to match, so also search for the words that describe it and read the files that would.
+   - **Correct the docs, code comments, file headers and public API documentation the branch made false**, including documentation that now omits something a caller needs because of the change. Change only what the branch made false: leave what is still true as written, and text that was already wrong before the branch as it was.
+   - **A comment or header made false is corrected wherever it is**, or deleted where nothing true is left to say, even in a file the branch had not touched: here this overrides the comment rule's leaving untouched comments alone. What you write is held to that rule.
+   - **Leave these as they are:**
+     - Text the program prints, such as help text or an error message. Where the branch made it stale, name it in the final report as left alone.
+     - Text that names the old version on purpose, such as a migration guide or a record of history. Where that is doubtful, leave it and report it as an assumption.
+     - A change-intent record's account of its decision, even where the branch has since changed what it describes. Correct only its links and their labels, and only where they point at something the branch moved or renamed.
+
+   Re-run the suite if any of this touched code, comments included, then commit.
 
 9. **Decide whether a change-intent record is warranted.** Only a project that keeps change-intent records has this decision to make, and `CONVENTIONS.md` → *Change-intent records* says whether this one does. If it keeps none, write none and go to step 10. Otherwise: this is not a documentation obligation and it is not a box to tick — **most changes need none**, and writing one that was not warranted is itself a defect. Run the decision table in the project's change-intent record convention, which that section names: write a record only when a `→ CIR` row applies **and** no `→ No CIR` row does.
    - Weigh the `→ No CIR` rows as carefully as the `→ CIR` ones: they catch the common cases, and that section names the ones that most often apply.
@@ -166,6 +177,7 @@ Two named exceptions, because the project reserves them for discussion. `CONVENT
 - **Setup files carried**: where step 4 committed any, the commit's subject and each file with how much it changed (lines added and removed), and each `ignored:` file as one the commit does not hold. Leave this out where nothing was carried.
 - **RED evidence**: the failing-test output you saw before writing production code.
 - **What you changed**, at a behaviour level, and how each acceptance criterion is met.
+- **Stale text**: what step 8 searched for and each correction it made, or that nothing needed correcting, and each stale printed message left alone. This always appears — silence here reads as a search skipped.
 - **Any assumption** you made on an ambiguous point, any public-API change, and anything you deliberately left out of scope.
 - **Change-intent record**: either the record's path and the decision-table row that warranted it, quoted (`CIR row: …`), or a line saying no record was warranted — or, where the project keeps no change-intent records, a line saying so. One of these always appears — silence here reads as a step skipped.
 - On the way to a `ready` verdict, add this **above the verdict** — it is boilerplate this command mandates, and appending it below the verdict is the commonest way to lose the verdict: "Run `/gaffer:verify` to format, gate, review and commit, then `/gaffer:raise-pr` to push and open the PR — `/gaffer:raise-pr` derives the PR's closing line from this branch name and verifies it before use, then reports what it settled; check that line to confirm the link was made."
