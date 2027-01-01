@@ -27,7 +27,7 @@ The confirmed issue **is** the specification. There is no separate spec, plan or
 4. `/gaffer:build <N>` — branch, any setup files `init` left uncommitted on `main` committed first, failing tests, implementation, docs, all committed. Ends on a green, committed branch.
 5. `/gaffer:verify` — format, whole suite (the gate), one clean-context review, fix, re-run, commit. Ends on a green, reviewed branch, save the one carry-on described below; does not push.
 6. `/gaffer:raise-pr` — push and open the PR, as a draft in the chain. A separate stage because it opens the pull request: only it and the pre-review after it act on GitHub; everything before it is safe to re-run.
-7. `/gaffer:pre-review` — on every chain run. `raise-pr` opens a draft; this runs `/gaffer:review-pr --dry-run --with-notes` on it, fixes once what that review confirms, pushes the fix over a green suite, save the same carry-on as `/gaffer:verify`, and marks the PR ready, so the posted review reads a PR whose verified findings are already fixed. Minor notes are left for the author, and nothing it found is handed to the posted review, which carries findings only.
+7. `/gaffer:pre-review` — on every full chain run. `raise-pr` opens a draft; this runs `/gaffer:review-pr --dry-run --with-notes` on it, fixes once what that review confirms, pushes the fix over a green suite, save the same carry-on as `/gaffer:verify`, and marks the PR ready, so the posted review reads a PR whose verified findings are already fixed. Minor notes are left for the author, and nothing it found is handed to the posted review, which carries findings only.
 
 **The review**, asynchronous:
 
@@ -49,7 +49,7 @@ The confirmed issue **is** the specification. There is no separate spec, plan or
 
 ## Running the chain
 
-Every stage after the issue stage runs without prompting, so a script can take one issue from a clean `main` to an open PR. [`chain.md`](chain.md) is that script, and the runner that fires it from a timer. Neither carries uncommitted setup files (`chain.sh` refuses the tree, and the runner builds from `origin/main` in a clone it resets), so an issue that carries them is built by hand. What it is built to do, which anything else driving the stages must do too:
+Every stage after the issue stage runs without prompting, so a script can take one issue from a clean `main` to an open PR. [`chain.md`](chain.md) is that script, which can also start from a later stage or run one alone, and the runner that fires it from a timer. Neither carries uncommitted setup files (`chain.sh` refuses the tree, and the runner builds from `origin/main` in a clone it resets), so an issue that carries them is built by hand. What it is built to do, which anything else driving the stages must do too:
 
 - **Run each stage as its own headless process** (`claude -p "/gaffer:build <N>"`), reaching the next only through the previous stage's verdict and the state it left on the branch.
 - **Gate on the verdict, read by position.** Start the next stage only on the previous one's success verdict; stop at the first failure, an unreadable verdict, an unknown schema version, an agent error or a timeout. [`verdict-schema.md`](../plugin/contracts/verdict-schema.md) is how to read it.

@@ -5,18 +5,63 @@ Two of the scripts under [`chain/`](../chain/) take an issue from a clean `main`
 ## `chain.sh` — one issue
 
 ```bash
-bash /path/to/gaffer-claude/chain/chain.sh [--dry-run] [--skip-permissions] [--settings <file>] [--base <branch>] <issue>
+bash /path/to/gaffer-claude/chain/chain.sh [--dry-run] [--skip-permissions] [--settings <file>] [--base <branch>] [--from <stage> | --only <stage>] <issue>
 ```
 
 From the root of the repository, on a clean `main`. `<issue>` is the issue as the repository's tracker names it — on GitHub `270` or `#270`, an issue of this repository — and the chain reads nothing from it: it is handed to the stages as typed, and a reference the tracker does not recognise is stopped by the build stage's first read of the issue, before anything changes ([`tracker.md`](tracker.md)). It runs `/gaffer:build <issue>`, `/gaffer:verify`, `/gaffer:raise-pr --draft <issue>` and `/gaffer:pre-review` (below) as four headless `claude -p` sessions, starting each only on the previous one's success verdict, read by position as [`verdict-schema.md`](../plugin/contracts/verdict-schema.md) describes. The first stage that fails — a failure verdict, a verdict it cannot read, an agent error, a non-zero exit or a stall past its time limit — stops the run, and the closing line names the stage, its position and the reason: `chain: FAILED at [2/4] verify — suite red`, followed by the `claude --resume <id>` that reopens that stage. Before that it prints what the branch holds over its recorded base, `main` unless the run was stacked (at the commit it was built on, *Stacking pull requests*), and whether the tree is dirty, which is the state to read before continuing by hand. A stage the account's Claude usage limit cut off exits 75 and quotes the limit's own reset wording; a settings file, checkout or `CHAIN_STAGE_TIMEOUT` the chain cannot use exits 78, so a runner does not blame the issue for either.
 
-The chain never resets, cleans, checks out or pushes, and writes no file in the repository: the branch and tree are exactly as the last stage left them. Its own writes are the dispatch that ships its records for the pull request raise-pr opened to the stats repository `main` names (*The record*, below), and, on a stacked run, linking or retargeting that pull request (*Stacking pull requests*). `--dry-run` lists what would run and the base it would build on, and changes nothing; it reaches GitHub and git only where `stack` is on and no `--base` is given, to read that base. It still reads the settings file, and refuses one it cannot read as a real run would. Time limits are 2h for build, verify and pre-review and 30m for raise-pr; `CHAIN_STAGE_TIMEOUT=<seconds>` overrides them all and `CHAIN_MODEL=<model>` overrides every stage's model, for a one-off run.
+The chain never resets, cleans, checks out or pushes, and writes no file in the repository: the branch and tree are exactly as the last stage left them. Its own writes are the dispatch that ships its records for the run's pull request to the stats repository `main` names (*The record*, below), and, on a stacked run, linking or retargeting that pull request (*Stacking pull requests*). `--dry-run` lists what would run and the base it would build on, and changes nothing; it reaches GitHub and git only where `stack` is on and no `--base` is given, to read that base. It still reads the settings file, and refuses one it cannot read as a real run would. Time limits are 2h for build, verify and pre-review and 30m for raise-pr; `CHAIN_STAGE_TIMEOUT=<seconds>` overrides them all and `CHAIN_MODEL=<model>` overrides every stage's model, for a one-off run.
 
 The chain passes its stages no permission rule for the tracker: under the repository's own permissions, a stage needs whatever the tracker skill's calls need allowed, by the repository or the user ([`tracker.md`](tracker.md) → *What a headless stage needs allowed*).
 
 It needs `git`, `claude`, `gh`, `jq` and `timeout` on the path, with `claude` and `gh` signed in.
 
 **Supported platform.** The shell chain — `chain.sh`, `chain-next.sh`, the other scripts under [`chain/`](../chain/) and those under [`stats/`](../stats/) — the runner and the test matrices are supported on Linux only, WSL2 included, run as a non-root user. The commands themselves run wherever Claude Code does.
+
+### Starting from a stage
+
+The stages are `build`, `verify`, `raise-pr` and `pre-review`. `--from <stage>` starts at that stage and runs every one after it, and `--only <stage>` runs that stage alone; the two cannot be combined. A run that names neither, or `--from build`, is a full run. Any other is a partial run.
+
+```bash
+bash /path/to/gaffer-claude/chain/chain.sh --from verify     # verify, raise-pr, pre-review
+bash /path/to/gaffer-claude/chain/chain.sh --only verify     # verify alone
+bash /path/to/gaffer-claude/chain/chain.sh --only build 270  # build alone
+```
+
+- **Starting after build**, the run takes no issue and no `--base`. It runs on the branch checked out, as it stands, with a clean tree, and on the base that branch records ([`interfaces.md`](interfaces.md) §8), `main` where it records none, whatever `stack` says. Where pre-review succeeds on a stacked branch, the stack is finished as at the end of a full run (*Stacking pull requests*).
+- **Running build alone** takes the issue, and everything else a full run's build takes.
+- **Each stage** has the model, effort and time limit it has in a full run, and reports its position in the full chain: verify is `[2/4]` wherever the run started.
+- **`--only raise-pr`** leaves the pull request a draft, since pre-review is what marks it ready.
+- **The records** of every stage that started are kept under the branch's open pull request, as the chain itself reads it from GitHub, whether the run succeeded or failed. Where the branch still has none when the run ends, as where verify fails before raise-pr, nothing is sent and the run says so.
+- **`--dry-run`** lists the stages the run would start. It refuses an unknown stage, bad settings and a command line a real run would refuse, and checks nothing about the branch, the tree, the pull request or the records.
+
+**What is refused.** Each of these stops the run before any stage, with the reason, spending and changing nothing:
+
+- a stage that does not exist, or both `--from` and `--only`;
+- a start after build given an issue or `--base`, or a run of build given no issue;
+- a start after build with `main` or no branch checked out, or with uncommitted changes;
+- a start at pre-review where the branch has no open pull request, or is not at the same commit as it, as where commits are unpushed;
+- a run that includes raise-pr, after build, on a branch that already has an open pull request, which raise-pr would fail on;
+- where `main` names a stats repository (*The record*), a run that could not end with a pull request to keep its records under: one without raise-pr on a branch with no open pull request, build alone included;
+- a partial run where GitHub cannot be read to tell whether `main` names a stats repository or whether the branch has an open pull request. The reason says which could not be read.
+
+A partial run in a repository that keeps no records is not refused for having no pull request, pre-review aside.
+
+**Repeating a run from the same point.** The chain never resets, copies or pushes a branch, and a stage leaves its commits behind, so give each run its own copy of the branch and its own pull request. Make the copies before the first run, and where a run has already added commits, reset each copy to the commit it started at. A copy's name still has to carry the issue number, and `git branch -c` copies the recorded base with it, which a plain `git branch` or another clone does not:
+
+```bash
+git branch -c feature/270-export feature/270-export-run2
+git switch feature/270-export-run2
+```
+
+A run that includes raise-pr opens the copy's pull request itself. One that starts at pre-review, or runs verify alone in a repository that keeps records, needs it opened first:
+
+```bash
+git push -u origin feature/270-export-run2
+gh pr create --draft --fill
+```
+
+Add `--base <branch>` to `gh pr create` where the branch is stacked. Every copy's pull request is for the same issue, so merge at most one and close the rest.
 
 ### Stacking pull requests
 
@@ -30,7 +75,7 @@ A stacked pull request is built on another open pull request's branch rather tha
 
 - **`"stack": true`** in the settings file, for hand runs and the runner alike: the run builds on the branch of the highest-numbered pull request that is open and not a draft, from a branch of this repository rather than a fork, raised by the account `gh` is signed in as, on a `feature/<N>-…` branch, and not the issue's own; on `main` where there is none. A draft is passed over because it usually means its pre-review failed. Where the open pull requests cannot be read, the run stops before any branch is created rather than guess. `--base` overrides the setting, and `--base main` builds one run on `main`.
 
-`--dry-run` shows the base. The chain hands a base other than `main` to the build stage as `/gaffer:build <issue> --base <branch>`, and the run still starts from a clean `main`. Build creates the issue's branch from origin's copy of `<branch>`, whatever a local `<branch>` holds, which it leaves alone and reports where the two differ; so a stack GitHub has rebased since the last run stops nothing. It stops before creating a branch where origin has no `<branch>`, or where the tree holds any uncommitted change, so setup files `init` left uncommitted are not carried onto a stacked branch.
+`--dry-run` shows the base of a run that includes build. The chain hands a base other than `main` to the build stage as `/gaffer:build <issue> --base <branch>`, and the run still starts from a clean `main`. Build creates the issue's branch from origin's copy of `<branch>`, whatever a local `<branch>` holds, which it leaves alone and reports where the two differ; so a stack GitHub has rebased since the last run stops nothing. It stops before creating a branch where origin has no `<branch>`, or where the tree holds any uncommitted change, so setup files `init` left uncommitted are not carried onto a stacked branch.
 
 **The commit built on.** Build records `<branch>` and the commit of it the new branch starts at, and every later stage measures against that commit while the branch holds it and has merged nothing since ([`interfaces.md`](interfaces.md) §8). So a base rewritten or deleted during a run changes nothing in what verify, pre-review and the pull request body cover.
 
@@ -48,7 +93,7 @@ Where it cannot be done, the run warns and still succeeds, and merging the one b
 
 ## The pre-review
 
-Every chain run reviews its own pull request with the repository's own review before anyone is asked to read it. `raise-pr` opens the pull request as a draft (`/gaffer:raise-pr --draft <issue>`), and a fourth stage, `/gaffer:pre-review`, runs `/gaffer:review-pr --dry-run --with-notes` against it, fixes once what that review confirms, and marks the pull request ready. Where the repository runs its review in CI on a pull request being marked ready (`REVIEW.md` → *Where it runs*), marking it ready starts that review; either way the posted review then reads a pull request whose verified findings are already dealt with. No setting turns the stage off; a settings file that still names `pre_review`, the opt-in it once had, is refused.
+Every full chain run reviews its own pull request with the repository's own review before anyone is asked to read it. `raise-pr` opens the pull request as a draft (`/gaffer:raise-pr --draft <issue>`), and a fourth stage, `/gaffer:pre-review`, runs `/gaffer:review-pr --dry-run --with-notes` against it, fixes once what that review confirms, and marks the pull request ready. Where the repository runs its review in CI on a pull request being marked ready (`REVIEW.md` → *Where it runs*), marking it ready starts that review; either way the posted review then reads a pull request whose verified findings are already dealt with. No setting turns the stage off; a settings file that still names `pre_review`, the opt-in it once had, is refused.
 
 - **What is fixed:** every Critical and Major finding the dry run confirms and every mechanical note it raises whose fix adds no complexity likely to cause further findings, each in one commit pushed to the pull request after the formatter and the build-and-test command pass against it, or after a failure that `/gaffer:verify`'s rule carries on past — one that did not reproduce in a test file neither the branch nor the fix touched, or whose file the output did not show, which the stage's report names and nothing else does; and a finding or mechanical note about the pull request body, in the body. An item about the pull request's title is dropped: not fixed, not named in the report, and never a failure. A pre-review with nothing to fix adds no commit.
 - **What is left:** Minor notes, which need the author's judgement; mechanical notes whose fix would add such complexity; and anything the review tags Pre-existing, which the branch did not cause. Each is named in the stage's report and carried nowhere else — not to the pull request, and not to the posted review, which judges the pull request on what it sees.
@@ -108,15 +153,16 @@ A workflow ships through the plugin's reusable [`ship-record.yml`](../.github/wo
 
 **Who records:**
 
-- **The chain** records every stage that started — `Build`, `Verify`, `Raise PR`, `Pre-review` — once raise-pr has named the pull request, each with the outcome it ended in and, where the stage's own failed verdict gave one, its reason. Verify's and pre-review's counts, and the findings they list one by one, come from the `findings` of their success verdicts ([`verdict-schema.md`](../plugin/contracts/verdict-schema.md)); a stopped `Verify` run lists none; a verdict without readable ones, and a failed stage, leave them unknown. Build and raise-pr review nothing.
+- **The chain** records every stage that started — `Build`, `Verify`, `Raise PR`, `Pre-review` — once it has a pull request to keep them under, each with the outcome it ended in and, where the stage's own failed verdict gave one, its reason. Verify's and pre-review's counts, and the findings they list one by one, come from the `findings` of their success verdicts ([`verdict-schema.md`](../plugin/contracts/verdict-schema.md)); a stopped `Verify` run lists none; a verdict without readable ones, and a failed stage, leave them unknown. Build and raise-pr review nothing.
 - **A repository's review workflows** record `PR Review` and each follow-up round, `Review 1` onwards, once the round is confirmed posted, from the findings line that ends its report, each naming the model it ran on, its effort and the risk tier and human-review level the report gives.
 - **A repository's close workflow** records `Closed` when a pull request closes, with `pr-record.sh close <pull-request-url>`.
 - **A command run by hand** records nothing.
 
-**How the chain sends its records.** As the run ends, success or failure, where raise-pr opened a pull request and `main` names a stats repository, the chain ships all its records there, once, with your own `gh` login: each naming the model and effort its stage ran on (`model`, above) and all carrying the one `chainRunId` of the run, to the stats repository's `gaffer-record.yml` (*Shipping to a stats repository*). The chain checks the records' shape before sending and treats an accepted dispatch as kept: it does not wait for the workflow, which fails its own run otherwise.
+**How the chain sends its records.** As the run ends, success or failure, where there is a pull request and `main` names a stats repository, the chain ships all its records there, once, with your own `gh` login: each naming the model and effort its stage ran on (`model`, above) and all carrying the one `chainRunId` of the run, to the stats repository's `gaffer-record.yml` (*Shipping to a stats repository*). The chain checks the records' shape before sending and treats an accepted dispatch as kept: it does not wait for the workflow, which fails its own run otherwise.
 
 - **The stats entry is the opt-in.** The chain reads `main`'s `.gaffer/chain.json` through the API, as the workflows do, whatever settings file the run was handed. Where it names no stats repository, the chain sends nothing, and once the pull request is confirmed as this run's (below) says so in one line; where it cannot be read, the records are not kept, and the run says why.
-- **Only for a pull request confirmed as this run's.** raise-pr's verdict names the pull request, and a model wrote it, so the chain sends records only when that pull request is on origin's repository, under its current name, and is the one `gh` finds there for the checked-out branch; that same lookup reads the title the `Raise PR` record carries. If the pre-review's verdict names a different pull request, none are sent.
+- **Which pull request.** A full run's is the one raise-pr's verdict names. A partial run's is the branch's open one as the chain reads it from GitHub, never one a verdict names (*Starting from a stage*).
+- **Only for a pull request confirmed as this run's.** A model wrote raise-pr's verdict, so the chain sends records only when that pull request is on origin's repository, under its current name, and is the one `gh` finds there for the checked-out branch; that same lookup reads the title the `Raise PR` record carries. If a full run's pre-review verdict names a different pull request, none are sent.
 - **Records not kept fail nothing.** Where origin is not on GitHub, the stats repository has no `gaffer-record.yml`, or the dispatch is refused, the chain says in one line that its records were not kept; the run's outcome and exit code are what the stages made them. The chain never writes the description, and prints no cost or findings figures: they are read on the stats repository.
 
 ### Setting up a stats repository
