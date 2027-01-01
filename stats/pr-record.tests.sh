@@ -260,8 +260,8 @@ new_case
 result a.json 1000 1.00
 made rec --run Verify --result a.json --at 2026-12-04T11:00:00Z --commit "$SHA" --findings "$(f 0 1 2 n 1 1)"
 OUTPUT=$(cat "$STUB_DIR/rec")
-ok "it holds an id, the run, time, commit, cost and findings, a model and effort, the gaffer commit, and how it ended" \
-  '[ "$(jq -c "keys" <<<"$OUTPUT")" = "[\"at\",\"commit\",\"cost\",\"effort\",\"findings\",\"gaffer\",\"id\",\"model\",\"outcome\",\"run\"]" ]'
+ok "it holds an id, the run, time, commit, cost and findings, a model and effort, the gaffer commit and version, and how it ended" \
+  '[ "$(jq -c "keys" <<<"$OUTPUT")" = "[\"at\",\"commit\",\"cost\",\"effort\",\"findings\",\"gaffer\",\"gafferVersion\",\"id\",\"model\",\"outcome\",\"run\"]" ]'
 ok "its model and effort are those given, and it succeeded" '[ "$(jq -c "[.model, .effort, .outcome]" <<<"$OUTPUT")" = "[\"m-given\",\"low\",\"succeeded\"]" ]'
 ok "its id is a version 4 UUID" '[[ $(jq -r .id <<<"$OUTPUT") =~ $UUID4 ]]'
 bundled b.json --repo o/r 5 rec
@@ -1019,6 +1019,95 @@ done
 refused "a title given for a review record" make --run 'PR Review' --result a.json --no-findings --with-notes --title t
 refused "a title given for a follow-up round" make --follow-up 1 --result a.json --no-findings --with-notes --title t
 refused "--title with no value" make --run 'Raise PR' --result a.json --no-findings --title
+
+GAFFER_VERSION=$(jq -r .version "$HERE/../plugin/.claude-plugin/plugin.json")
+CHAIN_ID=11111111-2222-4333-8444-555555555555
+# versioned <file> <claude-code-version-as-json> — a whole session whose init message reports it.
+versioned() {
+  jq -n --argjson v "$2" '[{type: "system", subtype: "init", model: "m", claude_code_version: $v},
+    {type: "result", subtype: "success", result: "done", total_cost_usd: 1}]' > "$STUB_DIR/$1"
+}
+
+echo "A record names the gaffer version and the Claude Code version, and its chain run where given one:"
+new_case
+versioned s.json '"2.1.302"'
+made stage --run Build --result s.json --no-findings --chain-run-id "$CHAIN_ID"
+made review --run 'PR Review' --result s.json --no-findings --with-notes
+ok "the gaffer version is the plugin's, beside the commit, on a chain's record and a review workflow's" \
+  '[ "$(jq -r .gafferVersion "$STUB_DIR/stage")" = "$GAFFER_VERSION" ] && [ "$(jq -r .gafferVersion "$STUB_DIR/review")" = "$GAFFER_VERSION" ] && jq -e "has(\"gaffer\")" "$STUB_DIR/stage" >/dev/null'
+ok "the Claude Code version is the one the session's opening message reports" \
+  '[ "$(jq -r .claudeCodeVersion "$STUB_DIR/stage")" = 2.1.302 ] && [ "$(jq -r .claudeCodeVersion "$STUB_DIR/review")" = 2.1.302 ]'
+ok "the chain run is the one given, and none where none was" \
+  '[ "$(jq -r .chainRunId "$STUB_DIR/stage")" = "$CHAIN_ID" ] && [ "$(jq -c "has(\"chainRunId\")" "$STUB_DIR/review")" = false ]'
+bundled b.json --repo o/r 5 stage review
+run check b.json
+ok "they pass the shape check" '[ "$RC" = 0 ]'
+good="$(cat "$STUB_DIR/b.json")"
+refuses "a chain run that is not a UUID" '.records[0].chainRunId = "1234"'
+refuses "a chain run that is a UUID of another version" '.records[0].chainRunId = "11111111-2222-1333-8444-555555555555"'
+refuses "a chain run that is a UUID of another variant" '.records[0].chainRunId = "11111111-2222-4333-c444-555555555555"'
+refuses "a chain run that is null" '.records[0].chainRunId = null'
+refuses "a gaffer version carrying Markdown" '.records[0].gafferVersion = "a | b"'
+refuses "a gaffer version that is null" '.records[0].gafferVersion = null'
+refuses "a Claude Code version carrying a second line" '.records[0].claudeCodeVersion = "2.1\n| x |"'
+refuses "a Claude Code version that is a number" '.records[0].claudeCodeVersion = 2'
+jq -c 'del(.records[] | .chainRunId, .gafferVersion, .claudeCodeVersion)' <<<"$good" > "$STUB_DIR/none.json"
+run check none.json
+ok "records carrying none of the three are still accepted" '[ "$RC" = 0 ]'
+closed_pull
+(cd "$STUB_DIR" && PATH="$SB/bin:$PATH" bash "$SCRIPT" close "$PR" </dev/null > cl)
+bundled closed.json --repo o/r 5 cl
+good="$(cat "$STUB_DIR/closed.json")"
+for key in chainRunId gafferVersion claudeCodeVersion; do
+  refuses "a $key on a Closed record, which is no run" ".records[0].$key = \"$CHAIN_ID\""
+done
+refused "a chain run that is not a version 4 UUID given to make" make --run Build --result s.json --no-findings --chain-run-id 1234
+refused "an empty chain run" make --run Build --result s.json --no-findings --chain-run-id ''
+refused "--chain-run-id with no value" make --run Build --result s.json --no-findings --chain-run-id
+
+echo "A new id is a version 4 UUID:"
+new_case
+run new-id; first=$OUTPUT
+ok "new-id prints one" '[ "$RC" = 0 ] && [[ $first =~ $UUID4 ]]'
+run new-id
+ok "and another each time" '[[ $OUTPUT =~ $UUID4 ]] && [ "$OUTPUT" != "$first" ]'
+
+echo "A run that reported no Claude Code version keeps its record without it:"
+new_case
+result alone.json 10 0.10
+session quiet.json m
+versioned odd.json '"not | a version"'
+versioned number.json 2
+for file in missing alone quiet odd number; do
+  made "$file" --run Verify --result "$file.json" --no-findings
+done
+ok "a stage that failed before replying, or whose reply names none or one no record can hold" \
+  '[ "$(cd "$STUB_DIR" && jq -s -c "[length, any(has(\"claudeCodeVersion\"))]" missing alone quiet odd number)" = "[5,false]" ]'
+bundled b.json --repo o/r 5 missing alone quiet odd number
+run check b.json
+ok "they pass the shape check" '[ "$RC" = 0 ]'
+
+# checkout_with <plugin.json-text|-> — a git checkout holding a copy of the script, its plugin.json
+# the text given, or none where `-` is.
+checkout_with() {
+  local root="$STUB_DIR/checkout"
+  mkdir -p "$root/stats"
+  cp "$SCRIPT" "$root/stats/pr-record.sh"
+  if [ "$1" != - ]; then mkdir -p "$root/plugin/.claude-plugin"; printf '%s' "$1" > "$root/plugin/.claude-plugin/plugin.json"; fi
+  git -C "$root" init -q
+  git -C "$root" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m init
+}
+
+echo "A gaffer version that cannot be read is left out, with a warning:"
+for manifest in - 'not json' '{"name": "gaffer"}' '{"version": 2}' '{"version": "a | b"}'; do
+  new_case
+  result a.json 10 0.10
+  checkout_with "$manifest"
+  (cd "$STUB_DIR" && bash checkout/stats/pr-record.sh make "${NAMED[@]}" --run Verify --result a.json --no-findings </dev/null >rec 2>err); RC=$?
+  OUTPUT=$(cat "$STUB_DIR/rec" "$STUB_DIR/err")
+  ok "plugin.json '$manifest': the record is made, without it" '[ "$RC" = 0 ] && jq -e "has(\"gaffer\") and (has(\"gafferVersion\") | not)" "$STUB_DIR/rec" >/dev/null'
+  ok "and the output warns, naming the run" 'grep -q "^warning: pr-record .*gaffer version.*Verify" "$STUB_DIR/err"'
+done
 
 echo ""
 echo "RESULT: $pass passed, $fail failed"

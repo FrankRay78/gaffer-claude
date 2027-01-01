@@ -1,6 +1,6 @@
 {
   "name": "gaffer-stats",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Reads the run records gaffer ships to a stats repository: what each run on a pull request cost, how long it took, how it ended and what it found. A companion to gaffer, installed on its own, and of use only once a repository names a stats repository.",
   "author": {
     "name": "Frank Ray",

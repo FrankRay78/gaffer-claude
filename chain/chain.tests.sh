@@ -62,10 +62,11 @@ if [ -f "$STUB_DIR/sleep-$n" ]; then
 fi
 if [ -f "$STUB_DIR/kill-$n" ]; then kill -KILL $$; fi
 # As claude does: with --verbose the reply is the whole session, opening on an init message that names
-# the model the run's own session ran on; without it, or with no model-<n> file to name one, the
-# result alone.
+# the model the run's own session ran on and, with a version-<n> file, the Claude Code version; without
+# it, or with no model-<n> file to name one, the result alone.
 if [ -f "$STUB_DIR/model-$n" ] && [[ " $* " == *" --verbose "* ]]; then
-  jq -c --arg m "$(cat "$STUB_DIR/model-$n")" '[{type: "system", subtype: "init", model: $m}, {type: "assistant"}, .]' "$STUB_DIR/reply-$n.json"
+  jq -c --arg m "$(cat "$STUB_DIR/model-$n")" --arg v "$(cat "$STUB_DIR/version-$n" 2>/dev/null)" \
+    '[{type: "system", subtype: "init", model: $m} + (if $v == "" then {} else {claude_code_version: $v} end), {type: "assistant"}, .]' "$STUB_DIR/reply-$n.json"
 else
   cat "$STUB_DIR/reply-$n.json"
 fi
@@ -1312,6 +1313,39 @@ jq -n --arg r "$(ready)" '[{type:"result",subtype:"success",is_error:false,resul
   {type:"result",subtype:"success",is_error:false,result:$r,session_id:"sess-1"}]' > "$STUB_DIR/reply-1.json"
 chain 270
 ok "of two result messages in a session, the last is the one read" '[ "$RC" = 0 ] && [ "$(calls)" = 4 ]'
+
+# SCENARIO: A chain run's records belong together
+echo "Every record of one chain run carries one identifier, and no other run's:"
+GAFFER_VERSION=$(jq -r .version "$HERE/../plugin/.claude-plugin/plugin.json")
+# one_run — a whole chain run whose sessions report their Claude Code versions.
+one_run() {
+  local n
+  new_case
+  all_counted
+  on_models m m m m
+  for n in 1 2 3 4; do printf '2.1.30%s' "$n" > "$STUB_DIR/version-$n"; done
+  chain 270
+}
+one_run
+first=$(sent "[.records[].chainRunId] | unique")
+ok "the four records of a run carry one version 4 UUID" \
+  '[ "$RC" = 0 ] && jq -e "length == 1 and (.[0] | strings | test(\"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$\"))" <<<"$first" >/dev/null && [ "$(sent "[.records[] | select(has(\"chainRunId\"))] | length")" = 4 ]'
+ok "each names the Claude Code version its own stage ran on" '[ "$(sent "[.records[].claudeCodeVersion]")" = "[\"2.1.301\",\"2.1.302\",\"2.1.303\",\"2.1.304\"]" ]'
+ok "and the gaffer version" '[ "$(sent "[.records[].gafferVersion]")" = "$(jq -n -c --arg v "$GAFFER_VERSION" "[\$v, \$v, \$v, \$v]")" ]'
+one_run
+second=$(sent "[.records[].chainRunId] | unique")
+ok "the next run carries another, on every record" '[ "$(jq length <<<"$second")" = 1 ] && [ "$second" != "[null]" ] && [ "$second" != "$first" ]'
+new_case
+all_ok; all_costs; reply 2 "$(failed 'suite red')"; on_models m; printf '2.1.301' > "$STUB_DIR/version-1"
+chain 270
+ok "a stopped run sends nothing, since no pull request was raised" '[ "$(dispatches)" = 0 ]'
+new_case
+all_ok; all_costs; reply 4 "$(failed 'push refused')"; on_models m m m; printf '2.1.301' > "$STUB_DIR/version-1"
+chain 270
+ok "a run that stops after raise-pr gives its records one identifier too" \
+  '[ "$RC" = 1 ] && [ "$(sent "[(.records | length), ([.records[].chainRunId] | unique | length), all(.records[]; has(\"chainRunId\"))]")" = "[4,1,true]" ]'
+ok "and a stage that reported no version keeps its record, without one" \
+  '[ "$(sent "[.records[] | has(\"claudeCodeVersion\")]")" = "[true,false,false,false]" ]'
 
 echo "Counts a verdict does not give are unknown, and change nothing else:"
 new_case
