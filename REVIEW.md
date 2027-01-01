@@ -38,7 +38,7 @@ This repository's additions to the gaffer plugin's default review criteria. Each
 
 ## Change map
 
-- **Top-level directories** — [`docs/contributing.md`](docs/contributing.md) → *Layout*: `.claude-plugin/`, `plugin/`, `chain/`, `plugin-tests/`, `stats/`, `docs/`, `.github/`.
+- **Top-level directories** — [`docs/contributing.md`](docs/contributing.md) → *Layout*: `.claude-plugin/`, `plugin/`, `chain/`, `plugin-tests/`, `stats/`, `evals/`, `docs/`, `.github/`.
 
 ## Tests
 

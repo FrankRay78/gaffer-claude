@@ -1,6 +1,9 @@
 # Scratch files the commands write when run inside this repository.
 .claude/scratch/
 
+# The details of security problems the eval's results withhold.
+evals/.withheld/
+
 # Editor swap files.
 *.swp
 *.swo

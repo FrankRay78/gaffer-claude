@@ -145,7 +145,7 @@ Optionally, to offer it to everyone who clones a repository, commit this to the 
 - [`docs/unattended.md`](docs/unattended.md) — running commands with nobody watching: what each touches, permissions, and the CI pattern.
 - [`docs/troubleshooting.md`](docs/troubleshooting.md) — the common failures.
 - [`docs/contributing.md`](docs/contributing.md) — how the plugin itself is changed.
-- [`docs/review-trial.md`](docs/review-trial.md) — measuring a change to review-pr against `main` on a consuming repository's merged pull request.
+- [`docs/evals.md`](docs/evals.md) — the eval of the two late reviews: how often each model and effort finds each problem, and what it costs. Its results are in [the eval report](evals/REPORT.md).
 
 ## Layout
 
