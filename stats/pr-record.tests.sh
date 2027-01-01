@@ -1065,6 +1065,21 @@ refused "a chain run that is not a version 4 UUID given to make" make --run Buil
 refused "an empty chain run" make --run Build --result s.json --no-findings --chain-run-id ''
 refused "--chain-run-id with no value" make --run Build --result s.json --no-findings --chain-run-id
 
+echo "make and check accept the same versions, up to 64 characters:"
+new_case
+longest="2.2.0-beta_1+$(printf 'a%.0s' {1..51})"
+versioned longest.json "\"$longest\""
+versioned over.json "\"${longest}a\""
+made longest --run Build --result longest.json --no-findings
+made over --run Verify --result over.json --no-findings
+ok "one of 64 characters is recorded, and one of 65 left out" \
+  '[ "$(jq -r .claudeCodeVersion "$STUB_DIR/longest")" = "$longest" ] && [ "$(jq -c "has(\"claudeCodeVersion\")" "$STUB_DIR/over")" = false ]'
+bundled b.json --repo o/r 5 longest
+run check b.json
+ok "the recorded one passes the shape check" '[ "$RC" = 0 ]'
+good="$(cat "$STUB_DIR/b.json")"
+refuses "a Claude Code version of 65 characters" ".records[0].claudeCodeVersion = \"${longest}a\""
+
 echo "A new id is a version 4 UUID:"
 new_case
 run new-id; first=$OUTPUT

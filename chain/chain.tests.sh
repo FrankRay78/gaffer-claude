@@ -63,7 +63,7 @@ fi
 if [ -f "$STUB_DIR/kill-$n" ]; then kill -KILL $$; fi
 # As claude does: with --verbose the reply is the whole session, opening on an init message that names
 # the model the run's own session ran on and, with a version-<n> file, the Claude Code version; without
-# it, or with no model-<n> file to name one, the result alone.
+# --verbose, or with no model-<n> file to name one, the result alone.
 if [ -f "$STUB_DIR/model-$n" ] && [[ " $* " == *" --verbose "* ]]; then
   jq -c --arg m "$(cat "$STUB_DIR/model-$n")" --arg v "$(cat "$STUB_DIR/version-$n" 2>/dev/null)" \
     '[{type: "system", subtype: "init", model: $m} + (if $v == "" then {} else {claude_code_version: $v} end), {type: "assistant"}, .]' "$STUB_DIR/reply-$n.json"

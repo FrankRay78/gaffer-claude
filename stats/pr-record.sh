@@ -17,8 +17,8 @@
 # changed); a run's record has the model the run's own session ran on, as the opening init message
 # of its reply names it, or `--model` where the reply holds none, and the effort as `--effort` gives
 # it, neither ever null, the commit of the gaffer checkout this script is in, the gaffer plugin's
-# version there and the Claude Code version that init message names, each left out where it cannot be
-# read, the chain run's identifier where `--chain-run-id` gives one, whether the run
+# version there and the Claude Code version that init message names, either version left out where it
+# cannot be read, the chain run's identifier where `--chain-run-id` gives one, whether the run
 # succeeded or failed and, on a failure, a reason where the stage gave one, the duration, API
 # duration and turns the result message gave, and, for a review round, whether it ran with notes;
 # with --review-from-report a
