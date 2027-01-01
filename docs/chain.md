@@ -121,17 +121,33 @@ A workflow ships through the plugin's reusable [`ship-record.yml`](../.github/wo
 
 ### Setting up a stats repository
 
-A stats repository keeps the records one or more source repositories ship, and the extracts built from them. Nothing in it is written by hand but a correction to a record.
+A stats repository keeps the records one or more source repositories ship, and the extracts built from them. Nothing in it is written by hand but a correction to a record and, where its owner wants one, the list of sources it accepts (*Which sources it accepts*, below).
 
 1. **Create the repository**, private or public, with a `main` branch.
 2. **Copy the two workflows** from [`stats/templates/`](../stats/templates/) into its `.github/workflows/`, unchanged: `gaffer-record.yml`, which a source repository dispatches with the inputs `pr` and `record`, and `gaffer-rebuild.yml`, run by hand. Each loads gaffer from its `main` and runs [`stats/stats.sh`](../stats/stats.sh). They share one concurrency group that queues every run (`queue: max`), so commits land one at a time.
 3. **Create a GitHub App** with the repository permission Actions: read and write, and install it on the stats repository alone. In each source repository, add its ID as the secret `GAFFER_STATS_APP_ID` and a private key as `GAFFER_STATS_APP_KEY`, and pass both only to the shipping job (*Shipping to a stats repository*).
 4. **Name it** in each source repository's `.gaffer/chain.json` on `main`, as `stats.repo` (*The settings file*), with `stats.lines` if Markdown is not the only documentation or there are tests to count apart.
 
+**Which sources it accepts.** A stats repository with no `sources.txt` at its top stores the records of any repository that sends them. With one, it stores a delivery only where the repository its bundle names matches an entry. The owner edits the file by hand and commits it to `main`. It is plain text, one entry per line; blank lines are ignored, and there is no comment syntax:
+
+```text
+octocat/app
+octocat/eval-*
+```
+
+- An entry is an owner, one `/` and a name, written in the characters a record's repository name may use (letters, digits and `-`, and in the name `.` and `_` too), plus `*`.
+- An exact `<owner>/<name>` matches that repository. In a pattern, `*` stands for any characters, or none, within the owner or the name, and never across the `/`: `*/*` matches every repository, and a bare `*` is not a valid entry.
+- Capitals count, in names and in patterns: spell an entry as GitHub spells the repository. A renamed or transferred source repository needs its entry changed too.
+- The file must be named `sources.txt` exactly. Saved under any other name it is no list, and everything is accepted.
+
+**What a refusal looks like.** The delivery's `gaffer-record.yml` run fails, nothing is stored and `out/` is unchanged. Its log reads `stats: <owner>/<name> is not on the list in sources.txt; nothing was stored.` A list that is present but empty, cannot be read or holds an entry that is not valid refuses every delivery, and the log says which. The sender is not told: its own run still succeeds. Once the list is corrected, re-run the failed run, which reads the list as `main` then holds it, and its records are stored. Records already stored stay and are still built from, whatever the list says, and `gaffer-rebuild.yml` does not read it.
+
+**The list guards against mistakes only**, such as a copied repository whose settings still name this one. A record states its own source, so anyone who can dispatch the workflow can name a listed repository.
+
 What it holds:
 
-- `records/<owner>/<repo>/<pr>/<at>-<run>-<id8>.json` — one schema 2 record per file, `<at>` the record's time with its colons made dashes, `<run>` its run in lower case with spaces made dashes (`raise-pr`, `review-2`), `<id8>` the first 8 characters of its `id`. `gaffer-record.yml` checks a bundle, refuses one whose `pr` is not its input's, and writes each record whose file does not exist yet and whose `id` the pull request's folder does not already hold: a record delivered twice is stored once. A pull request's records join an existing folder whose name differs only in case, which keeps its spelling; where several match, one already holding the pull request wins, then one spelled exactly as sent. Folders already split stay as they are, and a record any of them holds is not written again.
-- `out/`, regenerated whole by every run of either workflow, in the same job that stored the records. Every extract lists its rows in one order: by repository, then by pull request number from lowest to highest, then, within a pull request, by the time its records were made, oldest first.
+- `records/<owner>/<repo>/<pr>/<at>-<run>-<id8>.json` — one schema 2 record per file, `<at>` the record's time with its colons made dashes, `<run>` its run in lower case with spaces made dashes (`raise-pr`, `review-2`), `<id8>` the first 8 characters of its `id`. `gaffer-record.yml` checks a bundle, refuses one whose `pr` is not its input's or whose repository is not accepted (*Which sources it accepts*, above), and writes each record whose file does not exist yet and whose `id` the pull request's folder does not already hold: a record delivered twice is stored once. A pull request's records join an existing folder whose name differs only in case, which keeps its spelling; where several match, one already holding the pull request wins, then one spelled exactly as sent. Folders already split stay as they are, and a record any of them holds is not written again.
+- `out/`, regenerated whole by every run of either workflow that is not refused, in the same job that stored the records. Every extract lists its rows in one order: by repository, then by pull request number from lowest to highest, then, within a pull request, by the time its records were made, oldest first.
   - `costs.csv` — one row per pull request with a `Closed` record.
   - `findings-counts.csv` — the same rows, with each reviewing stage's findings counts. Both files start with the `Repo` and `PR` columns, so they join on them; *The columns of the extracts*, below, describes every column.
   - `findings.csv` — one row per finding any record lists, see *The findings extract*, below.
