@@ -34,6 +34,10 @@ printf 'BASE RULES\n' > "$ORIGIN/REVIEW.md"
 printf '{"base": true}\n' > "$ORIGIN/.claude/settings.json"
 printf '{"local": true}\n' > "$ORIGIN/.claude/settings.local.json"
 printf 'BASE RULE\n' > "$ORIGIN/.claude/rule.md"
+mkdir -p "$ORIGIN/.claude/skills/x" "$ORIGIN/.claude/commands" "$ORIGIN/sub/.claude/skills/y" "$ORIGIN/tools/commands"
+for f in .claude/skills/x/SKILL.md .claude/commands/x.md sub/.claude/skills/y/SKILL.md tools/commands/kept.md; do
+  printf 'runs things\n' > "$ORIGIN/$f"
+done
 printf 'BASE CLAUDE\n' > "$ORIGIN/CLAUDE.md"
 git -C "$ORIGIN" add -A && git -C "$ORIGIN" add -f .claude && git -C "$ORIGIN" commit -qm 'Start'
 BASE=$(git -C "$ORIGIN" rev-parse HEAD)
@@ -68,7 +72,8 @@ GAFFER_COMMIT=$(git -C "$GAFFER" rev-parse HEAD)
 # --- the stub claude ------------------------------------------------------------------------------
 # A review call (no --tools) records what it was given and could reach, under the call's number, and
 # replies as claude does with stream-json. Files in $STUB_DIR named for a call number change that
-# call's reply: text-<n> (the report), usage-<n> (modelUsage), rc-<n> (exit code), error-<n>.
+# call's reply: text-<n> (the report), usage-<n> (modelUsage), rc-<n> (exit code), error-<n>,
+# sleep-<n> (a late reply), init-<n> (the session's model), loaded-<n> (the plugin's path).
 # A matching call (--tools "") answers each new finding with the known problem of the same
 # description, or a new one named for the description.
 mkdir -p "$SB/bin"
@@ -116,6 +121,7 @@ printf '%s\n' "${GH_CONFIG_DIR-unset}" > "$d/gh-config"
 cat CONVENTIONS.md > "$d/conventions" 2>/dev/null
 [ -e .git/FETCH_HEAD ] && echo yes > "$d/fetch-head"
 ls .claude > "$d/harness" 2>/dev/null
+find . -path ./.git -prune -o -type f -print > "$d/files"
 git status --porcelain > "$d/status"
 if git fetch origin >/dev/null 2>&1; then echo fetched > "$d/fetch"; else echo refused > "$d/fetch"; fi
 gh pr view 1 --repo acme/widget --json headRefOid,title,state > "$d/pr" 2>&1
@@ -222,13 +228,14 @@ ok "the pre-review's review is the dry run with notes" 'grep -qx "/gaffer:review
 ok "on the setting's model and effort" 'grep -q -- "--model|claude-sonnet-5-5|" "$STUB_DIR/log" && grep -q -- "--effort|high|" "$STUB_DIR/log"'
 ok "loading the repository's instructions, none of the maintainer's settings and no MCP server" 'grep -qF -- "--setting-sources|project|" "$STUB_DIR/log" && grep -qF -- "--strict-mcp-config" "$STUB_DIR/log"'
 ok "with the repository's own settings gone, so none of its hooks, permissions or plugins apply" '! grep -q settings "$S/harness" && [ ! -s "$S/status" ]'
+ok "nor any skill or command of its, at any depth" '! grep -qE "\.claude/(skills|commands)/" "$S/files" && grep -qx ./tools/commands/kept.md "$S/files"'
 ok "a clone at the tested commit, on the pull request's branch, with its base" '[ "$(cat "$S/head")" = "$TESTED" ] && [ "$(cat "$S/branch")" = feature/1-widget ] && [ "$(cat "$S/base")" = "$BASE" ]'
 ok "which holds no later history, and cannot fetch any" '! grep -q "LATER FIX" "$S/log" && [ "$(cat "$S/fetch")" = refused ] && [ ! -e "$S/fetch-head" ]'
 ok "gh answers from the saved copy, as the pull request stood" '[ "$(jq -r .headRefOid "$S/pr")" = "$TESTED" ] && [ "$(jq -r .title "$S/pr")" = "Add a second line" ] && [ "$(jq -r .state "$S/pr")" = OPEN ]'
 ok "no GitHub token of the maintainer's is passed on" '[ "$(cat "$S/token")" != unset ] && [ -n "$(cat "$S/token")" ] && ! grep -q the-maintainers "$S/tokens"'
 ok "nor their gh sign-in" '[ "$(cat "$S/gh-config")" != unset ] && ! grep -q the-maintainers "$S/gh-config"'
 ok "gh gives the diff and the issues the pull request names" 'grep -qx "+echo two" "$S/diff" && [ "$(jq -r ".title + \"/\" + .body" "$S/issue")" = "Wanted/A second line" ]'
-ok "and may use only what reads, under the default permission mode" '[[ $(head -n 1 "$STUB_DIR/log") == *"--permission-mode|default|--allowedTools|Bash(gh:*)|Bash(git:*)|Read|Grep|Glob|Agent|Skill|" ]]'
+ok "and may use only what reads, under the default permission mode" '[[ $(head -n 1 "$STUB_DIR/log") == *"--permission-mode|default|--allowedTools|Bash(gh:*)|Bash(git diff:*)|Bash(git log:*)|Bash(git show:*)|Bash(git rev-parse:*)|Bash(git remote get-url:*)|Read|Grep|Glob|Agent|Skill|--disallowedTools|Bash(git *--output*)|" ]]'
 ok "the plugin is a copy of the checkout's committed one, away from the recorded results" 'grep -qx review-pr.md "$S/plugin-commands" && ! grep -q "^$GAFFER\|^$DATA" "$S/plugin"'
 ok "the pre-review's review reads the branch's rules" '[ "$(cat "$S/review")" = "HEAD RULES" ] && [ "$(cat "$S/conventions")" = "HEAD CONVENTIONS" ]'
 ok "and its instructions and harness" '[ "$(cat "$S/claude-md")" = "HEAD CLAUDE" ] && [ "$(cat "$S/rule")" = "HEAD RULE" ]'
@@ -267,6 +274,7 @@ ok "is reported to the maintainer, and the command fails" '[ $RC != 0 ] && [ "$(
 ok "a run that loaded another gaffer is one" 'grep -q "did not load the gaffer plugin" <<<"$OUT"'
 ok "and so is a run past its time limit" 'grep -q "passed its time limit" <<<"$OUT"'
 ok "adds no result, so it never counts as a run that found nothing" '[ "$(results)" = 1 ]'
+ok "and its paid reply is kept" 'grep -q "its reply is kept in" <<<"$OUT" && grep -qF "I could not finish." "$DATA"/.failed/*/reply.jsonl'
 ok "while a readable report of no findings is a result, and the other runs are still made" '[ "$(calls)" = 9 ] && jq -e ".findings == []" "$(first_result)" >/dev/null'
 
 echo "A model neither the setting nor the review calls for:"
@@ -330,8 +338,25 @@ printf '\n' >> "$DATA/cases/one/planted.patch"
 run --case one --setting $PRE
 ok "a test pull request changed after results were recorded is refused" '[ $RC != 0 ] && [ "$(calls)" = 1 ] && grep -qi "new test pull request" <<<"$OUT"'
 
+echo "A test pull request that cannot be set up:"
+# unready <name> <jq edit of case one> <reason> — no review is made and no result added.
+unready() {
+  local why=$3
+  fresh "$1"
+  jq "$2" "$DATA/cases/one/case.json" > "$SB/case.json" && cp "$SB/case.json" "$DATA/cases/one/case.json"
+  [ ! -f "$SB/patch" ] || cp "$SB/patch" "$DATA/cases/one/planted.patch"
+  run --case one --setting $PRE
+  ok "$1 is refused, with no review made" '[ $RC != 0 ] && [ "$(calls)" = 0 ] && [ "$(results)" = 0 ] && grep -qF "$why" <<<"$OUT"'
+}
+unready "a planted bug with no patch" '.planted = [{id: "rm", description: "x"}]' "has no planted.patch"
+unready "a commit that cannot be fetched" '.commit = ("d" * 40)' "could not be fetched"
+unready "a base that is not an ancestor" ".base = \"$LINKED\"" "not an ancestor"
+printf -- '--- a/app.sh\n+++ b/app.sh\n@@ -1 +1,2 @@\n no such line\n+bug\n' > "$SB/patch"
+unready "a patch that does not apply" '.planted = [{id: "rm", description: "x"}]' "does not apply"
+rm "$SB/patch"
+
 echo "What the plugins install:"
-ok "nothing under evals/ is in a folder the marketplace installs" '[ -z "$(jq -r ".plugins[].source | strings" "$HERE/../.claude-plugin/marketplace.json" | grep -E "^(\./?$|(\./)?evals)")" ]'
+ok "nothing under evals/ is in a folder the marketplace installs" 'sources=$(jq -r ".plugins[].source | strings" "$HERE/../.claude-plugin/marketplace.json") && [ -n "$sources" ] && ! grep -qE "^(\./?$|(\./)?evals)" <<<"$sources"'
 
 echo
 echo "$PASS passed, $FAIL failed"

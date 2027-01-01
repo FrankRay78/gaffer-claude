@@ -12,7 +12,7 @@
 #
 # WHAT A RUN SEES. A fresh clone holding the tested commit (any planted patch folded into it) and
 # its ancestors and no way to fetch more, gh-stub.sh as its gh, the repository's CLAUDE.md but not
-# its settings files, none of your Claude settings, hooks, installed plugins or MCP servers, and no
+# its settings files, skills or commands, none of your Claude settings, hooks, installed plugins or MCP servers, and no
 # GitHub token of yours. The review itself is a --dry-run, so it posts nothing.
 #
 # WHAT IT COSTS. Every run is a paid review. Runs are made one at a time, the settings interleaved,
@@ -172,14 +172,19 @@ prepare() {
     done
   fi
 
-  # Loading the repository's CLAUDE.md, as the live reviews do, loads its settings files too: they
-  # are removed, so no hook, permission, variable or plugin of theirs applies. A .claude that is a
-  # link goes whole, so nothing is removed through it.
-  [ ! -L "$clone/.claude" ] || rm -f "$clone/.claude"
-  for file in .claude/settings.json .claude/settings.local.json; do
-    ! in_clone ls-files --error-unmatch "$file" >/dev/null 2>&1 || in_clone update-index --skip-worktree "$file"
-    rm -f "$clone/$file"
-  done
+  # Loading the repository's CLAUDE.md, as the live reviews do, loads its settings files, skills and
+  # commands too, and any of them can carry hooks or grant tools: they are removed. A .claude that is
+  # a link goes whole, so nothing is removed or loaded through it.
+  while IFS= read -r -d '' file; do
+    in_clone update-index --skip-worktree "$file"
+  done < <(in_clone ls-files -z -- .claude/settings.json .claude/settings.local.json \
+    ':(glob)**/.claude/skills' ':(glob)**/.claude/skills/**' ':(glob)**/.claude/commands' ':(glob)**/.claude/commands/**')
+  (
+    cd "$clone" || exit 1
+    find . -path ./.git -prune -o -name .claude -type l -exec rm -f {} + \
+      && rm -f .claude/settings.json .claude/settings.local.json \
+      && find . -path ./.git -prune -o \( -path '*/.claude/skills' -o -path '*/.claude/commands' \) -prune -exec rm -rf {} +
+  ) || { REASON="the repository's settings, skills and commands could not be removed"; return 1; }
 }
 
 # READ_REPLY — from a run's stream-json messages, what a result holds of them, or {error: why}.
@@ -246,7 +251,8 @@ one_run() {
       timeout --kill-after=60 "$LIMIT" claude -p "$prompt" --plugin-dir "$batch/plugin" --add-dir "$batch/plugin" \
         --model "$S_MODEL" --effort "$S_EFFORT" --output-format stream-json --verbose \
         --setting-sources project --strict-mcp-config --permission-mode default \
-        --allowedTools "Bash(gh:*)" "Bash(git:*)" Read Grep Glob Agent Skill
+        --allowedTools "Bash(gh:*)" "Bash(git diff:*)" "Bash(git log:*)" "Bash(git show:*)" "Bash(git rev-parse:*)" \
+          "Bash(git remote get-url:*)" Read Grep Glob Agent Skill --disallowedTools "Bash(git *--output*)"
   ) </dev/null >"$work/reply.jsonl" 2>"$work/stderr" &
   child=$!
   wait "$child"

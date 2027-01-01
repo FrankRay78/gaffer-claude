@@ -50,6 +50,8 @@ case "$1 $2" in
       esac
     done ;;
 esac
+# An HTTP error: gh prints the reply's body and fails.
+[ -n "$file" ] && [ -f "$GH_DIR/$file.err" ] && { cat "$GH_DIR/$file.err"; exit 1; }
 [ -n "$file" ] && [ -f "$GH_DIR/$file" ] || { echo "stub gh: no answer for: $*" >&2; exit 1; }
 jq -r "$filter" "$GH_DIR/$file"
 STUB
@@ -105,6 +107,24 @@ ok "a named commit, base and time are used" '[ "$(jq -r "[.commit, .base] | join
 echo '[]' > "$SB/gh/reviews.json"
 add https://github.com/acme/widget/pull/5 --id unreviewed
 ok "with no review posted, the pull request's head, and a warning to check the body" '[ "$(jq -r .commit "$SB/data/cases/unreviewed/case.json")" = "$LAST" ] && grep -qi "check" <<<"$OUT"'
+cp "$SB/gh/pr.json" "$SB/merged.json"
+jq '.body = ""' "$SB/merged.json" > "$SB/gh/pr.json"
+cp "$SB/gh/pr-edits.json" "$SB/edits.json"
+jq -n '{data: {repository: {pullRequest: {userContentEdits: {nodes: []}}}}}' > "$SB/gh/pr-edits.json"
+add https://github.com/acme/widget/pull/5 --id nobody-now
+ok "an empty description is saved as one" '[ $RC = 0 ] && [ "$(jq -r .body "$SB/data/cases/nobody-now/case.json")" = "" ]'
+cp "$SB/merged.json" "$SB/gh/pr.json"
+jq -n '{data: {repository: {pullRequest: {userContentEdits: {nodes: [{editedAt: "2026-01-01T00:00:00Z", diff: null}]}}}}}' > "$SB/gh/pr-edits.json"
+add https://github.com/acme/widget/pull/5 --id deleted --as-of 2026-01-02T00:00:00Z
+ok "a description deleted from its edit history stops the save" '[ $RC != 0 ] && [ ! -e "$SB/data/cases/deleted" ]'
+cp "$SB/edits.json" "$SB/gh/pr-edits.json"
+echo '{"status": "404", "message": "Not Found"}' > "$SB/gh/issue-7.json.err"
+add https://github.com/acme/widget/pull/5 --id gone --as-of 2026-01-02T00:00:00Z
+ok "an issue there is not is noted and left out" '[ $RC = 0 ] && grep -qF "acme/widget#7" <<<"$OUT" && [ "$(jq -c .issues "$SB/data/cases/gone/case.json")" = "[]" ]'
+echo '{"status": "502", "message": "Bad Gateway"}' > "$SB/gh/issue-7.json.err"
+add https://github.com/acme/widget/pull/5 --id broken --as-of 2026-01-02T00:00:00Z
+ok "an issue that cannot be read for another reason stops the save" '[ $RC != 0 ] && [ ! -e "$SB/data/cases/broken" ]'
+rm "$SB/gh/issue-7.json.err"
 add https://github.com/acme/widget/pull/5 --id "Bad Name"
 ok "a name that is not lower case letters, digits and hyphens is refused" '[ $RC != 0 ] && [ ! -e "$SB/data/cases/Bad Name" ]'
 jq -n --arg f "$LAST" '{merge_base_commit: {sha: $f}}' > "$SB/gh/compare.json"

@@ -76,7 +76,7 @@ body_then() {
   jq -r --arg at "$as_of" --rawfile now <(printf '%s' "$4") '
     (sort_by(.editedAt) | (map(select(.editedAt <= $at)) | last) // first)
     | if . == null then $now else .diff // error("the description as it stood was deleted from its edit history") end
-    | split("<!-- pr-cost-footer")[0] | sub("\\s+$"; "")' <<<"$edits"
+    | (split("<!-- pr-cost-footer")[0] // "") | sub("\\s+$"; "")' <<<"$edits"
 }
 
 body=$(body_then pullRequest "$repo" "$number" "$(jq -r '.body // ""' <<<"$pr")") || exit 1

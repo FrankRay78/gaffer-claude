@@ -22,7 +22,7 @@ It reads GitHub, changes nothing there, and writes `evals/cases/<name>/case.json
 - the base: where its branch left the base branch;
 - what `gh` answers with during a run: the title, the description, the author, the branch names, and the title, description and labels of each issue the description names.
 
-`--commit` and `--base` name another commit or base; give `--base` for a pull request merged by rebase. Authors rewrite descriptions as a pull request changes, so each is saved as it stood at the first review, or at `--as-of <time>`. **Read the file before committing it**: a description written after the reviews can hold the answers.
+`--commit` and `--base` name another commit or base; give `--base` for a pull request merged by rebase. Authors rewrite descriptions as a pull request changes, so each is saved as it stood at `--as-of <time>`, else at the first review posted on that commit, else as it is today. **Read the file before committing it**: a description written after the reviews can hold the answers.
 
 A run's clone is fetched from the repository by commit, so the test pull request works for as long as GitHub serves that commit.
 
@@ -67,9 +67,9 @@ bash evals/run.sh --case <name> --case <other> \
 
 Every test pull request is run with every setting, `--runs` times, one run at a time. A new model needs only its own runs: name it alone, and the report compares it with what is already recorded.
 
-**What a run sees.** A fresh clone holding the tested commit and nothing later, with no way to fetch more; a stand-in `gh` that answers only from the saved copy, before any review or comment; and the review run with `--dry-run`, so it posts nothing. The repository's `CLAUDE.md` is loaded, and its `.claude/settings.json` is removed, so its hooks and permissions do not apply. None of your Claude settings, hooks, installed plugins or MCP servers is loaded, and no GitHub token of yours is passed on. As each live review does, a `pre-review` run reads the branch's `REVIEW.md`, `CONVENTIONS.md`, `CLAUDE.md` and `.claude/`, and a `pr-review` run reads the base's.
+**What a run sees.** A fresh clone holding the tested commit and nothing later, with no way to fetch more; a stand-in `gh` that answers only from the saved copy, before any review or comment; and the review run with `--dry-run`, so it posts nothing. The repository's `CLAUDE.md` is loaded, and its `.claude/` settings files, skills and commands are removed, so no hook or permission of theirs applies. Of `git`, the run may use only commands that read. None of your Claude settings, hooks, installed plugins or MCP servers is loaded, and no GitHub token of yours is passed on. As each live review does, a `pre-review` run reads the branch's `REVIEW.md`, `CONVENTIONS.md`, `CLAUDE.md` and what is left of `.claude/`, and a `pr-review` run reads the base's.
 
-**A run that fails**, or whose report ends on no readable findings, is printed as `FAILED` with the reason and adds no result, so it is never counted as a run that found nothing. The other runs carry on. Run the command again for the ones missing.
+**A run that fails**, or whose report ends on no readable findings, is printed as `FAILED` with the reason and adds no result, so it is never counted as a run that found nothing. The other runs carry on. To make up a missing run, name only its test pull request and setting: repeating the whole command makes, and charges for, every run again.
 
 **A run partly on another model**, one that neither the setting nor the review itself calls for, is recorded and named, and left out of that setting's rates and average cost.
 
@@ -91,7 +91,7 @@ bash evals/results.sh mark <name> p3 real            # or false, or none to remo
 
 The results and the report are public in this repository, so publishing is committing them.
 
-1. Read each new result. `run.sh` points out the security findings.
+1. Read each new result. `run.sh` points out only the findings of the security pass, and another pass can report a security problem too.
 2. Withhold the details of any unfixed security problem (below).
 3. Correct any wrong match.
 4. Commit `evals/cases/`, `evals/results/`, `evals/matches/` and `evals/REPORT.md`, and raise a pull request.

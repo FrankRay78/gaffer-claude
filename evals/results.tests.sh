@@ -25,6 +25,7 @@ cat > "$SB/bin/claude" <<'STUB'
 echo x >> "$STUB_DIR/calls"
 n=$(grep -c '' "$STUB_DIR/calls")
 cat > "$STUB_DIR/prompt-$n"
+[ ! -f "$STUB_DIR/during-$n" ] || bash "$STUB_DIR/during-$n"
 [ -f "$STUB_DIR/answer-$n" ] || exit 1
 jq -cn --rawfile a "$STUB_DIR/answer-$n" '{type: "result", subtype: "success", is_error: false, result: $a}'
 STUB
@@ -121,19 +122,19 @@ answer 2 "$SAME"
 res match
 res withhold one p1
 published() { cat "$DATA/results/one/"*.json "$DATA/matches/one.json" "$DATA/REPORT.md"; }
-ok "its details leave every result, the matches and the report" '[ $RC = 0 ] && ! published | grep -qE "token is printed|secret reaches the log|a\.sh"'
+ok "its details leave every result, the matches and the report" '[ $RC = 0 ] && out=$(published) && ! grep -qE "token is printed|secret reaches the log|a\.sh" <<<"$out"'
 ok "and the results still count, with their severity and verdict" '[ "$(jq -r ".findings[0] | [.severity, .verdict, .withheld] | join(\" \")" "$DATA/results/one/aaaaaaaa.json")" = "major confirmed true" ] && [ "$(problem "$A#0")" = p1 ]'
 ok "the other findings are untouched" '[ "$(jq -r ".findings[1].summary" "$DATA/results/one/bbbbbbbb.json")" = "no test" ]'
 result cccccccc 2026-01-03T00:00:00Z '[{"severity": "major", "kind": "security", "file": "a.sh", "line": 3, "summary": "credential is echoed", "verdict": "confirmed"}]'
 answer 3 '{"matches": [{"finding": "cccccccc-0000-4000-8000-000000000000#0", "problem": "p1"}]}'
 res match
 ok "a later run's finding of it is matched against the details kept aside" 'grep -q "token is printed" "$STUB_DIR/prompt-3"'
-ok "and is withheld as it is matched" '! published | grep -qE "credential is echoed"'
+ok "and is withheld as it is matched" 'out=$(published) && ! grep -qE "credential is echoed" <<<"$out"'
 
 res withhold one p1
 ok "withholding again keeps the originals aside" 'grep -q "token is printed" "$DATA/.withheld/one.json" && grep -q "secret reaches the log" "$DATA/.withheld/one.json"'
 res move one "bbbbbbbb#1" p1
-ok "a finding moved into a withheld problem is withheld" '[ $RC = 0 ] && ! published | grep -q "no test"'
+ok "a finding moved into a withheld problem is withheld" '[ $RC = 0 ] && out=$(published) && ! grep -q "no test" <<<"$out"'
 
 # held — matched findings, ready to withhold.
 held() {
@@ -154,6 +155,32 @@ held unwritable
 mkdir -p "$DATA/results/one/aaaaaaaa.json.tmp"
 res withhold one p1
 ok "a result that cannot be rewritten is not called withheld" '[ $RC != 0 ] && ! grep -q "are withheld" <<<"$OUT"'
+rmdir "$DATA/results/one/aaaaaaaa.json.tmp"
+res match
+ok "and the next match finishes withholding it" '[ $RC = 0 ] && out=$(published) && ! grep -qE "token is printed|secret reaches the log" <<<"$out"'
+
+held by-finding
+res withhold one "bbbbbbbb#0"
+ok "naming a finding withholds its problem, and no other" '[ $RC = 0 ] && out=$(published) && ! grep -qE "token is printed|secret reaches the log" <<<"$out" && grep -q "no test" <<<"$out"'
+
+fresh during
+answer 1 '{"matches": [{"finding": "'$A'#0", "problem": "new-a"}]}'
+answer 2 "$SAME"
+printf 'bash %q withhold one p1 >/dev/null 2>&1\n' "$RESULTS" > "$STUB_DIR/during-2"
+res match
+ok "what the maintainer withholds while a model is matching stays withheld" '[ $RC = 0 ] && [ "$(jq -c .withheld "$DATA/matches/one.json")" = "[\"p1\"]" ] && out=$(published) && ! grep -qE "token is printed|secret reaches the log" <<<"$out"'
+
+held committed
+git init -q "$DATA" && git -C "$DATA" add results
+res withhold one p1
+ok "withholding what git already holds warns that it stays published" 'grep -q "already committed" <<<"$OUT"'
+held elsewhere
+res withhold one p1
+rm -rf "$DATA/.withheld"
+result cccccccc 2026-01-03T00:00:00Z '[{"severity": "major", "kind": "security", "file": "a.sh", "line": 3, "summary": "credential is echoed", "verdict": "confirmed"}]'
+answer 3 '{"matches": [{"finding": "cccccccc-0000-4000-8000-000000000000#0", "problem": "p1"}]}'
+res match
+ok "matching without the details kept aside warns to check by hand" 'grep -q "not on this machine" <<<"$OUT"'
 
 echo "Reading the model's answer:"
 fresh extra

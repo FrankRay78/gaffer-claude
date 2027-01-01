@@ -146,7 +146,7 @@ report
 ok "no finding can add a link, a column or markup" '! grep -qF "](gone.md)" <<<"$DOC" && ! grep -qF "<img" <<<"$DOC" && [ "$(cell "$FOUND" p1 "$PRE")" = 1/1 ]'
 ONCE=$DOC
 report
-ok "rebuilding it changes nothing" '[ "$DOC" = "$ONCE" ]'
+ok "rebuilding it changes nothing" '[ $RC = 0 ] && [ "$DOC" = "$ONCE" ]'
 jq '.matches = {}' "$DATA/matches/one.json" > "$SB/m.json" && cp "$SB/m.json" "$DATA/matches/one.json"
 report
 ok "a finding not yet matched stops the build rather than being left out" '[ $RC != 0 ] && grep -q "match" <<<"$OUT" && [ "$DOC" = "$ONCE" ]'
@@ -175,6 +175,24 @@ result pre-review claude-sonnet-5-5 "" '.costUsd = 9 | .strayModels = ["claude-o
 report
 top() { awk '$0 == "## Cost per run" { on = 1; next } /^## / { on = 0 } on' <<<"$DOC"; }
 ok "is its counted runs' average, over every test pull request" 'top | grep -qF "| $PRE | 1 | one | \$2.00 | 1.0 min |"'
+
+echo "Two test pull requests:"
+fresh two-cases
+result pre-review claude-sonnet-5-5 "p1:major:confirmed" '.costUsd = 1'
+result pre-review claude-sonnet-5-5 "" '.costUsd = 2'
+mkdir -p "$DATA/cases/two" "$DATA/results/two"
+cp "$DATA/cases/one/case.json" "$DATA/cases/two/case.json"
+jq '.case = "two" | .id = "00000009-0000-4000-8000-000000000000" | .costUsd = 9 | .findings = []' "$DATA/results/one/2.json" > "$DATA/results/two/9.json"
+report
+ok "each has a section of its own" '[ $RC = 0 ] && grep -q "^## one:" <<<"$DOC" && grep -q "^## two:" <<<"$DOC"'
+ok "and a setting's cost is the average of its runs on both" 'top | grep -qF "| $PRE | 3 | one, two | \$4.00 | 1.0 min |"'
+
+echo "A withheld problem:"
+fresh withheld
+result pre-review claude-sonnet-5-5 "p1:major:confirmed"
+jq '.withheld = ["p1"]' "$DATA/matches/one.json" > "$SB/m.json" && cp "$SB/m.json" "$DATA/matches/one.json"
+report
+ok "shows no details, even ones a result still holds, and still counts" '[ $RC = 0 ] && grep -q "details withheld" <<<"$DOC" && ! grep -qE "summary of p1|app\.sh" <<<"$DOC" && [ "$(cell "$FOUND" p1 "$PRE")" = 1/1 ]'
 
 echo "A setting with no counted run:"
 fresh uncounted

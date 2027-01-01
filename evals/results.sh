@@ -115,7 +115,8 @@ match_in() {
   read_matches "$c" > "$w/matches" && read_aside "$c" > "$w/aside" && case_results "$c" > "$w/results" || return 1
   jq -c --slurpfile m "$w/matches" --slurpfile a "$w/aside" '. as $r | [.findings | to_entries[] | "\($r.id)#\(.key)" as $k
     | select($m[0].matches[$k] == null) | {key: $k} + (.value + ($a[0][$k] // {}) | {file, line, kind, summary})]' <<<"$result" > "$w/new" || return 1
-  [ "$(jq length "$w/new")" != 0 ] || return 0
+  # Still redact: an earlier match may have saved its answer and stopped before it could.
+  [ "$(jq length "$w/new")" != 0 ] || { redact_withheld "$c"; return; }
   if [ ! -f "$(aside_file "$c")" ] && jq -e '(.withheld // []) != []' "$w/matches" >/dev/null; then
     echo "eval: warning: '$c' has a withheld problem whose details are not on this machine, so a new finding of it may not be withheld: check the new matches by hand before committing" >&2
   fi
@@ -150,6 +151,8 @@ match_in() {
          cat "$w/stderr" "$w/reply" 2>/dev/null | tail -c 500 >&2
          return 1; }
 
+  # Read again: mark, move or withhold may have written it while the model answered.
+  read_matches "$c" > "$w/matches" || return 1
   write_json "$(matches_file "$c")" "$(jq -c --slurpfile a "$w/answer" --arg by "$by" '
     (reduce ($a[0][].problem | select(startswith("new-"))) as $l ({next: .next, ids: {}};
        if .ids[$l] then . else .ids[$l] = "p\(.next)" | .next += 1 end)) as $new
