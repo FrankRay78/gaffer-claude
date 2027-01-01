@@ -58,6 +58,8 @@ require_case() {
 
 # write_json <file> <json> — replace the file, never leaving half of one.
 write_json() {
+  # jq takes empty input and exits 0, which would empty the file.
+  [ -n "$2" ] || return 1
   mkdir -p "$(dirname "$1")"
   printf '%s\n' "$2" | jq . > "$1.tmp" && mv "$1.tmp" "$1"
 }

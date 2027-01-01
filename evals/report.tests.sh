@@ -156,6 +156,33 @@ report
 ok "with no results yet it says so" '[ $RC = 0 ] && grep -q "No results recorded yet" <<<"$DOC"'
 ok "no model was ever called" '[ ! -e "$SB/model-called" ]'
 
+echo "What is never pooled or paired:"
+fresh efforts
+result pre-review claude-sonnet-5-5 "p1:major:confirmed"
+result pre-review claude-sonnet-5-5 "" '.setting.effort = "low"'
+report
+ok "two efforts of one model are two settings" '[ "$(cell "$FOUND" p1 "$PRE")" = 1/1 ] && [ "$(cell "$FOUND" p1 "pre-review claude-sonnet-5-5 low")" = 0/1 ]'
+fresh two-versions
+result pre-review claude-sonnet-5-5 "p1:major:confirmed"
+result pr-review claude-sonnet-5-5 "p1:major:confirmed" '.gaffer = {version: "1.1.0", commit: "bbbbbbb222"}'
+report
+ok "settings on different versions of gaffer are not paired" 'section "Keeping both reviews, or one" | grep -q "Nothing to compare"'
+
+echo "The cost of each setting:"
+fresh top-cost
+result pre-review claude-sonnet-5-5 "p1:major:confirmed"
+result pre-review claude-sonnet-5-5 "" '.costUsd = 9 | .strayModels = ["claude-opus-5-6"]'
+report
+top() { awk '$0 == "## Cost per run" { on = 1; next } /^## / { on = 0 } on' <<<"$DOC"; }
+ok "is its counted runs' average, over every test pull request" 'top | grep -qF "| $PRE | 1 | one | \$2.00 | 1.0 min |"'
+
+echo "A setting with no counted run:"
+fresh uncounted
+result pre-review claude-sonnet-5-5 "p1:major:confirmed" '.strayModels = ["claude-opus-5-6"]'
+result pr-review claude-sonnet-5-5 "p1:major:confirmed"
+report
+ok "is said to have none, not scored" '[ $RC = 0 ] && [ "$(cell "$FOUND" p1 "$PRE")" = "no counted runs" ] && section "Keeping both reviews, or one" | grep -q "no counted runs"'
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

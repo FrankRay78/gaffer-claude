@@ -7,8 +7,9 @@
 #
 # The commit is the one the first posted review read, else the pull request's head. The base is
 # where its branch left the base branch. The descriptions of the pull request and of the issues it
-# names are saved as they stood at --as-of (an ISO 8601 UTC time), else at that first review, since
-# authors rewrite them as a pull request changes. Read what it saved before committing it.
+# names are saved as they stood at --as-of (an ISO 8601 UTC time), else at the first review posted
+# on that commit, else as they are today: authors rewrite them as a pull request changes. Read what
+# it saved before committing it.
 # Prerequisites: gh signed in, and jq. Tests: add.tests.sh.
 
 set -uo pipefail
@@ -34,6 +35,9 @@ done
 owner=${BASH_REMATCH[1]} name=${BASH_REMATCH[2]} number=${BASH_REMATCH[3]}
 repo=$owner/$name
 [[ $id =~ $NAME_PATTERN ]] || die "--id is the test pull request's name: lower case letters, digits and hyphens"
+# The times are compared as strings, so only this one form compares rightly.
+[ -z "$as_of" ] || [[ $as_of =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] \
+  || die "--as-of is a time such as 2026-01-31T09:00:00Z, not '$as_of'"
 [ ! -e "$(case_file "$id")" ] || die "there is already a test pull request '$id'"
 command -v jq >/dev/null 2>&1 || die "jq is not on PATH"
 
@@ -41,7 +45,7 @@ pr=$(gh pr view "$url" --json number,url,title,body,author,baseRefName,headRefNa
 reviews=$(gh api --paginate "repos/$repo/pulls/$number/reviews") || die "its reviews could not be read"
 reviews=$(jq -s -c '[add // [] | .[] | select((.body // "") | contains("<!-- review-pr -->"))] | sort_by(.submitted_at)' <<<"$reviews")
 
-[ -n "$commit" ] || commit=$(jq -r --argjson pr "$pr" 'first.commit_id // $pr.headRefOid' <<<"$reviews")
+[ -n "$commit" ] || commit=$(jq -r --slurpfile pr <(printf '%s' "$pr") 'first.commit_id // $pr[0].headRefOid' <<<"$reviews")
 [[ $commit =~ ^[0-9a-f]{40}$ ]] || die "the commit is a full 40-character sha, not '$commit'"
 [ -n "$as_of" ] || as_of=$(jq -r --arg c "$commit" 'first(.[] | select(.commit_id == $c) | .submitted_at) // ""' <<<"$reviews")
 
@@ -67,10 +71,11 @@ body_then() {
       -f "owner=${2%/*}" -f "repo=${2#*/}" -F "number=$3" --jq ".data.repository.$1.userContentEdits.nodes") \
       || die "the earlier descriptions of $2#$3 could not be read"
   fi
-  # Each edit holds the whole description as it was then. Without one, it was never edited.
-  # Descriptions outgrow a command argument, so jq reads each from a file.
+  # Each edit holds the whole description as it was then. Without one, or without $as_of, the body
+  # now stands. Descriptions outgrow a command argument, so jq reads each from a file.
   jq -r --arg at "$as_of" --rawfile now <(printf '%s' "$4") '
-    (sort_by(.editedAt) | (map(select(.editedAt <= $at)) | last) // first | .diff) // $now
+    (sort_by(.editedAt) | (map(select(.editedAt <= $at)) | last) // first)
+    | if . == null then $now else .diff // error("the description as it stood was deleted from its edit history") end
     | split("<!-- pr-cost-footer")[0] | sub("\\s+$"; "")' <<<"$edits"
 }
 
@@ -80,7 +85,13 @@ issues='[]'
 while read -r at n; do
   [ -n "$n" ] || continue
   [ "$at#$n" != "$repo#$number" ] || continue
-  issue=$(gh api "repos/$at/issues/$n" 2>/dev/null) || { echo "note: $at#$n could not be read, and is left out"; continue; }
+  # On an HTTP error gh prints the reply's body, which holds the status.
+  if ! issue=$(gh api "repos/$at/issues/$n"); then
+    case "$(jq -r '.status // empty' <<<"$issue" 2>/dev/null)" in
+      404|410) echo "note: there is no $at#$n to read, and it is left out"; continue ;;
+      *) die "$at#$n could not be read" ;;
+    esac
+  fi
   jq -e 'has("pull_request") | not' <<<"$issue" >/dev/null || continue
   then_body=$(body_then issue "$at" "$n" "$(jq -r '.body // ""' <<<"$issue")") || exit 1
   issues=$(jq -c --slurpfile i <(printf '%s' "$issue") --arg r "$at" --rawfile b <(printf '%s' "$then_body") \

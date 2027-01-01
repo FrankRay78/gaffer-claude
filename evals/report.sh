@@ -31,7 +31,12 @@ trap 'rm -rf "$work"' EXIT
 : > "$work/cases"
 for d in "$EVAL_DATA"/results/*/; do
   files=()
-  for f in "$d"*.json; do [ ! -f "$f" ] || files+=("$f"); done
+  for f in "$d"*.json; do
+    [ -f "$f" ] || continue
+    # jq -s passes over an empty file, which would drop the run without a word.
+    [ -s "$f" ] || die "$f is empty"
+    files+=("$f")
+  done
   [ "${#files[@]}" -gt 0 ] || continue
   c=$(basename "$d")
   require_case "$c"

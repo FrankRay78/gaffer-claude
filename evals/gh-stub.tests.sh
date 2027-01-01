@@ -48,6 +48,12 @@ gh api repos/acme/widget/pulls/5 --jq .head.sha
 ok "the pull request over REST" '[ "$OUT" = abc123 ]'
 gh api --paginate repos/acme/widget/pulls/5/files --jq '.[].filename'
 ok "its files over REST" '[ "$OUT" = app.sh ]'
+gh pr view 5 --json commits --jq '.commits[0].oid'
+ok "its commits" '[ "$OUT" = abc123 ]'
+gh api repos/acme/widget/pulls/5/commits --jq '.[0].sha'
+ok "its commits over REST" '[ "$OUT" = abc123 ]'
+gh api repos/acme/widget/issues/7 --jq .title
+ok "a saved issue over REST" '[ "$OUT" = "An issue" ]'
 for path in pulls/5/reviews pulls/5/comments issues/7/comments issues/5/comments; do
   gh api "repos/acme/widget/$path"
   ok "no review or comment had been made yet: $path" '[ $RC = 0 ] && [ "$OUT" = "[]" ]'

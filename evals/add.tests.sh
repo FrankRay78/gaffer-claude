@@ -92,6 +92,13 @@ BEFORE=$(sha256sum "$C")
 add https://github.com/acme/widget/pull/5 --id thing
 ok "a test pull request already saved is not overwritten" '[ $RC != 0 ] && [ "$(sha256sum "$C")" = "$BEFORE" ]'
 
+echo "A pull request not yet merged:"
+cp "$SB/gh/pr.json" "$SB/merged.json"
+jq '.state = "OPEN" | .mergeCommit = null' "$SB/merged.json" > "$SB/gh/pr.json"
+add https://github.com/acme/widget/pull/5 --id open
+ok "is measured from where its branch left the base branch" '[ "$(jq -r .base "$SB/data/cases/open/case.json")" = "$FORK" ] && grep -qF "compare/main...$FIRST" "$SB/gh/log"'
+cp "$SB/merged.json" "$SB/gh/pr.json"
+
 echo "Choosing the commit:"
 add https://github.com/acme/widget/pull/5 --id chosen --commit "$LAST" --base "$PARENT" --as-of 2026-01-03T12:00:00Z
 ok "a named commit, base and time are used" '[ "$(jq -r "[.commit, .base] | join(\" \")" "$SB/data/cases/chosen/case.json")" = "$LAST $PARENT" ] && jq -r .body "$SB/data/cases/chosen/case.json" | grep -q "Rewritten after"'

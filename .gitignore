@@ -4,6 +4,9 @@
 # The details of security problems the eval's results withhold.
 evals/.withheld/
 
+# The replies of eval runs that could not be recorded.
+evals/.failed/
+
 # Editor swap files.
 *.swp
 *.swo

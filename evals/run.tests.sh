@@ -32,16 +32,29 @@ mkdir -p "$ORIGIN/.claude"
 printf 'echo one\n' > "$ORIGIN/app.sh"
 printf 'BASE RULES\n' > "$ORIGIN/REVIEW.md"
 printf '{"base": true}\n' > "$ORIGIN/.claude/settings.json"
-git -C "$ORIGIN" add -A && git -C "$ORIGIN" commit -qm 'Start'
+printf '{"local": true}\n' > "$ORIGIN/.claude/settings.local.json"
+printf 'BASE RULE\n' > "$ORIGIN/.claude/rule.md"
+printf 'BASE CLAUDE\n' > "$ORIGIN/CLAUDE.md"
+git -C "$ORIGIN" add -A && git -C "$ORIGIN" add -f .claude && git -C "$ORIGIN" commit -qm 'Start'
 BASE=$(git -C "$ORIGIN" rev-parse HEAD)
 git -C "$ORIGIN" checkout -qb feature/1-widget
 printf 'echo one\necho two\n' > "$ORIGIN/app.sh"
 printf 'HEAD RULES\n' > "$ORIGIN/REVIEW.md"
 printf 'HEAD CONVENTIONS\n' > "$ORIGIN/CONVENTIONS.md"
+printf 'HEAD RULE\n' > "$ORIGIN/.claude/rule.md"
+printf 'HEAD CLAUDE\n' > "$ORIGIN/CLAUDE.md"
 git -C "$ORIGIN" add -A && git -C "$ORIGIN" commit -qm 'Add a second line'
 TESTED=$(git -C "$ORIGIN" rev-parse HEAD)
 printf 'echo one\necho 2\n' > "$ORIGIN/app.sh"
 git -C "$ORIGIN" commit -qam 'LATER FIX of the second line'
+# A commit whose .claude is a link out of the clone.
+mkdir -p "$SB/outside" && echo mine > "$SB/outside/settings.json"
+git -C "$ORIGIN" checkout -qb feature/2-link "$BASE"
+rm -rf "$ORIGIN/.claude" && ln -s "$SB/outside" "$ORIGIN/.claude"
+git -C "$ORIGIN" add -A && git -C "$ORIGIN" commit -qm 'Link .claude'
+LINKED=$(git -C "$ORIGIN" rev-parse HEAD)
+git -C "$ORIGIN" checkout -q feature/1-widget
+export TESTED
 
 # --- the gaffer checkout the runs load ------------------------------------------------------------
 GAFFER="$SB/gaffer"
@@ -93,6 +106,13 @@ git rev-parse --abbrev-ref HEAD > "$d/branch"
 git rev-parse origin/main > "$d/base"
 cat app.sh > "$d/app"
 cat REVIEW.md > "$d/review" 2>/dev/null
+cat CLAUDE.md > "$d/claude-md" 2>/dev/null
+cat .claude/rule.md > "$d/rule" 2>/dev/null
+git cat-file -e "$TESTED" 2>/dev/null && echo yes > "$d/original"
+gh pr diff 1 > "$d/diff" 2>&1
+gh issue view 7 --repo acme/widget --json title,body > "$d/issue" 2>/dev/null
+printf '%s\n' "${GH_TOKEN-unset} ${GITHUB_TOKEN-unset}" > "$d/tokens"
+printf '%s\n' "${GH_CONFIG_DIR-unset}" > "$d/gh-config"
 cat CONVENTIONS.md > "$d/conventions" 2>/dev/null
 [ -e .git/FETCH_HEAD ] && echo yes > "$d/fetch-head"
 ls .claude > "$d/harness" 2>/dev/null
@@ -108,11 +128,19 @@ usage=$(jq -cn --arg m "$model" '{($m): {}, "claude-haiku-5-5": {}}')
 [ -f "$STUB_DIR/usage-$n" ] && usage=$(cat "$STUB_DIR/usage-$n")
 error=false
 [ -f "$STUB_DIR/error-$n" ] && error=true
-jq -cn --arg m "$model" --arg p "$plugin" '{type: "system", subtype: "init", model: $m, plugins: [{name: "gaffer", path: $p}]}'
+[ -f "$STUB_DIR/sleep-$n" ] && sleep 20
+init=$model
+[ -f "$STUB_DIR/init-$n" ] && init=$(cat "$STUB_DIR/init-$n")
+loaded=$plugin
+[ -f "$STUB_DIR/loaded-$n" ] && loaded=$(cat "$STUB_DIR/loaded-$n")
+jq -cn --arg m "$init" --arg p "$loaded" '{type: "system", subtype: "init", model: $m, plugins: [{name: "gaffer", path: $p}]}'
 jq -cn --arg t "$text" --argjson u "$usage" --argjson e "$error" '{type: "result", subtype: "success", is_error: $e, result: $t, total_cost_usd: 1.5, duration_ms: 60000, modelUsage: $u}'
 if [ -f "$STUB_DIR/rc-$n" ]; then exit "$(cat "$STUB_DIR/rc-$n")"; fi
 STUB
 chmod +x "$SB/bin/claude"
+# No case reaches a real gh: a run's own is the stand-in run.sh puts ahead of this one.
+printf '#!/usr/bin/env bash\necho "a real gh was reached" >&2\nexit 97\n' > "$SB/bin/gh"
+chmod +x "$SB/bin/gh"
 export PATH="$SB/bin:$PATH"
 
 # --- the test pull requests -----------------------------------------------------------------------
@@ -185,7 +213,10 @@ ok "and nothing recorded earlier changes" '[ -z "$(comm -23 <(echo "$BEFORE") <(
 
 echo "What a run is given:"
 fresh given
+jq '.issues = [{repo: "acme/widget", number: 7, title: "Wanted", body: "A second line", labels: []}]' "$DATA/cases/one/case.json" > "$SB/case.json" && cp "$SB/case.json" "$DATA/cases/one/case.json"
+export GH_TOKEN=the-maintainers-token GITHUB_TOKEN=the-maintainers-token GH_CONFIG_DIR="$SB/the-maintainers-gh"
 run --case one --setting $PRE
+unset GH_TOKEN GITHUB_TOKEN GH_CONFIG_DIR
 S="$STUB_DIR/seen-1"
 ok "the pre-review's review is the dry run with notes" 'grep -qx "/gaffer:review-pr https://github.com/acme/widget/pull/1 --dry-run --with-notes" "$S/prompt"'
 ok "on the setting's model and effort" 'grep -q -- "--model|claude-sonnet-5-5|" "$STUB_DIR/log" && grep -q -- "--effort|high|" "$STUB_DIR/log"'
@@ -194,13 +225,18 @@ ok "with the repository's own settings gone, so none of its hooks, permissions o
 ok "a clone at the tested commit, on the pull request's branch, with its base" '[ "$(cat "$S/head")" = "$TESTED" ] && [ "$(cat "$S/branch")" = feature/1-widget ] && [ "$(cat "$S/base")" = "$BASE" ]'
 ok "which holds no later history, and cannot fetch any" '! grep -q "LATER FIX" "$S/log" && [ "$(cat "$S/fetch")" = refused ] && [ ! -e "$S/fetch-head" ]'
 ok "gh answers from the saved copy, as the pull request stood" '[ "$(jq -r .headRefOid "$S/pr")" = "$TESTED" ] && [ "$(jq -r .title "$S/pr")" = "Add a second line" ] && [ "$(jq -r .state "$S/pr")" = OPEN ]'
-ok "no GitHub token of the maintainer's is passed on" '[ "$(cat "$S/token")" != unset ] && [ -n "$(cat "$S/token")" ]'
+ok "no GitHub token of the maintainer's is passed on" '[ "$(cat "$S/token")" != unset ] && [ -n "$(cat "$S/token")" ] && ! grep -q the-maintainers "$S/tokens"'
+ok "nor their gh sign-in" '[ "$(cat "$S/gh-config")" != unset ] && ! grep -q the-maintainers "$S/gh-config"'
+ok "gh gives the diff and the issues the pull request names" 'grep -qx "+echo two" "$S/diff" && [ "$(jq -r ".title + \"/\" + .body" "$S/issue")" = "Wanted/A second line" ]'
+ok "and may use only what reads, under the default permission mode" '[[ $(head -n 1 "$STUB_DIR/log") == *"--permission-mode|default|--allowedTools|Bash(gh:*)|Bash(git:*)|Read|Grep|Glob|Agent|Skill|" ]]'
 ok "the plugin is a copy of the checkout's committed one, away from the recorded results" 'grep -qx review-pr.md "$S/plugin-commands" && ! grep -q "^$GAFFER\|^$DATA" "$S/plugin"'
 ok "the pre-review's review reads the branch's rules" '[ "$(cat "$S/review")" = "HEAD RULES" ] && [ "$(cat "$S/conventions")" = "HEAD CONVENTIONS" ]'
+ok "and its instructions and harness" '[ "$(cat "$S/claude-md")" = "HEAD CLAUDE" ] && [ "$(cat "$S/rule")" = "HEAD RULE" ]'
 run --case one --setting $POST
 S="$STUB_DIR/seen-2"
 ok "the posted review is the dry run without notes" 'grep -qx "/gaffer:review-pr https://github.com/acme/widget/pull/1 --dry-run" "$S/prompt"'
 ok "and reads the base's rules, as the workflow that posts it does" '[ "$(cat "$S/review")" = "BASE RULES" ] && [ ! -s "$S/conventions" ] && ! grep -q settings "$S/harness"'
+ok "and the base's instructions and harness" '[ "$(cat "$S/claude-md")" = "BASE CLAUDE" ] && [ "$(cat "$S/rule")" = "BASE RULE" ]'
 
 echo "What a run records:"
 R=$(find "$DATA/results" -name '*pr-review*.json')
@@ -222,10 +258,16 @@ printf '{"findings": {"critical": 0, "major": 0}}' > "$STUB_DIR/text-4"
 printf '{"findings": {"critical": 0, "major": 1, "items": [{"severity": "major", "summary": "x", "verdict": "maybe"}]}}' > "$STUB_DIR/text-5"
 printf '{"findings": {"critical": 0, "major": 2, "items": []}}' > "$STUB_DIR/text-6"
 printf 'Nothing found.\n```\n{"findings": {"critical": 0, "major": 0, "items": []}}\n```\n' > "$STUB_DIR/text-7"
-run --case one --setting $PRE --runs 7
-ok "is reported to the maintainer, and the command fails" '[ $RC != 0 ] && [ "$(grep -c "FAILED" <<<"$OUT")" = 6 ]'
+echo /another/plugin > "$STUB_DIR/loaded-8"
+touch "$STUB_DIR/sleep-9"
+export EVAL_RUN_TIMEOUT=5
+run --case one --setting $PRE --runs 9
+unset EVAL_RUN_TIMEOUT
+ok "is reported to the maintainer, and the command fails" '[ $RC != 0 ] && [ "$(grep -c "FAILED" <<<"$OUT")" = 8 ]'
+ok "a run that loaded another gaffer is one" 'grep -q "did not load the gaffer plugin" <<<"$OUT"'
+ok "and so is a run past its time limit" 'grep -q "passed its time limit" <<<"$OUT"'
 ok "adds no result, so it never counts as a run that found nothing" '[ "$(results)" = 1 ]'
-ok "while a readable report of no findings is a result, and the other runs are still made" '[ "$(calls)" = 7 ] && jq -e ".findings == []" "$(first_result)" >/dev/null'
+ok "while a readable report of no findings is a result, and the other runs are still made" '[ "$(calls)" = 9 ] && jq -e ".findings == []" "$(first_result)" >/dev/null'
 
 echo "A model neither the setting nor the review calls for:"
 fresh stray
@@ -235,6 +277,37 @@ ok "is named on the result and to the maintainer" '[ "$(jq -r ".strayModels | jo
 printf '{}' > "$STUB_DIR/usage-2"
 run --case one --setting $PRE
 ok "a reply naming no model at all is a failed run" '[ $RC != 0 ] && [ "$(results)" = 1 ]'
+
+fresh suffixed
+printf '{"claude-sonnet-5-5": {}}' > "$STUB_DIR/usage-1"
+run --case one --setting 'pre-review:claude-sonnet-5-5[1m]:high'
+ok "the setting's model without its window suffix is no stray" '[ $RC = 0 ] && jq -e ".strayModels == []" "$(first_result)" >/dev/null'
+fresh started
+echo claude-opus-5-6 > "$STUB_DIR/init-1"
+printf '{"claude-sonnet-5-5": {}}' > "$STUB_DIR/usage-1"
+run --case one --setting $PRE
+ok "a session started on another model is a stray one" '[ "$(jq -r ".strayModels | join(\" \")" "$(first_result)")" = claude-opus-5-6 ]'
+
+echo "A security finding:"
+fresh security
+printf '{"findings": {"critical": 0, "major": 1, "items": [{"severity": "major", "kind": "security", "summary": "x", "verdict": "confirmed"}]}}' > "$STUB_DIR/text-1"
+run --case one --setting $PRE
+ok "is pointed out for checking before it is published" 'grep -q "security finding #0" <<<"$OUT"'
+
+echo "A test pull request that changed:"
+for field in commit base; do
+  fresh "moved-$field"
+  run --case one --setting $PRE
+  jq --arg f "$field" --arg s "$LINKED" '.[$f] = $s' "$DATA/cases/one/case.json" > "$SB/case.json" && cp "$SB/case.json" "$DATA/cases/one/case.json"
+  run --case one --setting $PRE
+  ok "its $field, after results were recorded, is refused" '[ $RC != 0 ] && [ "$(calls)" = 1 ] && grep -qi "new test pull request" <<<"$OUT"'
+done
+
+echo "A .claude that is a link:"
+fresh linked
+jq --arg c "$LINKED" '.commit = $c | .headRefName = "feature/2-link"' "$DATA/cases/one/case.json" > "$SB/case.json" && cp "$SB/case.json" "$DATA/cases/one/case.json"
+run --case one --setting $PRE
+ok "is removed without touching what it points at" '[ $RC = 0 ] && [ -f "$SB/outside/settings.json" ]'
 
 echo "A planted bug:"
 fresh planted
@@ -251,6 +324,7 @@ run --case one --setting $PRE
 S="$STUB_DIR/seen-1"
 ok "is in the code the run reviews" 'grep -q "rm -rf" "$S/app" && [ "$(jq -r .headRefOid "$S/pr")" = "$(cat "$S/head")" ]'
 ok "and nothing in the history says it was added" '[ "$(cat "$S/head")" != "$TESTED" ] && [ "$(sort -u "$S/log")" = "$(printf "Add a second line\nStart")" ]'
+ok "and the commit without it is gone from the clone" '[ ! -e "$S/original" ] && [ -e "$STUB_DIR/../stub-given/seen-1/original" ]'
 ok "the result still names the tested commit" '[ "$(jq -r .commit "$(first_result)")" = "$TESTED" ]'
 printf '\n' >> "$DATA/cases/one/planted.patch"
 run --case one --setting $PRE

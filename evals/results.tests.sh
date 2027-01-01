@@ -17,8 +17,7 @@ trap 'rm -rf "$SB"' EXIT
 PASS=0; FAIL=0
 ok() { if eval "$2"; then echo "  ok   $1"; PASS=$((PASS+1)); else echo "  FAIL $1"; FAIL=$((FAIL+1)); fi; }
 
-# The stub claude keeps each prompt and answers with answer-<n>, a JSON object of finding key to
-# problem, for its n-th call.
+# The stub claude keeps each prompt and answers its n-th call with the reply in answer-<n>.
 mkdir -p "$SB/bin"
 cat > "$SB/bin/claude" <<'STUB'
 #!/usr/bin/env bash
@@ -130,6 +129,52 @@ answer 3 '{"matches": [{"finding": "cccccccc-0000-4000-8000-000000000000#0", "pr
 res match
 ok "a later run's finding of it is matched against the details kept aside" 'grep -q "token is printed" "$STUB_DIR/prompt-3"'
 ok "and is withheld as it is matched" '! published | grep -qE "credential is echoed"'
+
+res withhold one p1
+ok "withholding again keeps the originals aside" 'grep -q "token is printed" "$DATA/.withheld/one.json" && grep -q "secret reaches the log" "$DATA/.withheld/one.json"'
+res move one "bbbbbbbb#1" p1
+ok "a finding moved into a withheld problem is withheld" '[ $RC = 0 ] && ! published | grep -q "no test"'
+
+# held — matched findings, ready to withhold.
+held() {
+  fresh "$1"
+  answer 1 '{"matches": [{"finding": "'$A'#0", "problem": "new-a"}]}'
+  answer 2 "$SAME"
+  res match
+}
+held unbuilt
+result cccccccc 2026-01-03T00:00:00Z '[{"severity": "minor", "kind": "other", "file": null, "line": null, "summary": "not yet matched", "verdict": "confirmed"}]'
+res withhold one p1
+ok "where the report cannot be rebuilt, withholding fails and says the report may still hold the details" '[ $RC != 0 ] && grep -q "REPORT.md may still hold" <<<"$OUT"'
+held aside
+mkdir -p "$DATA/.withheld/one.json.tmp"
+res withhold one p1
+ok "details that cannot be kept aside are not removed" '[ $RC != 0 ] && grep -q "token is printed" "$DATA/results/one/aaaaaaaa.json" && ! grep -q "are withheld" <<<"$OUT"'
+held unwritable
+mkdir -p "$DATA/results/one/aaaaaaaa.json.tmp"
+res withhold one p1
+ok "a result that cannot be rewritten is not called withheld" '[ $RC != 0 ] && ! grep -q "are withheld" <<<"$OUT"'
+
+echo "Reading the model's answer:"
+fresh extra
+answer 1 '{"matches": [{"finding": "'$A'#0", "problem": "new-a"}]}'
+answer 2 '{"matches": [{"finding": "'$A'#0", "problem": "new-x"}, {"finding": "'$B'#0", "problem": "p1"}, {"finding": "'$B'#1", "problem": "new-1"}]}'
+res match
+ok "one that also re-matches an earlier finding matches nothing" '[ $RC != 0 ] && [ "$(problem "$A#0")" = p1 ] && [ "$(problem "$B#0")" = none ]'
+fresh fenced
+answer 1 "$(printf '```json\n%s\n```' '{"matches": [{"finding": "'$A'#0", "problem": "new-a"}]}')"
+answer 2 "$SAME"
+res match
+ok "one in a code fence is read" '[ $RC = 0 ] && [ "$(problem "$A#0")" = p1 ]'
+
+echo "Naming a finding:"
+held ambiguous
+result aaaa1111 2026-01-03T00:00:00Z '[{"severity": "minor", "kind": "other", "file": null, "line": null, "summary": "another", "verdict": "confirmed"}]'
+answer 3 '{"matches": [{"finding": "aaaa1111-0000-4000-8000-000000000000#0", "problem": "new-1"}]}'
+res match
+BEFORE=$(cat "$DATA/matches/one.json")
+res move one "aaaa#0" new
+ok "by characters two results share, it is refused" '[ $RC != 0 ] && [ "$(cat "$DATA/matches/one.json")" = "$BEFORE" ]'
 
 echo
 echo "$PASS passed, $FAIL failed"

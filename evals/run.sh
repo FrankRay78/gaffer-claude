@@ -10,10 +10,10 @@
 # posted one). The model is an exact version. --gaffer names the gaffer checkout whose committed
 # plugin/ is run, this script's own by default. --dry-run lists the runs and makes none.
 #
-# WHAT A RUN SEES. A fresh clone holding the tested commit and its ancestors and no way to fetch
-# more, gh-stub.sh as its gh, the repository's CLAUDE.md but not its settings files, none of your
-# Claude settings, hooks, installed plugins or MCP servers, and no GitHub token of yours. The review
-# itself is a --dry-run, so it posts nothing.
+# WHAT A RUN SEES. A fresh clone holding the tested commit (any planted patch folded into it) and
+# its ancestors and no way to fetch more, gh-stub.sh as its gh, the repository's CLAUDE.md but not
+# its settings files, none of your Claude settings, hooks, installed plugins or MCP servers, and no
+# GitHub token of yours. The review itself is a --dry-run, so it posts nothing.
 #
 # WHAT IT COSTS. Every run is a paid review. Runs are made one at a time, the settings interleaved,
 # so a slow spell at the provider does not land on one setting.
@@ -49,12 +49,16 @@ while [ $# -gt 0 ]; do
 done
 [ "${#cases[@]}" -gt 0 ] && [ "${#settings[@]}" -gt 0 ] || usage
 
-# Everything a run could be refused for is checked before the first one starts.
+# Arguments, test pull requests and the gaffer checkout are checked before the first run starts.
 [[ $runs =~ ^[1-9][0-9]*$ ]] || die "--runs is a whole number above nought, not '$runs'"
 for s in "${settings[@]}"; do parse_setting "$s"; done
 require_pinned "$match_model"
 command -v jq >/dev/null 2>&1 || die "jq is not on PATH"
-for c in "${cases[@]}"; do require_case "$c"; done
+for c in "${cases[@]}"; do
+  require_case "$c"
+  jq -e '(.planted // []) == []' "$(case_file "$c")" >/dev/null || [ -f "$EVAL_DATA/cases/$c/planted.patch" ] \
+    || die "'$c' lists a planted bug but has no planted.patch beside its case.json"
+done
 
 [ -f "$gaffer/plugin/commands/review-pr.md" ] || die "$gaffer is not a gaffer checkout (no plugin/commands/review-pr.md)"
 version=$(jq -r '.version // empty' "$gaffer/plugin/.claude-plugin/plugin.json" 2>/dev/null)
@@ -97,11 +101,14 @@ for tool in git claude tar timeout; do command -v "$tool" >/dev/null 2>&1 || die
 batch=$(mktemp -d) || die "no temporary folder"
 batch=$(cd "$batch" && pwd -P)
 trap 'rm -rf "$batch"' EXIT
+# timeout puts claude in a process group of its own, which Ctrl-C does not reach.
+child=
+trap '[ -z "$child" ] || kill "$child" 2>/dev/null; exit 130' INT TERM
 # The committed plugin, copied away from this repository: what runs is exactly the recorded commit,
 # and a run reading around its plugin finds no planted bug's description and no earlier result.
 git -C "$gaffer" archive "$commit" plugin | tar -x -C "$batch" || die "the plugin could not be copied from $gaffer"
 # The model families the review itself starts subagents on, which are no stray.
-called=$(grep -ohE 'model: *(haiku|sonnet|opus|fable)' "$batch/plugin/commands/review-pr.md" | awk '{print $NF}' | sed 's/model://' | sort -u | paste -sd' ')
+called=$(grep -ohE 'model: *(haiku|sonnet|opus|fable)' "$batch/plugin/commands/review-pr.md" | sed 's/model: *//' | sort -u | paste -sd' ')
 LIMIT=${EVAL_RUN_TIMEOUT:-3600}
 
 # in_clone <git arguments> — git in the run's clone, running no hook.
@@ -154,8 +161,9 @@ prepare() {
             closedByPullRequestsReferences: []}}] | from_entries)}' > "$work/saved/saved.json" \
     || { REASON="the saved copy could not be written"; return 1; }
 
-  # The posted review's workflow puts the base branch's criteria and harness over the checkout's,
-  # so a pull request cannot weaken the rules it is reviewed against. Pre-review reads the branch's.
+  # The posted review's workflow takes the criteria from main, so a pull request cannot weaken the
+  # rules it is reviewed against: the base commit stands in for main here. Pre-review reads the
+  # branch's.
   if [ "$review" = pr-review ]; then
     for file in REVIEW.md CONVENTIONS.md CLAUDE.md .claude; do
       rm -rf -- "${clone:?}/$file"
@@ -164,8 +172,8 @@ prepare() {
     done
   fi
 
-  # The session loads the repository's CLAUDE.md, as the live reviews do, which loads its settings
-  # too: removed, so no hook, permission, variable or plugin of theirs applies. A .claude that is a
+  # Loading the repository's CLAUDE.md, as the live reviews do, loads its settings files too: they
+  # are removed, so no hook, permission, variable or plugin of theirs applies. A .claude that is a
   # link goes whole, so nothing is removed through it.
   [ ! -L "$clone/.claude" ] || rm -f "$clone/.claude"
   for file in .claude/settings.json .claude/settings.local.json; do
@@ -197,7 +205,10 @@ def family: [capture("^claude-(?:[0-9]+-)*(?<f>[a-z]+)").f] | first // "";
     | (first($line | objects | .findings | objects) // null) as $found
     | if ($found.items | type) != "array" then {error: "the report ends on no readable findings line"}
       elif all($found.items[]; entry) | not then {error: "the findings line has an entry that cannot be read"}
-      elif ($found.items | length) == 0 and (($found.critical // 0) + ($found.major // 0)) > 0
+      elif [$found.critical, $found.major] | all(type == "number") | not
+        then {error: "the findings line does not count its critical and major findings"}
+      elif any("critical", "major", "minor", "mechanical"; . as $s | ($found[$s] // 0)
+          > ([$found.items[] | select((.severity | ascii_downcase) == $s and (.verdict | ascii_downcase) == "confirmed")] | length))
         then {error: "the findings line counts findings it does not list"}
       else
         ($r.modelUsage | keys) as $models
@@ -225,16 +236,22 @@ one_run() {
   at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   # The dummy token makes a call to GitHub by any other gh fail, and no transport is allowed, so the
   # clone stays where it stops.
+  # A headless session waits only 10 minutes for its background subagents unless the ceiling is
+  # lifted, as chain.sh does.
   (
-    cd "$clone" && env -u GH_HOST -u GH_REPO -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN -u CLAUDE_CODE_SUBAGENT_MODEL \
+    cd "$clone" && exec env -u GH_HOST -u GH_REPO -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN -u CLAUDE_CODE_SUBAGENT_MODEL -u CLAUDE_CODE_EFFORT_LEVEL \
+      CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 \
       GH_TOKEN=eval-run-has-no-github-access GITHUB_TOKEN=eval-run-has-no-github-access \
       GH_CONFIG_DIR="$work/gh-config" EVAL_SAVED="$work/saved" GIT_ALLOW_PROTOCOL=none PATH="$work/bin:$PATH" \
-      timeout "$LIMIT" claude -p "$prompt" --plugin-dir "$batch/plugin" --add-dir "$batch/plugin" \
+      timeout --kill-after=60 "$LIMIT" claude -p "$prompt" --plugin-dir "$batch/plugin" --add-dir "$batch/plugin" \
         --model "$S_MODEL" --effort "$S_EFFORT" --output-format stream-json --verbose \
         --setting-sources project --strict-mcp-config --permission-mode default \
         --allowedTools "Bash(gh:*)" "Bash(git:*)" Read Grep Glob Agent Skill
-  ) </dev/null >"$work/reply.jsonl" 2>"$work/stderr"
+  ) </dev/null >"$work/reply.jsonl" 2>"$work/stderr" &
+  child=$!
+  wait "$child"
   rc=$?
+  child=
   [ "$rc" != 124 ] || { REASON="the run passed its time limit of ${LIMIT}s"; return 1; }
   reply=$(jq -s -c --arg plugin "$batch/plugin" --arg model "$S_MODEL" --arg called "$called" "$READ_REPLY" "$work/reply.jsonl" 2>/dev/null) \
     || { REASON="the reply could not be read (claude exited $rc: $(tail -c 200 "$work/stderr"))"; return 1; }
@@ -273,8 +290,13 @@ for ((k = 1; k <= runs; k++)); do
       REASON=
       if one_run "$c"; then added=$((added + 1))
       else failed=$((failed + 1)); echo "  FAILED, and not recorded: $REASON"
+        # A run is paid for whether or not it can be recorded.
+        if [ -s "$work/reply.jsonl" ]; then
+          kept="$EVAL_DATA/.failed/$(new_id)"
+          mkdir -p "$kept" && cp "$work/reply.jsonl" "$work/stderr" "$kept/" && echo "  its reply is kept in $kept"
+        fi
       fi
-      rm -rf "${work:?}"
+      [ -z "$work" ] || rm -rf "$work"
     done
   done
 done
