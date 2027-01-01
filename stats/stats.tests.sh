@@ -740,6 +740,119 @@ done
 ok "records.jsonl includes them on every run record" \
   '[ "$(jq -s -c "[.[] | select(.run != \"Closed\") | [.chainRunId, .gafferVersion, .claudeCodeVersion]] | unique" "$ROOT/out/records.jsonl")" = "[[\"11111111-2222-4333-8444-555555555555\",\"0.1.8\",\"2.1.302\"]]" ]'
 
+echo "A stats repository's sources.txt decides whose records are stored:"
+# listed <line…> — a new case whose sources.txt holds those lines.
+listed() { new_case; printf '%s\n' "$@" > "$ROOT/sources.txt"; }
+# deliver <repo> — store a one-record bundle from that source repository.
+deliver() { bundle "$1" 5 "$(rec Verify 2026-12-07T10:00:00Z 1 m high)"; run store bundle.json; }
+took() { [ "$RC" = 0 ] && [ -n "$(find "$ROOT/records/$1/5" -name '*.json' 2>/dev/null)" ]; }
+# turned_away <repo> — the last delivery failed, naming it as not listed, and stored nothing of it.
+turned_away() { [ "$RC" != 0 ] && grep -qF -- "$1" <<<"$OUTPUT" && grep -qF "not on the list" <<<"$OUTPUT" && [ ! -e "$ROOT/records/$1" ]; }
+# unusable <text> — the last delivery failed over the list, saying <text> of it, and stored nothing.
+unusable() { [ "$RC" != 0 ] && grep -qF "sources.txt" <<<"$OUTPUT" && grep -qF -- "$1" <<<"$OUTPUT" && [ ! -e "$ROOT/records" ]; }
+
+# SCENARIO: No list
+new_case
+deliver Octo/eval-app-694
+ok "with no list, any repository's records are stored" 'took Octo/eval-app-694'
+
+# SCENARIO: A listed repository's records are kept
+listed Octo/App
+deliver Octo/App
+ok "a listed repository's records are stored" 'took Octo/App'
+run build
+ok "and the output is built from them" '[ "$RC" = 0 ] && [ "$(jq -r .repo "$ROOT/out/records.jsonl")" = Octo/App ]'
+
+# SCENARIO: An unlisted repository's records are refused
+cp -r "$ROOT/records" "$ROOT/records.before"; cp -r "$ROOT/out" "$ROOT/out.before"
+deliver Octo/eval-app-694
+ok "an unlisted repository is refused, named as not on the list" 'turned_away Octo/eval-app-694'
+ok "nothing is stored and the output is unchanged" \
+  'diff -r "$ROOT/records" "$ROOT/records.before" >/dev/null && diff -r "$ROOT/out" "$ROOT/out.before" >/dev/null'
+
+# SCENARIO: A pattern lets in a family of repositories
+listed 'Octo/eval-*'
+deliver Octo/eval-app-694
+ok "a repository the pattern matches is stored" 'took Octo/eval-app-694'
+deliver Octo/App
+ok "one it does not match is refused" 'turned_away Octo/App'
+
+listed '*/*'
+deliver Octo/App
+ok "*/* matches every repository" 'took Octo/App'
+listed 'Oct*/Ap*'
+deliver Octo/App
+ok "a * stands for characters within the owner and within the name" 'took Octo/App'
+deliver Other/App
+ok "and the rest of each part still has to match" 'turned_away Other/App'
+listed Octo/App.Web
+deliver Octo/AppxWeb
+ok "a dot in an entry is only a dot" 'turned_away Octo/AppxWeb'
+
+for entry in octo/App Octo/app 'Octo/ap*' 'oct*/App'; do
+  listed "$entry"
+  deliver Octo/App
+  ok "capitals count: $entry does not match Octo/App" 'turned_away Octo/App'
+done
+listed o/R
+mkdir -p "$ROOT/records/o/R"
+deliver o/r
+ok "an existing folder spelled as the entry does not let a differently spelled name in" \
+  '[ "$RC" != 0 ] && grep -qF "not on the list" <<<"$OUTPUT" && [ -z "$(find "$ROOT/records" -type f)" ]'
+
+listed '' o/a '   ' o/r ''
+deliver o/r
+ok "blank lines are ignored" 'took o/r'
+new_case
+printf 'o/a\no/r' > "$ROOT/sources.txt"
+deliver o/r
+ok "a last line with no newline counts" 'took o/r'
+new_case
+printf 'o/a\r\n\r\no/r\r\n' > "$ROOT/sources.txt"
+deliver o/r
+ok "a list with Windows line endings reads the same" 'took o/r'
+
+# SCENARIO: A list that cannot be used
+new_case
+: > "$ROOT/sources.txt"
+deliver o/r
+ok "an empty list refuses, saying it is empty" 'unusable empty'
+listed '' '  '
+deliver o/r
+ok "a list of blank lines alone is empty" 'unusable empty'
+new_case
+mkdir "$ROOT/sources.txt"
+deliver o/r
+ok "a list that is not a file refuses, saying it cannot be read" 'unusable "cannot be read"'
+new_case
+ln -s nowhere "$ROOT/sources.txt"
+deliver o/r
+ok "a list linked to nothing cannot be read either" 'unusable "cannot be read"'
+for entry in '*' '?' 'o/r?' 'o /r' 'o/r ' ' o/r' 'o/r/x' o /r o/ o//r '# a comment' 'o/[r]' o_o/r o/.. ; do
+  listed o/r "$entry"
+  deliver o/r
+  ok "an entry that is not valid refuses even a listed repository: '$entry'" 'unusable "$entry"'
+done
+
+listed o/other
+deliver o/r
+ok "refused before the list is corrected" 'turned_away o/r'
+echo o/r >> "$ROOT/sources.txt"
+run store bundle.json
+ok "the same delivery run again once it is corrected stores its records" 'took o/r'
+
+new_case
+deliver o/r
+echo o/other > "$ROOT/sources.txt"
+run build
+ok "records already stored from an unlisted repository stay, and are still built from" \
+  'took o/r && [ "$(jq -r .repo "$ROOT/out/records.jsonl")" = o/r ]'
+for list in '' 'not an entry'; do
+  printf '%s\n' "$list" > "$ROOT/sources.txt"
+  run build
+  ok "a rebuild works whatever the list holds: '$list'" '[ "$RC" = 0 ] && [ "$(jq -r .repo "$ROOT/out/records.jsonl")" = o/r ]'
+done
+
 echo ""
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" = 0 ]
