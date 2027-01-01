@@ -1813,6 +1813,293 @@ ACT
 chain --base feature/11-a 12
 ok "a stopped run counts over the recorded commit, the base branch gone" '[ "$RC" = 1 ] && grep -qF "feature/12-b holds 1 commit(s) over feature/11-a" <<<"$OUTPUT" && ! grep -qE "the parent.s work" <<<"$OUTPUT"'
 
+echo "A run can start from a stage, or run one alone:"
+# on_branch — the case repo on a finished issue branch, one commit over main.
+on_branch() { git -C "$REPO" checkout -q -b feature/270-x && git -C "$REPO" commit -q --allow-empty -m "Refs #270: the work"; }
+# has_pr [jq object] — GitHub lists the branch's pull request, open and at the branch's commit
+# unless the object says otherwise.
+has_pr() { local more=${1-}; [ -n "$more" ] || more='{}'; open_pr 9 feature/270-x main "{headRefOid: \"$(git -C "$REPO" rev-parse HEAD)\"} + $more"; }
+# opens_pr <n> — call n leaves the branch's pull request on GitHub, as raise-pr does.
+opens_pr() {
+  cat > "$STUB_DIR/act-$1" <<'ACT'
+jq -n --arg h "$(git rev-parse HEAD)" '[{number: 9, url: "https://github.com/o/r/pull/9", state: "OPEN", headRefName: "feature/270-x", headRefOid: $h, baseRefName: "main", isDraft: true, isCrossRepository: false}]' > "$STUB_DIR/prs.json"
+ACT
+}
+no_records() { printf '{}\n' > "$STUB_DIR/main-settings"; }
+prompts() { sed -n 's/^-p|\([^|]*\)|.*/\1/p' "$STUB_DIR/log" 2>/dev/null | paste -sd,; }
+# refused <what the reason says> — the run stopped before any stage, changing nothing, here or on GitHub.
+refused() { [ "$RC" = 1 ] && [ "$(calls)" = 0 ] && grep -qE "^chain: refused — .*($1).*no stage was started" <<<"$OUTPUT" && [ "$(repo_state)" = "$before" ] && [ "$(gh_writes)" = 0 ] && [ "$(dispatches)" = 0 ]; }
+
+# SCENARIO: Run one stage alone
+new_case
+on_branch; has_pr
+reply 1 "$(counted "$(verified)" "$VERIFY_FOUND")"; costs 1 2000 2.50
+before="$(repo_state)"
+chain --only verify
+ok "--only verify runs verify and nothing else" '[ "$RC" = 0 ] && [ "$(prompts)" = "/gaffer:verify" ] && [ "$(repo_state)" = "$before" ]'
+ok "its record is kept under the branch's pull request" '[ "$(dispatches)" = 1 ] && [ "$(sent "[.pr] + [.records[].run]")" = "[9,\"Verify\"]" ] && [ "$(sent ".records[0].findings")" = "$VERIFY_FOUND" ]'
+ok "the closing line names the branch verify passed" '[ "$(last_line)" = "chain: done — feature/270-x" ]'
+
+# SCENARIO: Carry on from a stage
+new_case
+on_branch; opens_pr 2
+reply 1 "$(verified)"; reply 2 "$(raised)"; reply 3 "$(pre_reviewed)"
+chain --from verify
+ok "--from verify runs verify, raise-pr and pre-review in order, and no build" '[ "$RC" = 0 ] && [ "$(prompts)" = "/gaffer:verify,/gaffer:raise-pr --draft,/gaffer:pre-review" ]'
+ok "the records of all three are kept" '[ "$(dispatches)" = 1 ] && [ "$(sent "[.pr] + [.records[].run]")" = "[9,\"Verify\",\"Raise PR\",\"Pre-review\"]" ]'
+ok "and the closing line names the pull request" '[ "$(last_line)" = "chain: done — https://github.com/o/r/pull/9" ]'
+
+new_case
+on_branch; opens_pr 1
+reply 1 "$(raised)"; reply 2 "$(pre_reviewed)"
+chain --from raise-pr
+ok "--from raise-pr runs raise-pr and pre-review" '[ "$RC" = 0 ] && [ "$(prompts)" = "/gaffer:raise-pr --draft,/gaffer:pre-review" ]'
+ok "each on the model and effort it has in a full run" 'default_flags 1 "$DEFAULT_RAISE_PR" && default_flags 2 "$DEFAULT_PRE_REVIEW"'
+
+new_case
+on_branch; has_pr
+reply 1 "$(pre_reviewed)"
+chain --from pre-review
+ok "--from pre-review runs the pre-review alone, on the branch's pull request" '[ "$RC" = 0 ] && [ "$(prompts)" = "/gaffer:pre-review" ] && [ "$(sent "[.pr] + [.records[].run]")" = "[9,\"Pre-review\"]" ]'
+
+new_case
+on_branch; opens_pr 1
+reply 1 "$(raised)"
+chain --only raise-pr
+ok "--only raise-pr stops after raise-pr" '[ "$RC" = 0 ] && [ "$(prompts)" = "/gaffer:raise-pr --draft" ] && [ "$(sent "[.records[].run]")" = "[\"Raise PR\"]" ]'
+
+new_case
+no_records
+reply 1 "$(ready)"
+chain --only build 270
+ok "--only build runs build alone from main, in a repository that keeps no records" '[ "$RC" = 0 ] && [ "$(prompts)" = "/gaffer:build 270" ] && grep -qF "names no stats repository" <<<"$OUTPUT"'
+
+new_case
+all_ok
+chain --from build 270
+ok "--from build is the full run" '[ "$RC" = 0 ] && [ "$(prompts)" = "/gaffer:build 270,/gaffer:verify,/gaffer:raise-pr --draft 270,/gaffer:pre-review" ] && [ "$(pr_lists)" = 0 ]'
+
+# Each stage keeps its own time limit, read off what the chain hands `timeout`.
+mkdir -p "$SB/limits"
+cat > "$SB/limits/timeout" <<STUB
+#!/usr/bin/env bash
+echo "\$2" >> "\$STUB_DIR/limits"
+exec $(command -v timeout) "\$@"
+STUB
+chmod +x "$SB/limits/timeout"
+new_case
+on_branch; opens_pr 2
+reply 1 "$(verified)"; reply 2 "$(raised)"; reply 3 "$(pre_reviewed)"
+OUTPUT="$(cd "$REPO" && PATH="$SB/limits:$SB/bin:$PATH" bash "$CHAIN" --from verify </dev/null 2>&1)"; RC=$?
+ok "each stage of a partial run has the time limit it has in a full run" '[ "$RC" = 0 ] && [ "$(paste -sd, "$STUB_DIR/limits")" = "7200,1800,7200" ]'
+
+echo "A partial run that cannot work is refused before any stage:"
+for unknown in "--from deploy" "--only review-pr" "--only Verify"; do
+  new_case
+  on_branch
+  before="$(repo_state)"
+  chain $unknown
+  ok "$unknown names no stage" 'refused "no such stage"'
+  chain --dry-run $unknown
+  ok "… and the dry run refuses it too" 'refused "no such stage"'
+done
+new_case
+on_branch
+before="$(repo_state)"
+chain --from verify --only verify
+ok "--from and --only together are refused" 'refused "--from and --only"'
+chain --dry-run --from verify --only verify
+ok "… and by the dry run" 'refused "--from and --only"'
+for given in "--from verify 270" "--only pre-review 270" "--from raise-pr --base feature/11-a" "--only verify --base main" "--from pre-review --base feature/11-a 270"; do
+  new_case
+  on_branch
+  before="$(repo_state)"
+  chain $given
+  ok "$given: a start after build takes neither an issue nor --base" 'refused "takes no issue|takes no --base"'
+  chain --dry-run $given
+  ok "… and the dry run refuses it too" 'refused "takes no issue|takes no --base"'
+done
+for stage in "--only build" "--from build"; do
+  new_case
+  before="$(repo_state)"
+  chain $stage
+  ok "$stage with no issue is refused" 'refused "needs an issue"'
+  chain --dry-run $stage
+  ok "… and by the dry run" 'refused "needs an issue"'
+done
+for option in --from --only; do
+  new_case
+  chain $option
+  ok "$option with no stage exits 1 with usage" '[ "$RC" = 1 ] && [ "$(calls)" = 0 ] && grep -q "usage:.*$option <stage>" <<<"$OUTPUT"'
+done
+
+for start in "--from verify" "--only raise-pr"; do
+  new_case
+  before="$(repo_state)"
+  chain $start
+  ok "$start with main checked out is refused" 'refused "main is checked out"'
+  new_case
+  on_branch; touch "$REPO/stray.txt"
+  before="$(repo_state)"
+  chain $start
+  ok "$start over uncommitted changes is refused" 'refused "working tree is not clean"'
+done
+new_case
+on_branch; git -C "$REPO" checkout -q --detach
+before="$(repo_state)"
+chain --from verify
+ok "a detached HEAD is no branch to start on" 'refused "no branch is checked out"'
+
+for start in "--from pre-review" "--only pre-review"; do
+  new_case
+  on_branch; no_records
+  before="$(repo_state)"
+  chain $start
+  ok "$start with no open pull request is refused, whether or not records are kept" 'refused "no open pull request"'
+  new_case
+  on_branch; has_pr; git -C "$REPO" commit -q --allow-empty -m "not pushed"
+  before="$(repo_state)"
+  chain $start
+  ok "$start with commits the pull request does not hold is refused" 'refused "different commits"'
+done
+
+for start in "--from verify" "--from raise-pr" "--only raise-pr"; do
+  new_case
+  on_branch; has_pr
+  before="$(repo_state)"
+  chain $start
+  ok "$start on a branch that already has an open pull request is refused" 'refused "already has an open pull request"'
+done
+for not_this in '{isCrossRepository: true}' '{state: "MERGED"}' '{headRefName: "feature/271-y"}'; do
+  new_case
+  on_branch; has_pr "$not_this"; no_records
+  reply 1 "$(raised)"
+  chain --only raise-pr
+  ok "a pull request that is not the branch's open one does not stop raise-pr: $not_this" '[ "$RC" = 0 ] && [ "$(calls)" = 1 ]'
+done
+
+# SCENARIO: A run that would log nothing is refused
+new_case
+on_branch
+before="$(repo_state)"
+chain --only verify
+ok "no stage starts, and the run is said to need an open pull request for its record" 'refused "record.*open pull request|open pull request.*record"'
+new_case
+before="$(repo_state)"
+chain --only build 270
+ok "build alone is refused in a repository that keeps records, since it opens no pull request" 'refused "record.*pull request|pull request.*record"'
+new_case
+on_branch; no_records
+reply 1 "$(verified)"
+chain --only verify
+ok "a repository that keeps no records is not refused for having no pull request" '[ "$RC" = 0 ] && [ "$(calls)" = 1 ] && [ "$(dispatches)" = 0 ] && grep -qF "names no stats repository" <<<"$OUTPUT"'
+
+echo "A partial run is refused where GitHub cannot be read:"
+new_case
+on_branch; has_pr; touch "$STUB_DIR/gh-fail-settings"
+before="$(repo_state)"
+chain --only verify
+ok "main's settings unreadable: the reason says so" 'refused "keeps records could not be read.*HTTP 502"'
+new_case
+on_branch; touch "$STUB_DIR/gh-fail-pr-list"
+before="$(repo_state)"
+chain --only verify
+ok "the pull requests unreadable: the reason says so" 'refused "has an open pull request could not be read.*HTTP 502"'
+new_case
+on_branch; rm "$STUB_DIR/repo"
+before="$(repo_state)"
+chain --from verify
+ok "origin's repository unreadable: the reason says what could not be read" 'refused "keeps records.*open pull request.*could not be read"'
+new_case
+on_branch; git -C "$REPO" remote remove origin
+before="$(repo_state)"
+chain --from verify
+ok "… as with no origin at all" 'refused "keeps records.*open pull request.*could not be read"'
+new_case
+touch "$STUB_DIR/gh-fail-settings"
+before="$(repo_state)"
+chain --only build 270
+ok "build alone too" 'refused "keeps records could not be read"'
+
+echo "A partial run keeps the record of every stage that started, under the branch's pull request:"
+new_case
+on_branch; has_pr
+reply 1 "$(failed 'suite red')"; costs 1 2000 2.50
+chain --only verify
+ok "a failed stage's record is kept" '[ "$RC" = 1 ] && closing | head -n 1 | grep -qxF "chain: FAILED at [2/4] verify — suite red" && [ "$(sent "[.pr] + [.records[] | .run, .outcome]")" = "[9,\"Verify\",\"failed\"]" ]'
+new_case
+on_branch; opens_pr 2
+reply 1 "$(verified)"; reply 2 "$(failed 'could not link the issue')"
+chain --from verify
+ok "raise-pr failing after it opened the pull request: both records are kept under it" '[ "$RC" = 1 ] && [ "$(sent "[.pr] + [.records[].run]")" = "[9,\"Verify\",\"Raise PR\"]" ]'
+new_case
+on_branch
+reply 1 "$(failed 'suite red')"
+chain --from verify
+ok "with no pull request by the end, nothing is sent, and said so" '[ "$RC" = 1 ] && [ "$(dispatches)" = 0 ] && grep -qF "has no open pull request, so no records were sent" <<<"$OUTPUT"'
+new_case
+on_branch; has_pr
+reply 1 '{"schema": 1, "outcome": "pre-reviewed", "pr": "https://github.com/o/r/pull/10"}'
+chain --only pre-review
+ok "a pre-review naming another pull request fails, its record kept under the branch's own" '[ "$RC" = 1 ] && closing | head -n 1 | grep -qF "FAILED at [4/4] pre-review" && [ "$(sent "[.pr, .records[0].outcome]")" = "[9,\"failed\"]" ]'
+
+echo "A partial run after build is on the base the branch records, whatever the stack setting says:"
+# stacked — the case repo on feature/270-x, recording feature/12-b as its base.
+stacked() {
+  git -C "$REPO" checkout -q -b feature/12-b
+  git -C "$REPO" update-ref refs/remotes/origin/feature/12-b HEAD
+  git -C "$REPO" checkout -q -b feature/270-x
+  git -C "$REPO" config branch.feature/270-x.gafferBase feature/12-b
+  git -C "$REPO" config branch.feature/270-x.gafferBaseCommit "$(git -C "$REPO" rev-parse HEAD)"
+  git -C "$REPO" commit -q --allow-empty -m "Refs #270: the work"
+}
+for stack in true false; do
+  new_case
+  settings "{\"stack\": $stack}"
+  stacked
+  open_pr 22 feature/12-b main
+  open_pr 40 feature/99-z main
+  has_pr '{baseRefName: "feature/12-b", isDraft: true}'
+  cat > "$STUB_DIR/act-1" <<'ACT'
+jq 'map(if .number == 9 then .isDraft = false else . end)' "$STUB_DIR/prs.json" > "$STUB_DIR/prs.tmp" && mv "$STUB_DIR/prs.tmp" "$STUB_DIR/prs.json"
+ACT
+  reply 1 "$(pre_reviewed)"
+  chain --from pre-review
+  ok "stack $stack: a succeeded pre-review finishes the stack, on the recorded base" '[ "$RC" = 0 ] && [ "$(posts)" = "repos/o/r/stacks {\"pull_requests\":[22,9]}" ]'
+done
+new_case
+settings '{"stack": true}'
+stacked
+open_pr 40 feature/99-z main
+has_pr '{baseRefName: "feature/12-b"}'
+reply 1 "$(failed 'suite red')"
+chain --only verify
+ok "a stopped partial run counts over the recorded base" '[ "$RC" = 1 ] && grep -qF "feature/270-x holds 1 commit(s) over feature/12-b" <<<"$OUTPUT"'
+new_case
+stacked
+open_pr 22 feature/12-b main
+has_pr '{baseRefName: "feature/12-b"}'
+reply 1 "$(verified)"
+chain --only verify
+ok "a run that stops before pre-review finishes no stack" '[ "$RC" = 0 ] && [ -z "$(posts)" ]'
+
+echo "Listing a partial run shows its stages only, and checks nothing:"
+listed() { grep -oE "^  [0-9]\. [a-z-]+" <<<"$OUTPUT" | tr -d ' ' | paste -sd,; }
+new_case
+touch "$REPO/stray.txt"
+before="$(repo_state)"
+chain --dry-run --from verify
+ok "--from verify lists verify onwards, over main and a dirty tree, with no gh call" '[ "$RC" = 0 ] && [ "$(listed)" = "2.verify,3.raise-pr,4.pre-review" ] && [ "$(calls)" = 0 ] && [ "$(gh_calls)" = 0 ] && [ "$(repo_state)" = "$before" ]'
+ok "and names each stage's model and effort" 'grep -qF "3. raise-pr: /gaffer:raise-pr --draft (m-raise, medium)" <<<"$OUTPUT"'
+chain --dry-run --only raise-pr
+ok "--only lists the one stage" '[ "$RC" = 0 ] && [ "$(listed)" = "3.raise-pr" ] && [ "$(gh_calls)" = 0 ]'
+chain --dry-run --only build 270
+ok "build alone too, with no check of records" '[ "$RC" = 0 ] && [ "$(listed)" = "1.build" ] && [ "$(gh_calls)" = 0 ]'
+new_case
+settings '{"stages": {"verify": {"effort": "hgih"}}}'
+chain --dry-run --only pre-review
+ok "bad settings are refused by a partial listing too" '[ "$RC" = 78 ]'
+
 echo ""
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" = 0 ]
