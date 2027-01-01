@@ -741,9 +741,7 @@ ok "records.jsonl includes them on every run record" \
   '[ "$(jq -s -c "[.[] | select(.run != \"Closed\") | [.chainRunId, .gafferVersion, .claudeCodeVersion]] | unique" "$ROOT/out/records.jsonl")" = "[[\"11111111-2222-4333-8444-555555555555\",\"0.1.8\",\"2.1.302\"]]" ]'
 
 echo "A stats repository's sources.txt decides whose records are stored:"
-# listed <line…> — a new case whose sources.txt holds those lines.
-listed() { new_case; printf '%s\n' "$@" > "$ROOT/sources.txt"; }
-# deliver <repo> — store a one-record bundle from that source repository.
+sources() { new_case; printf '%s\n' "$@" > "$ROOT/sources.txt"; }
 deliver() { bundle "$1" 5 "$(rec Verify 2026-12-07T10:00:00Z 1 m high)"; run store bundle.json; }
 took() { [ "$RC" = 0 ] && [ -n "$(find "$ROOT/records/$1/5" -name '*.json' 2>/dev/null)" ]; }
 # turned_away <repo> — the last delivery failed, naming it as not listed, and stored nothing of it.
@@ -757,7 +755,7 @@ deliver Octo/eval-app-694
 ok "with no list, any repository's records are stored" 'took Octo/eval-app-694'
 
 # SCENARIO: A listed repository's records are kept
-listed Octo/App
+sources Octo/App
 deliver Octo/App
 ok "a listed repository's records are stored" 'took Octo/App'
 run build
@@ -771,38 +769,50 @@ ok "nothing is stored and the output is unchanged" \
   'diff -r "$ROOT/records" "$ROOT/records.before" >/dev/null && diff -r "$ROOT/out" "$ROOT/out.before" >/dev/null'
 
 # SCENARIO: A pattern lets in a family of repositories
-listed 'Octo/eval-*'
+sources 'Octo/eval-*'
 deliver Octo/eval-app-694
 ok "a repository the pattern matches is stored" 'took Octo/eval-app-694'
 deliver Octo/App
 ok "one it does not match is refused" 'turned_away Octo/App'
 
-listed '*/*'
+sources '*/*'
 deliver Octo/App
 ok "*/* matches every repository" 'took Octo/App'
-listed 'Oct*/Ap*'
+sources 'Oct*/Ap*'
 deliver Octo/App
 ok "a * stands for characters within the owner and within the name" 'took Octo/App'
 deliver Other/App
 ok "and the rest of each part still has to match" 'turned_away Other/App'
-listed Octo/App.Web
+sources Octo/App.Web
 deliver Octo/AppxWeb
 ok "a dot in an entry is only a dot" 'turned_away Octo/AppxWeb'
 
 for entry in octo/App Octo/app 'Octo/ap*' 'oct*/App'; do
-  listed "$entry"
+  sources "$entry"
   deliver Octo/App
   ok "capitals count: $entry does not match Octo/App" 'turned_away Octo/App'
 done
-listed o/R
+sources o/R
 mkdir -p "$ROOT/records/o/R"
 deliver o/r
 ok "an existing folder spelled as the entry does not let a differently spelled name in" \
   '[ "$RC" != 0 ] && grep -qF "not on the list" <<<"$OUTPUT" && [ -z "$(find "$ROOT/records" -type f)" ]'
 
-listed '' o/a '   ' o/r ''
+sources '' o/a '   ' o/r ''
 deliver o/r
 ok "blank lines are ignored" 'took o/r'
+sources o/r o/other
+deliver o/r
+ok "an entry still counts when one after it does not match" 'took o/r'
+for name in Acme-2/my_app-3.x o/.github; do
+  sources "$name"
+  deliver "$name"
+  ok "every character a name may use is accepted: $name" 'took "$name"'
+done
+sources o/other
+bundle o/r 5 "$(rec Verify 2026-12-07T10:00:00Z 1 m high)"
+OUTPUT="$(cd "$SB" && bash "$SCRIPT" store "$ROOT/bundle.json" "$ROOT" 2>&1)"; RC=$?
+ok "the list is read from the root given, wherever store runs from" 'turned_away o/r'
 new_case
 printf 'o/a\no/r' > "$ROOT/sources.txt"
 deliver o/r
@@ -817,7 +827,7 @@ new_case
 : > "$ROOT/sources.txt"
 deliver o/r
 ok "an empty list refuses, saying it is empty" 'unusable empty'
-listed '' '  '
+sources '' '  '
 deliver o/r
 ok "a list of blank lines alone is empty" 'unusable empty'
 new_case
@@ -829,12 +839,12 @@ ln -s nowhere "$ROOT/sources.txt"
 deliver o/r
 ok "a list linked to nothing cannot be read either" 'unusable "cannot be read"'
 for entry in '*' '?' 'o/r?' 'o /r' 'o/r ' ' o/r' 'o/r/x' o /r o/ o//r '# a comment' 'o/[r]' o_o/r o/.. ; do
-  listed o/r "$entry"
+  sources o/r "$entry"
   deliver o/r
   ok "an entry that is not valid refuses even a listed repository: '$entry'" 'unusable "$entry"'
 done
 
-listed o/other
+sources o/other
 deliver o/r
 ok "refused before the list is corrected" 'turned_away o/r'
 echo o/r >> "$ROOT/sources.txt"

@@ -51,8 +51,8 @@ die() { echo "stats: $*" >&2; exit 1; }
 # is_record_bundle <file> — whether pr-record.sh keeps it as a bundle.
 is_record_bundle() { bash "$RECORD" check "$1" >/dev/null 2>&1; }
 
-# An entry of sources.txt: an owner, one slash and a name, in the characters a record's repository
-# name may use (pr-record.sh's shape check), plus *.
+# An entry of sources.txt, in the characters pr-record.sh's shape check allows a repository name,
+# plus *.
 ENTRY='^[A-Za-z0-9*-]+/[A-Za-z0-9._*-]+$'
 
 # check_source <root> <repo> — stop unless <root> has no sources.txt, or a usable one listing <repo>.
