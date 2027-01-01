@@ -64,6 +64,8 @@ check_source() {
     || die "sources.txt cannot be read, so every delivery is refused; nothing was stored."
   # The bracket ranges in ENTRY are ASCII's in the C locale alone.
   local LC_ALL=C
+  # A byte-order mark is no part of the first entry.
+  content=${content#$'\xef\xbb\xbf'}
   while IFS= read -r line; do
     line=${line%$'\r'}
     [[ $line =~ [^[:space:]] ]] || continue

@@ -821,6 +821,10 @@ new_case
 printf 'o/a\r\n\r\no/r\r\n' > "$ROOT/sources.txt"
 deliver o/r
 ok "a list with Windows line endings reads the same" 'took o/r'
+new_case
+printf '\357\273\277o/r\r\n' > "$ROOT/sources.txt"
+deliver o/r
+ok "a list saved with a byte-order mark reads the same" 'took o/r'
 
 # SCENARIO: A list that cannot be used
 new_case
