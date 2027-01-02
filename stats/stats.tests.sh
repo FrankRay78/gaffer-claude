@@ -704,6 +704,42 @@ for key in model effort; do
   ok "a bundle whose record's $key is null is refused, storing nothing" '[ "$RC" != 0 ] && [ ! -e "$ROOT/records" ]'
 done
 
+# built_from <jq filter> — a case holding one pull request's records, each run record changed by
+# the filter, stored and built.
+built_from() {
+  local filter=$1 r records=()
+  new_case
+  for r in "${old[@]}"; do records+=("$(jq -c "if .run == \"Closed\" then . else $filter end" <<<"$r")"); done
+  bundle o/r 5 "${records[@]}"
+  run store bundle.json
+  [ "$RC" != 0 ] || run build
+}
+rm -f "$SB/id"
+old=(
+  "$(rec Build 2026-12-01T10:00:00Z 1.00 claude-opus-5-5 max)"
+  "$(rec Verify 2026-12-01T11:00:00Z 2.50 claude-opus-5-5 max '' "$(findings 1 2 3 n 4 5)")"
+  "$(rec 'PR Review' 2026-12-01T14:00:00Z 5.00 claude-opus-5-5 high '{"risk":"Medium"}' "$(findings 0 1 0 0 n 1)" \
+     | jq -c '. + {reviewId: 7, items: [{n: 1, severity: "major", kind: "tests", file: "a.sh", line: 2, summary: "s", verdict: "confirmed", outcome: "open"}]}')"
+  "$(closed 2026-12-02T10:00:00Z true t 1 2 3 4 5 6)"
+)
+
+# SCENARIO: Existing records are untouched
+echo "Records made before the chain run and version fields are built from as they are:"
+built_from .
+ok "they are stored and built from, none left out" '[ "$RC" = 0 ] && [ "$(wc -l < "$ROOT/out/records.jsonl")" = 4 ] && [ ! -e "$ROOT/out/build-errors.txt" ]'
+ok "records.jsonl holds each as it was stored, with nothing added but its repository and pull request" \
+  '[ "$(jq -S -c "del(.repo, .pr)" "$ROOT/out/records.jsonl")" = "$(printf "%s\n" "${old[@]}" | jq -S -c .)" ]'
+before=$ROOT
+
+echo "The new fields change no column or value of the CSV files, and records.jsonl includes them:"
+built_from '. + {chainRunId: "11111111-2222-4333-8444-555555555555", gafferVersion: "0.1.8", claudeCodeVersion: "2.1.302"}'
+ok "records carrying them are stored and built from" '[ "$RC" = 0 ] && [ "$(wc -l < "$ROOT/out/records.jsonl")" = 4 ]'
+for csv in costs findings-counts findings; do
+  ok "$csv.csv is the same as without them" 'cmp -s "$before/out/$csv.csv" "$ROOT/out/$csv.csv"'
+done
+ok "records.jsonl includes them on every run record" \
+  '[ "$(jq -s -c "[.[] | select(.run != \"Closed\") | [.chainRunId, .gafferVersion, .claudeCodeVersion]] | unique" "$ROOT/out/records.jsonl")" = "[[\"11111111-2222-4333-8444-555555555555\",\"0.1.8\",\"2.1.302\"]]" ]'
+
 echo ""
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" = 0 ]

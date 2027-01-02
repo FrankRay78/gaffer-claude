@@ -3,9 +3,9 @@
 # pr-record.sh — make the record of a run or of a pull request's close, and ship records to the
 # stats repository a source repository names.
 #
-# A RECORD is one run's name, time, reviewed commit, the gaffer commit that ran it, the model it ran
-# on and its effort, duration and turns, how it ended, cost and findings counts, or a closed pull
-# request's Closed record. chain.sh makes one per stage, and a
+# A RECORD is one run's name, time, reviewed commit, the gaffer commit that ran it, the gaffer and
+# Claude Code versions, the model it ran on and its effort, duration and turns, how it ended, cost and
+# findings counts, or a closed pull request's Closed record. chain.sh makes one per stage, and a
 # repository's workflows one per posted review round and per close. A
 # record never holds report text. The chain's Raise PR record also carries the pull request's title.
 #
@@ -16,7 +16,9 @@
 # SCHEMA 2, the one schema. Every record has an id (a version 4 UUID, made here and never
 # changed); a run's record has the model the run's own session ran on, as the opening init message
 # of its reply names it, or `--model` where the reply holds none, and the effort as `--effort` gives
-# it, neither ever null, the commit of the gaffer checkout this script is in, whether the run
+# it, neither ever null, the commit of the gaffer checkout this script is in, the gaffer plugin's
+# version there and the Claude Code version that init message names, either version left out where it
+# cannot be read, the chain run's identifier where `--chain-run-id` gives one, whether the run
 # succeeded or failed and, on a failure, a reason where the stage gave one, the duration, API
 # duration and turns the result message gave, and, for a review round, whether it ran with notes;
 # with --review-from-report a
@@ -29,7 +31,8 @@
 # lines from GitHub's file list. Records are bundled with the source repository
 # and are what a stats repository keeps (docs/chain.md → The record). `stats-repo` reads the stats
 # repository a source repository's main settings name, and `ship` dispatches a bundle to it
-# (docs/chain.md → Shipping to a stats repository).
+# (docs/chain.md → Shipping to a stats repository). `new-id` prints a version 4 UUID, which the chain
+# uses to mark one run's records.
 #
 # Prerequisites: jq on PATH; for `close`, `stats-repo` and `ship`, gh signed in with permission to
 # read the repository, and for `ship` to run the stats repository's workflows. Tests:
@@ -39,7 +42,8 @@
 #                  [--commit <sha>] (--findings <json> | --findings-from-report | --no-findings)
 #                  --model <model> --effort <effort> [--review-from-report]
 #                  [--outcome succeeded|failed] [--reason <text>] [--with-notes | --without-notes]
-#                  [--review-id <id>] [--title <title>]
+#                  [--review-id <id>] [--title <title>] [--chain-run-id <id>]
+#           pr-record.sh new-id
 #           pr-record.sh close <pull-request-url>
 #           pr-record.sh bundle --repo <owner>/<name> <pr-number> <record-file>...
 #           pr-record.sh check <bundle-file>
@@ -51,7 +55,8 @@ set -euo pipefail
 PR_URL='^https://github\.com/([^/[:space:]]+/[^/[:space:]]+)/pull/([0-9]+)$'
 
 usage() {
-  echo "usage: pr-record.sh make (--run <name> | --follow-up <n>) --result <file> [--at <time>] [--commit <sha>] (--findings <json> | --findings-from-report | --no-findings) --model <model> --effort <effort> [--review-from-report] [--outcome succeeded|failed] [--reason <text>] [--with-notes | --without-notes] [--review-id <id>] [--title <title>]" >&2
+  echo "usage: pr-record.sh make (--run <name> | --follow-up <n>) --result <file> [--at <time>] [--commit <sha>] (--findings <json> | --findings-from-report | --no-findings) --model <model> --effort <effort> [--review-from-report] [--outcome succeeded|failed] [--reason <text>] [--with-notes | --without-notes] [--review-id <id>] [--title <title>] [--chain-run-id <id>]" >&2
+  echo "       pr-record.sh new-id" >&2
   echo "       pr-record.sh close <pull-request-url>" >&2
   echo "       pr-record.sh bundle --repo <owner>/<name> <pr-number> <record-file>..." >&2
   echo "       pr-record.sh check <bundle-file>" >&2
@@ -66,6 +71,8 @@ die() { echo "pr-record: $*" >&2; exit 1; }
 # what check would. They are tested with jq, as check tests them: a bash bracket range depends on
 # the locale.
 MODEL_REGEX='\A[A-Za-z0-9][A-Za-z0-9._:@/\[\]-]{0,99}\z'
+VERSION_REGEX='\A[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}\z'
+UUID4_REGEX='\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z'
 REPO_REGEX='\A[A-Za-z0-9-]+/(?!\.+\z)[A-Za-z0-9._-]+\z'
 EFFORTS='low medium high xhigh max'
 ID_PATTERN='^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
@@ -92,14 +99,14 @@ MESSAGES='
 RESULT_MESSAGE="$MESSAGES"'
   | map(select((type == "object") and (.type == "result"))) | last'
 
-# model_of <result-file> — the model the run's own session ran on, as the init message that opens it
-# names it, or nothing where the file holds none a record can carry. Never read from the cost's
-# modelUsage, which holds the subagents' models too.
-model_of() {
+# init_field <result-file> <field> <regex> — that field of the init message that opens the run's own
+# session, or nothing where the file holds none a record can carry. The model is never read from the
+# cost's modelUsage, which holds the subagents' models too.
+init_field() {
   [ -f "$1" ] && [ -r "$1" ] || return 0
-  jq -s -r --arg p "$MODEL_REGEX" "$MESSAGES"'
+  jq -s -r --arg k "$2" --arg p "$3" "$MESSAGES"'
     | map(select((type == "object") and (.type == "system") and (.subtype == "init"))) | first
-    | .model | strings | select(test($p))' "$1" 2>/dev/null || true
+    | .[$k] | strings | select(test($p))' "$1" 2>/dev/null || true
 }
 
 # cost_of <result-file> — the fields a cost is read from, as a result object, and nothing else of
@@ -139,6 +146,21 @@ gaffer_commit() {
   git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse HEAD 2>/dev/null </dev/null || true
 }
 
+# gaffer_version — the gaffer plugin's version in that checkout, or nothing where its plugin.json
+# gives none a record can carry.
+gaffer_version() {
+  jq -r --arg p "$VERSION_REGEX" '.version | strings | select(test($p))' \
+    "$(dirname "${BASH_SOURCE[0]}")/../plugin/.claude-plugin/plugin.json" 2>/dev/null </dev/null || true
+}
+
+print_id() {
+  [ $# -eq 0 ] || refuse "new-id takes nothing"
+  local id
+  id=$(new_id)
+  [[ $id =~ $ID_PATTERN ]] || die "could not make an id."
+  printf '%s\n' "$id"
+}
+
 # report_line <result-file> — the `{"findings": …}` object that ends the run's report, or nothing.
 # Read from the final non-blank line, or the line above a closing code fence.
 report_line() {
@@ -168,7 +190,7 @@ readable_findings() {
 make_record() {
   local run='' follow_up='' result='' at='' commit='' source='' findings='' report='' round=''
   local model='' effort='' review_from_report=0 review='' outcome=succeeded reason='' notes=''
-  local review_id='' raw='' detail='{}' title=''
+  local review_id='' raw='' detail='{}' title='' chain_run=''
   while [ $# -gt 0 ]; do
     case "$1" in
       --run) [ $# -ge 2 ] || refuse "$1 needs a value"; run=$2; shift 2 ;;
@@ -190,6 +212,8 @@ make_record() {
       --review-id) [ $# -ge 2 ] || refuse "$1 needs a value"; review_id=$2; shift 2
         [[ $review_id =~ ^[1-9][0-9]{0,17}$ ]] || refuse "--review-id needs a whole number above nought" ;;
       --title) [ $# -ge 2 ] || refuse "$1 needs a value"; title=$2; shift 2 ;;
+      --chain-run-id) [ $# -ge 2 ] || refuse "$1 needs a value"; chain_run=$2; shift 2
+        matches "$chain_run" "$UUID4_REGEX" || refuse "--chain-run-id needs a version 4 UUID" ;;
       --with-notes|--without-notes)
         [ -z "$notes" ] || refuse "make is told once whether the run had notes"
         notes=${1#--}; shift ;;
@@ -267,17 +291,20 @@ make_record() {
   [ -n "$model" ] || refuse "make needs --model"
   [ -n "$effort" ] || refuse "make needs --effort"
   local ran
-  ran=$(model_of "$result")
+  ran=$(init_field "$result" model "$MODEL_REGEX")
   [ -z "$ran" ] || model=$ran
 
-  local id gaffer
+  local id gaffer version claude_code
   id=$(new_id)
   [[ $id =~ $ID_PATTERN ]] || die "could not make a record id; no record was made."
   gaffer=$(gaffer_commit)
   [[ $gaffer =~ ^[0-9a-f]{7,64}$ ]] || die "could not read the commit of the gaffer checkout; no record was made."
+  version=$(gaffer_version)
+  claude_code=$(init_field "$result" claude_code_version "$VERSION_REGEX")
   jq -n -c --arg id "$id" --arg run "$run" --arg at "$at" --arg commit "$commit" \
     --arg model "$model" --arg effort "$effort" --arg gaffer "$gaffer" --arg outcome "$outcome" \
     --arg reason "$reason" --arg notes "$notes" --arg reviewid "$review_id" --arg title "$title" \
+    --arg chainrun "$chain_run" --arg version "$version" --arg claudecode "$claude_code" \
     --slurpfile detail_file <(printf '%s' "$detail") --argjson figures "$(run_figures_of "$result")" \
     --argjson cost "$(cost_of "$result")" --arg findings "$findings" --arg review "$review" "$TITLE_UNSAFE$FINDING_DEFS"'
     def or_null: if . == "" then null else . end;
@@ -285,6 +312,9 @@ make_record() {
     $detail_file[0] as $detail
     | {id: $id, run: $run, at: $at, commit: ($commit | or_null), model: $model,
      effort: $effort, gaffer: $gaffer, outcome: $outcome, cost: $cost}
+    + (if $chainrun == "" then {} else {chainRunId: $chainrun} end)
+    + (if $version == "" then {} else {gafferVersion: $version} end)
+    + (if $claudecode == "" then {} else {claudeCodeVersion: $claudecode} end)
     + $figures
     + ($reason | tidy | if . == "" then {} else {reason: .} end)
     + (if $notes == "" then {} else {options: {withNotes: ($notes == "with-notes")}} end)
@@ -302,6 +332,7 @@ make_record() {
     + (if $title == "" then {} else {title: ($title | clean_title)} end)'
   # Not opened "pr-record: ": chain.sh quotes such a line as why a record could not be made.
   [ -z "$dropped" ] || echo "warning: pr-record dropped the finding entries of the $run run; its counts stand as the run gave them." >&2
+  [ -n "$version" ] || echo "warning: pr-record could not read the gaffer version; the record of the $run run has none." >&2
 }
 
 # A path pattern as a regular expression: `**/` is any number of directories, a trailing `/**`
@@ -524,6 +555,9 @@ BUNDLE_SHAPE="$TITLE_UNSAFE$FINDING_DEFS"'
     and ((has("usage") | not) or (.usage | figures(["input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"])))
     and ((has("total_cost_usd") | not) or (.total_cost_usd | type == "number"));
   def matches(pattern): type == "string" and test(pattern);
+  def uuid4: matches("\\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\z");
+  def version_string: matches("\\A[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}\\z");
+  def absent_or($k; shape): (has($k) | not) or (.[$k] | shape);
   def time: matches("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z");
   def sha: . == null or matches("\\A[0-9a-f]{7,64}\\z");
   # Refresh: nothing makes one now; one sent is still accepted.
@@ -563,12 +597,14 @@ BUNDLE_SHAPE="$TITLE_UNSAFE$FINDING_DEFS"'
       and has("withNotes") and (.withNotes | type == "boolean"))
     else has("options") | not end;
   def record: type == "object"
-    and (.id | matches("\\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\z"))
+    and (.id | uuid4)
     and (.at | time) and (.commit | sha)
     and if .run == "Closed" then only(["id", "run", "at", "commit", "close"]) and (.close | close)
-      else only(["id", "run", "at", "commit", "model", "effort", "gaffer", "outcome", "reason", "durationMs", "durationApiMs", "turns", "options", "cost", "findings", "review", "items", "settled", "reviewId", "truncated", "title"])
+      else only(["id", "run", "at", "commit", "model", "effort", "gaffer", "outcome", "reason", "durationMs", "durationApiMs", "turns", "options", "cost", "findings", "review", "items", "settled", "reviewId", "truncated", "title", "chainRunId", "gafferVersion", "claudeCodeVersion"])
         and (.run | run_name)
         and (.gaffer | type == "string" and sha) and (.outcome | IN("succeeded", "failed"))
+        and absent_or("chainRunId"; uuid4)
+        and absent_or("gafferVersion"; version_string) and absent_or("claudeCodeVersion"; version_string)
         and ((has("reason") | not) or reason)
         and figures_ok
         and options
@@ -596,6 +632,7 @@ record_main() {
   [ $# -eq 0 ] || shift
   case $command in
     make) make_record "$@" ;;
+    new-id) print_id "$@" ;;
     close) close_record "$@" ;;
     stats-repo) stats_repo "$@" ;;
     ship) ship "$@" ;;

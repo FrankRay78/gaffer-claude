@@ -39,14 +39,14 @@
 #
 # RECORDS. Each stage's reply carries the tokens and API cost of its run, and the verify and
 # pre-review verdicts their findings counts. Where raise-pr's verdict named the pull request it
-# opened, every stage that started gets a record, naming its model and effort — its cost unknown
-# where its reply carried no figures — and the chain sends them, through stats/pr-record.sh,
-# once, after the last stage that ran, success or failure, to the gaffer-record.yml of the
-# stats repository main's .gaffer/chain.json names as stats.repo. Where it names none, nothing is
-# recorded. The Raise PR record carries the pull request's title. The verdict's URL is a model's,
-# so records are sent only for a pull request confirmed as the checked-out branch's on origin's
-# repository, and not at all when the pre-review names another one. Records not sent, or a dispatch
-# refused, are reported in one line and change no outcome.
+# opened, every stage that started gets a record, naming its model and effort and one identifier the
+# run's records share — its cost unknown where its reply carried no figures — and the chain sends
+# them, through stats/pr-record.sh, once, after the last stage that ran, success or failure, to the
+# gaffer-record.yml of the stats repository main's .gaffer/chain.json names as stats.repo. Where it
+# names none, nothing is recorded. The Raise PR record carries the pull request's title. The
+# verdict's URL is a model's, so records are sent only for a pull request confirmed as the
+# checked-out branch's on origin's repository, and not at all when the pre-review names another one.
+# Records not sent, or a dispatch refused, are reported in one line and change no outcome.
 #
 # PERMISSIONS. By default each stage runs under the repository's own permission rules, with the
 # checkout's plugin/ added as a working directory (--add-dir), and a headless session denies
@@ -683,9 +683,11 @@ unconfirmed_pr() {
 # shows it ran on, or failing that the one it was started with, their paths left in $RECORD_FILES.
 # Fails where one could not be made.
 make_records() {
-  local pos file
+  local pos file chain_run
   local -a findings reason title
   RECORD_FILES=()
+  # Called once a run, so this is the one identifier its records share.
+  chain_run=$(bash "$PR_RECORD" new-id </dev/null) || return 1
   for pos in "${!STAGE_ROW[@]}"; do
     case ${STAGE_ROW[pos]} in
       # `null` where no counts were read, which the record keeps as unreadable.
@@ -700,7 +702,7 @@ make_records() {
     file="$COST_DIR/record-$pos.json"
     bash "$PR_RECORD" make --run "${STAGE_ROW[pos]}" --result "$COST_DIR/$pos.json" \
       --at "${STAGE_AT[pos]}" --commit "${STAGE_COMMIT[pos]}" "${findings[@]}" \
-      --model "${STAGE_MODEL[pos]}" --effort "${STAGE_EFFORT[pos]}" \
+      --model "${STAGE_MODEL[pos]}" --effort "${STAGE_EFFORT[pos]}" --chain-run-id "$chain_run" \
       --outcome "${STAGE_OUTCOME[pos]:-succeeded}" ${reason[@]+"${reason[@]}"} ${title[@]+"${title[@]}"} \
       </dev/null > "$file" || return 1
     RECORD_FILES+=("$file")
