@@ -3,9 +3,10 @@ name: Gaffer Record
 # Keeps the records a source repository ships here, and rebuilds out/ from every record kept
 # (gaffer's docs/chain.md → Setting up a stats repository). A source repository's shipping job, or
 # gaffer's chain, dispatches this workflow by this file's name with a schema 2 bundle. Each record is
-# written to records/<owner>/<repo>/<pr>/ by gaffer's stats/stats.sh, a record already kept is left
-# alone, and out/ is rebuilt and committed in this same job: a commit pushed with GITHUB_TOKEN
-# starts no other workflow, so no push-triggered rebuild would ever run.
+# written to records/<owner>/<repo>/<pr>/ by gaffer's stats/stats.sh, which, where there is a
+# sources.txt, refuses a repository it does not list; a record already kept is left alone, and out/
+# is rebuilt and committed in this same job: a commit pushed with GITHUB_TOKEN starts no other
+# workflow, so no push-triggered rebuild would ever run.
 #
 # One concurrency group, shared with gaffer-rebuild.yml, with every pending run kept in its queue
 # (`queue: max`), so commits land one at a time. Each run checks out main as it is when the run

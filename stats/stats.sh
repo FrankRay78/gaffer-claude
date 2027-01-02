@@ -14,6 +14,10 @@
 # case, and that folder keeps its spelling. Where several match, one already holding the pull request
 # wins, then one spelled exactly as sent; a record any of them holds is not stored again.
 #
+# SOURCES. Where sources.txt is at the stats repository's root, `store` takes a bundle only from a
+# repository it lists (docs/chain.md → Setting up a stats repository), and from none where the list
+# cannot be used. `build` does not read it.
+#
 # BUILD. out/costs.csv and out/findings-counts.csv, a row per pull request with a Closed record
 # (docs/chain.md → The columns of the extracts describes every column); out/findings.csv, a row per
 # finding any record lists, its outcome the latest word on it (docs/chain.md → The findings
@@ -47,6 +51,35 @@ die() { echo "stats: $*" >&2; exit 1; }
 # is_record_bundle <file> — whether pr-record.sh keeps it as a bundle.
 is_record_bundle() { bash "$RECORD" check "$1" >/dev/null 2>&1; }
 
+# An entry of sources.txt, in the characters pr-record.sh's shape check allows a repository name,
+# plus *.
+ENTRY='^[A-Za-z0-9*-]+/[A-Za-z0-9._*-]+$'
+
+# check_source <root> <repo> — stop unless <root> has no sources.txt, or a usable one listing <repo>.
+check_source() {
+  local list="$1/sources.txt" repo=$2 content line entries=0 listed=
+  # A link to nothing is a list that cannot be read, not a missing one.
+  [ -e "$list" ] || [ -L "$list" ] || return 0
+  [ -f "$list" ] && content=$(cat "$list") \
+    || die "sources.txt cannot be read, so every delivery is refused; nothing was stored."
+  # The bracket ranges in ENTRY are ASCII's in the C locale alone.
+  local LC_ALL=C
+  # A byte-order mark is no part of the first entry.
+  content=${content#$'\xef\xbb\xbf'}
+  while IFS= read -r line; do
+    line=${line%$'\r'}
+    [[ $line =~ [^[:space:]] ]] || continue
+    # ${line@Q} shows a stray space or unprintable character.
+    [[ $line =~ $ENTRY && ! $line =~ /\.+$ ]] \
+      || die "sources.txt holds ${line@Q}, which is not <owner>/<name> with an optional *, so every delivery is refused; nothing was stored."
+    entries=$((entries + 1))
+    # Each side of the slash apart, so that no * reaches across it.
+    if [[ ${repo%/*} == ${line%/*} && ${repo#*/} == ${line#*/} ]]; then listed=1; fi
+  done <<<"$content"
+  [ "$entries" -gt 0 ] || die "sources.txt is empty, so every delivery is refused; nothing was stored."
+  [ -n "$listed" ] || die "$repo is not on the list in sources.txt; nothing was stored."
+}
+
 # folder_for <root> <repo> <pr> — the <owner>/<repo> under records/ that this pull request's records
 # go to: <repo> as sent where no folder matches it.
 folder_for() {
@@ -75,6 +108,8 @@ store() {
   [[ $pr =~ ^[1-9][0-9]*$ ]] || die "$file names the pull request '$pr'; nothing was stored."
   # The repository becomes two directories: neither may climb out of records/, nor be git's own.
   case "/$repo/" in */./* | */../* | */.git/*) die "$file names the repository '$repo'; nothing was stored." ;; esac
+  # The name as sent, before it takes an existing folder's spelling.
+  check_source "$root" "$repo"
   repo=$(folder_for "$root" "$repo" "$pr") || die "$root/records could not be listed; nothing was stored."
   local dir="$root/records/$repo/$pr" kept=0 skipped=0 i path held
   local -a names ids records
