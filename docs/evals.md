@@ -18,7 +18,7 @@ An eval runs in a scratch repository, **one for each original pull request, serv
 
 Set one up in this order:
 
-1. Create it empty, and turn GitHub Actions off (*Settings → Actions → General → Disable actions*) **before anything is pushed to it**. Give it no secrets.
+1. Create it **private** and empty, and turn GitHub Actions off (*Settings → Actions → General → Disable actions*) **before anything is pushed to it**. Give it no secrets. On a public repository anyone can reply on a review thread, and a follow-up round reads the replies with permissions skipped.
 2. Push the old work.
 3. **Before its first run**, point `stats.repo` on `main` at the eval repository, since old work may still name a live one. It is set in `.gaffer/chain.json` ([`chain.md`](chain.md) → *The settings file*); add the file or the entry where there is none:
 
@@ -36,7 +36,7 @@ The chain sends its own records, once there is a pull request to keep them under
 
 ## PR Review and follow-up reviews
 
-With Actions off, no workflow reviews a pull request. Run PR Review and follow-up rounds headlessly on your own machine, from the gaffer checkout, and record and send each one ([`chain.md`](chain.md) → *Recording a review run by hand*). The record names the checkout's commit, so have no uncommitted changes there.
+With Actions off, no workflow reviews a pull request. Run PR Review and follow-up rounds headlessly yourself, in the scratch repository's checkout with the plugin loaded from your gaffer checkout, where skipping permissions is contained ([`chain.md`](chain.md) → *Permissions*), and record and send each one ([`chain.md`](chain.md) → *Recording a review run by hand*). The record names the gaffer checkout's commit, so have no uncommitted changes there.
 
 Save this outside any scratch checkout, as `eval-review.sh`, and set `gaffer` to your checkout:
 
@@ -46,6 +46,7 @@ Save this outside any scratch checkout, as `eval-review.sh`, and set `gaffer` to
 set -euo pipefail
 
 command=$1 pr=$2 model=$3 effort=$4 notes=${5:-}
+case $notes in ''|--with-notes) ;; *) echo "the fifth argument is --with-notes or nothing, not '$notes'" >&2; exit 1 ;; esac
 gaffer=~/Repos/gaffer-claude
 record_sh="$gaffer/stats/pr-record.sh"
 
@@ -54,10 +55,12 @@ stats=$(bash "$record_sh" stats-repo "$repo")
 [ "${stats##*/}" = gaffer-claude-eval ] \
   || { echo "main of $repo names '$stats' as its stats repository, not the eval repository" >&2; exit 1; }
 
-# The marked reviews on the pull request, as "<review id> <commit>", oldest first.
+# Your marked reviews on the pull request, as "<review id> <commit>", oldest first.
+me=$(gh api user --jq .login)
+export me
 marked() {
   gh api --paginate "repos/$repo/pulls/$pr/reviews" \
-    --jq '.[] | select(((.body // "") | contains("<!-- review-pr -->")) and .state != "PENDING") | "\(.id) \(.commit_id)"'
+    --jq '.[] | select(.user.login == $ENV.me and ((.body // "") | contains("<!-- review-pr -->")) and .state != "PENDING") | "\(.id) \(.commit_id)"'
 }
 
 work=$(mktemp -d)
@@ -92,7 +95,7 @@ bash ~/eval-review.sh review-pr 1 <model> <effort>
 bash ~/eval-review.sh review-followup 1 <model> <effort>
 ```
 
-A follow-up round needs an earlier review on the pull request. The script skips permissions because a headless review cannot write its files without that; [`chain.md`](chain.md) → *Permissions* says what it exposes and where it is safe. `ship` only dispatches: the record is kept once the eval repository's *Gaffer Record* run succeeds.
+A follow-up round needs an earlier review on the pull request. It counts every review of yours there as an earlier round, whatever model posted it, so give each PR Review you will follow up its own pull request. The script skips permissions because a headless review cannot write its files without that; [`chain.md`](chain.md) → *Permissions* says what it exposes and where it is safe. `ship` only dispatches: the record is kept once the eval repository's *Gaffer Record* run succeeds.
 
 ## Reading what is logged
 
