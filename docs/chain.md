@@ -271,6 +271,16 @@ The plugin ships no workflow for a source repository to copy; [`stats/pr-record.
 
 A failed record or ship step is reported in its own run and changes no review's posting or exit code.
 
+### Recording a review run by hand
+
+A command run by hand records nothing by itself. A `PR Review` or follow-up round run headlessly can be recorded afterwards with [`stats/pr-record.sh`](../stats/pr-record.sh), from the gaffer checkout whose `plugin/` folder the run loaded, since the record names that checkout's commit:
+
+- **Run it as the chain runs a stage**, with `claude -p … --output-format json --verbose`, and keep the reply: it is what `make --result` reads.
+- **Record it only once its post-condition holds** ([`unattended.md`](unattended.md) → *Checking the result*). The new review gives `--commit` and `--review-id`.
+- **Make, bundle and ship it.** `make` and `bundle` take what a workflow gives them (*Recording in a repository's workflows*, above). `stats-repo` prints the stats repository `main` names, and `ship` sends the bundle there with your own `gh` login, so it needs no GitHub App.
+
+[`evals.md`](evals.md) gives these as commands, for eval runs.
+
 ## The settings file
 
 `chain.sh` and `chain-next.sh` read one JSON file in the repository they run for, conventionally `.gaffer/chain.json`, committed so a change to it is reviewed. Everything in it has a default except the two things that make the runner safe to leave alone:
