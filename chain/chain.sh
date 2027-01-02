@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 #
-# chain.sh — carry one issue from a clean main to an open pull request, unattended.
+# chain.sh — carry one issue from a clean main to an open pull request, unattended, or run part of
+# that (--from, --only).
 #
-# Runs the plugin's /gaffer:build, /gaffer:verify, /gaffer:raise-pr --draft and /gaffer:pre-review
-# for the named issue, each as its own headless `claude -p` process, starting a stage only after
+# Runs the plugin's /gaffer:build, /gaffer:verify, /gaffer:raise-pr --draft and /gaffer:pre-review,
+# each as its own headless `claude -p` process, starting a stage only after
 # the previous one reported its own success verdict at the end of its report. The plugin is loaded from this script's own
 # checkout — plugin/ beside this directory — never from whatever copy
 # happens to be installed on the machine, so the stage commands always come from the same commit
@@ -15,12 +16,19 @@
 # With --base <branch> the issue is built on that branch instead, and the pull request is stacked
 # on it; the run still starts from main. With "stack": true in the settings file and no --base,
 # the branch is the one the plugin's scripts/stack.sh picks from the open pull requests. A pull
-# request so stacked is, once the last stage has succeeded, linked as a GitHub stack, or, where
+# request so stacked is, once pre-review has succeeded, linked as a GitHub stack, or, where
 # its base has merged meanwhile, given the commands that rebase it.
+#
+# With --from <stage> the run starts at that stage and goes on to the last; with --only <stage> it
+# runs that stage alone. A run that starts after build takes no issue, runs on the branch checked
+# out, whose tree must be clean, and is on the base that branch records, whatever "stack" says. A
+# run that does not go from build to pre-review is a partial one, refused before any stage where it
+# could not work or could not end with a pull request to keep its records under (docs/chain.md →
+# Starting from a stage).
 #
 # WHY. Typed by hand, the chain spends most of its wall-clock waiting for someone to read one
 # stage's report and start the next. The ordering is enforced here, outside the model, so no
-# stage can start over unverified work.
+# stage of a run starts after one that failed.
 #
 # One failure is told apart from the rest: a stage the account's own Claude usage limit cut off,
 # which is not a fault in the issue and needs no diagnosis. It is recognised from the reply's
@@ -30,22 +38,24 @@
 #
 # WHAT IT COSTS. A full run spends substantial model time — the better part of an hour — and its
 # raise-pr stage opens a real pull request as a draft; the pre-review stage pushes a fix to it
-# and marks it ready. The deliberate human act is starting the chain against
-# one named issue. The chain itself never resets, cleans, stashes, checks out or pushes, and
+# and marks it ready. The deliberate human act is starting the chain.
+# The chain itself never resets, cleans, stashes, checks out or pushes, and
 # writes no file in the repository; the branch and working tree are always exactly as the last
 # stage left them, unless a stalled stage left background work of its own still running (see the
 # time-limit note below). Its own writes are the record dispatch (see RECORDS) and, on a stacked
 # run, what stack.sh does to the finished pull request (above).
 #
 # RECORDS. Each stage's reply carries the tokens and API cost of its run, and the verify and
-# pre-review verdicts their findings counts. Where raise-pr's verdict named the pull request it
-# opened, every stage that started gets a record, naming its model and effort and one identifier the
+# pre-review verdicts their findings counts. Where there is a pull request to keep them under — the
+# one raise-pr's verdict named, or in a partial run the branch's open one as the chain itself reads
+# it — every stage that started gets a record, naming its model and effort and one identifier the
 # run's records share — its cost unknown where its reply carried no figures — and the chain sends
 # them, through stats/pr-record.sh, once, after the last stage that ran, success or failure, to the
 # gaffer-record.yml of the stats repository main's .gaffer/chain.json names as stats.repo. Where it
 # names none, nothing is recorded. The Raise PR record carries the pull request's title. The
 # verdict's URL is a model's, so records are sent only for a pull request confirmed as the
-# checked-out branch's on origin's repository, and not at all when the pre-review names another one.
+# checked-out branch's on origin's repository, and not at all when a full run's pre-review names
+# another one.
 # Records not sent, or a dispatch refused, are reported in one line and change no outcome.
 #
 # PERMISSIONS. By default each stage runs under the repository's own permission rules, with the
@@ -58,8 +68,9 @@
 # and the option cannot switch it off. Nothing here passes it unasked.
 #
 # Prerequisites: git, claude, gh, jq and timeout on PATH; claude and gh signed in; a clean main
-# in the repository the chain is started from. The tools being on PATH and the starting point are
-# checked before the first stage starts, so a missing one names itself; sign-in is not checked.
+# in the repository the chain is started from, or for a run that starts after build a clean tree on
+# the branch it is to run on. The tools being on PATH and the starting point are checked before the
+# first stage starts, so a missing one names itself; sign-in is not checked.
 # Tests: chain.tests.sh beside this file.
 #
 # SETTINGS. Each stage's `model` and `effort` is its row in chain.json beside this file,
@@ -68,9 +79,10 @@
 # over that one field by field, and a run with neither runs on the rows of chain.json alone. Of the
 # repository's file the chain reads three keys: `stages` — rows for the stages a workflow starts sit
 # there too, for stage-flags.sh, and change nothing here — `skip_permissions` (see PERMISSIONS)
-# and `stack` (above). It refuses a file that still names `pre_review`, the opt-in that made the
-# pre-review stage optional: every run now includes it, and a file that says otherwise is one whose
-# author expects something else.
+# and `stack` (above). A run that starts after build reads a committed .gaffer/chain.json as local
+# main holds it (docs/chain.md → Starting from a stage). It refuses a file that still names
+# `pre_review`, the opt-in that made the pre-review stage optional: every full run now includes it,
+# and a file that says otherwise is one whose author expects something else.
 # THE ISSUE is named however the repository's tracker names it, and is handed to the stages as
 # typed: this script never looks it up, and reads it only to keep the issue's own pull request
 # from being chosen as its base. Reading it is an operation of the tracker skill
@@ -114,8 +126,10 @@ USAGE_LIMIT_EXIT=75
 CONFIG_EXIT=78
 
 usage() {
-  echo "usage: chain.sh [--dry-run] [--skip-permissions] [--settings <file>] [--base <branch>] <issue>" >&2
-  echo "  <issue>: one issue, as the repository's tracker names it; it is handed to the stages as typed" >&2
+  echo "usage: chain.sh [--dry-run] [--skip-permissions] [--settings <file>] [--base <branch>] [--from <stage> | --only <stage>] <issue>" >&2
+  echo "  <issue>: one issue, as the repository's tracker names it; it is handed to the stages as typed; none where the run starts after build" >&2
+  echo "  --from <stage>: start at build, verify, raise-pr or pre-review and run every stage after it; after build, on the branch checked out" >&2
+  echo "  --only <stage>: run that stage alone" >&2
   echo "  --base <branch>: build the issue on this branch, as origin holds it, instead of main or the branch the stack setting picks" >&2
   echo "  --dry-run: list the stages that would run, and run nothing" >&2
   echo "  --skip-permissions: run every stage with --dangerously-skip-permissions (see docs/chain.md)" >&2
@@ -127,6 +141,8 @@ skip_permissions=0
 settings_file=
 settings_named=0
 base=
+from=
+only=
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) dry_run=1; shift ;;
@@ -135,21 +151,66 @@ while [ $# -gt 0 ]; do
     # The value becomes words of the build stage's prompt, so it must be one, and not an option.
     # Whether origin has the branch is the build stage's to check.
     --base) case ${2-} in ''|-*|*[[:space:]]*) usage; exit 1 ;; esac; base=$2; shift 2 ;;
+    --from) case ${2-} in ''|-*) usage; exit 1 ;; esac; from=$2; shift 2 ;;
+    --only) case ${2-} in ''|-*) usage; exit 1 ;; esac; only=$2; shift 2 ;;
     --*) usage; exit 1 ;;
     *) break ;;
   esac
 done
-if [ $# -ne 1 ] || [ -z "$1" ]; then usage; exit 1; fi
-issue=$1
-if [ "$settings_named" = 0 ] && [ -f .gaffer/chain.json ]; then settings_file=.gaffer/chain.json; fi
+
+refused() {
+  echo "chain: refused — $1; no stage was started."
+  exit 1
+}
+
+# The stages this run takes, by position in the full chain, which is the position a partial run
+# reports too: $first to $last.
+[ -z "$from" ] || [ -z "$only" ] || refused "--from and --only cannot be combined"
+first=1
+last=4
+named=${from:-$only}
+case $named in
+  ''|build) ;;
+  verify) first=2 ;;
+  raise-pr) first=3 ;;
+  pre-review) first=4 ;;
+  *) refused "no such stage: $named (the stages are build, verify, raise-pr and pre-review)" ;;
+esac
+if [ -n "$only" ]; then last=$first; fi
+partial=0
+if [ "$first" -gt 1 ] || [ "$last" -lt 4 ]; then partial=1; fi
+runs() { [ "$1" -ge "$first" ] && [ "$1" -le "$last" ]; }
+
+issue=
+if runs 1; then
+  if [ -n "$named" ] && [ -z "${1-}" ]; then refused "a run that starts at build needs an issue"; fi
+  if [ $# -ne 1 ] || [ -z "$1" ]; then usage; exit 1; fi
+  issue=$1
+else
+  [ $# -eq 0 ] || refused "a run that starts after build takes no issue"
+  [ -z "$base" ] || refused "a run that starts after build takes no --base: it is on the base the branch records"
+fi
 
 config_refused() {
   echo "chain: refused — $1; no stage was started." >&2
   exit "$CONFIG_EXIT"
 }
 
+# A run that starts after build has the issue's branch checked out, so a committed
+# .gaffer/chain.json is read as local main holds it, which is what a full run reads.
+from_main=0
+if [ "$settings_named" = 0 ]; then
+  if ! runs 1 && { git ls-files --error-unmatch .gaffer/chain.json || git cat-file -e refs/heads/main:./.gaffer/chain.json; } >/dev/null 2>&1; then
+    git rev-parse -q --verify refs/heads/main >/dev/null 2>&1 \
+      || config_refused "there is no local main to read the committed .gaffer/chain.json from"
+    if git cat-file -e refs/heads/main:./.gaffer/chain.json 2>/dev/null; then from_main=1; settings_file="main's .gaffer/chain.json"; fi
+  elif [ -f .gaffer/chain.json ]; then
+    settings_file=.gaffer/chain.json
+  fi
+fi
+
 # jq reads the settings; without it a file would be blamed for a tool that is not installed.
-command -v jq >/dev/null 2>&1 || { echo "chain: refused — jq is not on PATH; no stage was started."; exit 1; }
+command -v jq >/dev/null 2>&1 || refused "jq is not on PATH"
 
 # The checkout this script sits in must hold the plugin, or --plugin-dir would load nothing and the
 # first stage would fail on an unknown command after a session had been spent, blaming the issue.
@@ -181,18 +242,23 @@ STACK=false
 settings_shown="$CHAIN_SETTINGS"
 if [ -n "$settings_file" ]; then
   settings_shown="$settings_file, over $CHAIN_SETTINGS"
-  [ -f "$settings_file" ] || config_refused "the settings file $settings_file does not exist"
-  jq -e 'type == "object"' "$settings_file" >/dev/null 2>&1 \
+  if [ "$from_main" = 1 ]; then
+    settings_json=$(git show refs/heads/main:./.gaffer/chain.json) || config_refused "the settings file $settings_file could not be read"
+  else
+    [ -f "$settings_file" ] || config_refused "the settings file $settings_file does not exist"
+    settings_json=$(cat "$settings_file" 2>/dev/null) || config_refused "the settings file $settings_file is not a JSON object"
+  fi
+  jq -e 'type == "object"' <<<"$settings_json" >/dev/null 2>&1 \
     || config_refused "the settings file $settings_file is not a JSON object"
-  if jq -e 'has("pre_review")' "$settings_file" >/dev/null; then
+  if jq -e 'has("pre_review")' <<<"$settings_json" >/dev/null; then
     config_refused "in $settings_file, pre_review is a setting that no longer exists: every chain run includes the pre-review, so remove the key"
   fi
-  file_skip=$(jq -r 'if .skip_permissions == null then false elif (.skip_permissions | type) == "boolean" then .skip_permissions else error("x") end' "$settings_file" 2>/dev/null) \
+  file_skip=$(jq -r 'if .skip_permissions == null then false elif (.skip_permissions | type) == "boolean" then .skip_permissions else error("x") end' <<<"$settings_json" 2>/dev/null) \
     || config_refused "in $settings_file, skip_permissions is not true or false"
   [ "$file_skip" != true ] || skip_permissions=1
-  STACK=$(jq -r 'if has("stack") | not then false elif (.stack | type) == "boolean" then .stack else error("x") end' "$settings_file" 2>/dev/null) \
+  STACK=$(jq -r 'if has("stack") | not then false elif (.stack | type) == "boolean" then .stack else error("x") end' <<<"$settings_json" 2>/dev/null) \
     || config_refused "in $settings_file, stack is not true or false"
-  REPO_STAGES=$(jq -e 'if .stages == null then {} elif (.stages | type) == "object" then .stages else error("x") end' "$settings_file" 2>/dev/null) \
+  REPO_STAGES=$(jq -e 'if .stages == null then {} elif (.stages | type) == "object" then .stages else error("x") end' <<<"$settings_json" 2>/dev/null) \
     || config_refused "in $settings_file, \"stages\" is not an object"
   unknown=$(jq -r --argjson p "$CHAIN_STAGES" 'keys - ($p | keys) | .[]' <<<"$REPO_STAGES" | paste -sd' ')
   [ -z "$unknown" ] || config_refused "in $settings_file, \"stages\" names no such stage: $unknown"
@@ -238,19 +304,20 @@ choose_base() {
   BUILD_PROMPT="/gaffer:build $issue"
   if [ -n "$base" ] && [ "$base" != main ]; then BUILD_PROMPT="$BUILD_PROMPT --base $base"; fi
 }
-RAISE_PR_PROMPT="/gaffer:raise-pr --draft $issue"
+RAISE_PR_PROMPT="/gaffer:raise-pr --draft${issue:+ $issue}"
 
-# Report mode reaches no claude command and writes nothing. It reaches git and gh only where the
-# stack setting has a base to read.
+# Report mode reaches no claude command and writes nothing. It reaches gh only where the stack
+# setting has a base to read, and git for that and, in a run that starts after build, for main's
+# settings. It checks nothing a partial run would be refused for beyond its command line and settings.
 if [ "$dry_run" = 1 ]; then
-  choose_base
-  echo "chain: dry run for issue $issue — nothing will be run"
+  if runs 1; then choose_base; fi
+  echo "chain: dry run${issue:+ for issue $issue} — nothing will be run"
   shown() { local m e; read -r m e <<<"$1"; echo "($m, $e)"; }
-  echo "  1. build: $BUILD_PROMPT $(shown "$BUILD_MODEL_EFFORT")"
-  echo "  2. verify: /gaffer:verify $(shown "$VERIFY_MODEL_EFFORT")"
-  echo "  3. raise-pr: $RAISE_PR_PROMPT $(shown "$RAISE_PR_MODEL_EFFORT")"
-  echo "  4. pre-review: /gaffer:pre-review $(shown "$PRE_REVIEW_MODEL_EFFORT")"
-  echo "  base: ${base:-main}"
+  if runs 1; then echo "  1. build: $BUILD_PROMPT $(shown "$BUILD_MODEL_EFFORT")"; fi
+  if runs 2; then echo "  2. verify: /gaffer:verify $(shown "$VERIFY_MODEL_EFFORT")"; fi
+  if runs 3; then echo "  3. raise-pr: $RAISE_PR_PROMPT $(shown "$RAISE_PR_MODEL_EFFORT")"; fi
+  if runs 4; then echo "  4. pre-review: /gaffer:pre-review $(shown "$PRE_REVIEW_MODEL_EFFORT")"; fi
+  if runs 1; then echo "  base: ${base:-main}"; else echo "  base: the one the branch records, or main"; fi
   echo "  plugin: $PLUGIN_ROOT"
   echo "  settings: $settings_shown"
   if [ "$skip_permissions" = 1 ]; then echo "  permissions: skipped"; else echo "  permissions: the repository's rules"; fi
@@ -277,12 +344,8 @@ fi
 # each blaming the model for a tool that was never installed. jq was checked above, before the
 # settings were read.
 for tool in git claude gh timeout; do
-  if ! command -v "$tool" >/dev/null 2>&1; then
-    echo "chain: refused — $tool is not on PATH; no stage was started."
-    exit 1
-  fi
+  command -v "$tool" >/dev/null 2>&1 || refused "$tool is not on PATH"
 done
-
 
 # HOW A STAGE'S VERDICT IS READ: BY POSITION. The verdict is whatever ENDS the report — the final
 # non-blank line, or the fenced block that closes the report — and no other part of the report is
@@ -439,27 +502,34 @@ usage_limit_reason() {
   fi
 }
 
+# base_ref <branch> — the base <branch> is measured over (branch.<branch>.gafferBase; off main, else
+# the run's base; else main), left in $over, and the ref that names it in $ref. A base other than main
+# is read at the commit the branch was built on (gafferBaseCommit) while the branch holds it, and
+# otherwise as origin's copy was last fetched: the local one may lag it.
+base_ref() {
+  local built_on
+  over=$(git config --get "branch.$1.gafferBase" 2>/dev/null)
+  [ "$1" = main ] || over=${over:-$base}
+  over=${over:-main}
+  ref=$over
+  if [ "$over" != main ]; then
+    ref="refs/remotes/origin/$over"
+    built_on=$(git config --get "branch.$1.gafferBaseCommit" 2>/dev/null)
+    if [ -n "$built_on" ] && git merge-base --is-ancestor "$built_on" HEAD 2>/dev/null; then ref=$built_on; fi
+  fi
+}
+
 # branch_state — what a stopping run leaves behind: the commits the current branch holds over
-# its base (branch.<branch>.gafferBase; off main, else the run's base; else main), and whether the tree is dirty.
-# A base other than main is read at the commit the branch was built on (gafferBaseCommit) while
-# the branch holds it, and otherwise as origin's copy was last fetched: the local one may lag it.
+# its base (base_ref), and whether the tree is dirty.
 # Read-only, like everything else the chain does to the repository. Printed *before* fail()'s
 # closing lines, not after, so the two closing lines stay the last thing in the output:
 # chain.tests.sh reads them from the tail, and so does a person.
 branch_state() {
-  local branch over ref built_on commits status
+  local branch over ref commits status
   if ! branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null) || [ -z "$branch" ]; then
     echo "chain: the branch state could not be read; git did not name a branch."
   else
-    over=$(git config --get "branch.$branch.gafferBase" 2>/dev/null)
-    [ "$branch" = main ] || over=${over:-$base}
-    over=${over:-main}
-    ref=$over
-    if [ "$over" != main ]; then
-      ref="refs/remotes/origin/$over"
-      built_on=$(git config --get "branch.$branch.gafferBaseCommit" 2>/dev/null)
-      if [ -n "$built_on" ] && git merge-base --is-ancestor "$built_on" HEAD 2>/dev/null; then ref=$built_on; fi
-    fi
+    base_ref "$branch"
     if ! commits=$(git log "$ref..HEAD" --oneline 2>/dev/null); then
       echo "chain: the commits $branch holds over $over could not be read."
     elif [ -z "$commits" ]; then
@@ -639,43 +709,101 @@ record_stage() {
   STAGE_EFFORT[$1]=$7
 }
 
-# Set to why no record must be sent, where the run itself has found a reason: the pre-review naming
-# another pull request than raise-pr's leaves neither one trusted.
+# Set to why no record must be sent, where the run itself has found a reason: a full run's
+# pre-review naming another pull request than raise-pr's leaves neither one trusted.
 record_refusal=
 
+# origin_repo — origin's repository under its current name, left in $ORIGIN_REPO. It is looked up
+# rather than read from origin's URL, which still works after a rename or transfer but names the old
+# repository. Returns 1 where there is no origin, 2 where it is not on GitHub and 3 where gh could
+# not look it up.
+origin_repo() {
+  origin_named || return
+  ORIGIN_REPO=$(gh repo view "$ORIGIN_NAMED" --json nameWithOwner --jq .nameWithOwner </dev/null 2>/dev/null)
+  [ -n "$ORIGIN_REPO" ] || return 3
+}
+
+# read_branch_pr — the open pull request from $branch on $ORIGIN_REPO, left in $BRANCH_PR and the
+# commit it is at in $BRANCH_PR_HEAD, both empty where there is none. A fork's pull request from a
+# branch of the same name is not this branch's. Returns 1, the reason in $COST_DIR/pr-list.err,
+# where GitHub could not be read.
+BRANCH_PR=
+BRANCH_PR_HEAD=
+read_branch_pr() {
+  local prs found
+  prs=$(gh pr list --repo "$ORIGIN_REPO" --head "$branch" --state open --json number,url,headRefOid,isCrossRepository --limit 100 </dev/null 2>"$COST_DIR/pr-list.err") || return 1
+  found=$(jq -r 'if type != "array" then error("not a list of pull requests") else . end
+    | map(select(.isCrossRepository == false)) | max_by(.number) // empty | "\(.url) \(.headRefOid)"' <<<"$prs" 2>"$COST_DIR/pr-list.err") || return 1
+  read -r BRANCH_PR BRANCH_PR_HEAD <<<"$found"
+}
+
+# check_partial — refuse a partial run that could not work, or could not end with a pull request to
+# keep its records under, before anything is spent. Whether main names a stats repository is left in
+# $STATS_REPO, and for a run that starts after build the branch's open pull request in $BRANCH_PR,
+# and at a start at pre-review in $raised_pr too.
+STATS_REPO=
+check_partial() {
+  local unread="whether the repository keeps records" over ref
+  runs 1 || unread="$unread and whether $branch has an open pull request"
+  origin_repo
+  case $? in
+    1) refused "$unread could not be read: this checkout has no origin remote" ;;
+    2) refused "$unread could not be read: origin ($ORIGIN_URL) is not a GitHub repository" ;;
+    3) refused "$unread could not be read: gh could not look up origin's repository, $ORIGIN_NAMED" ;;
+  esac
+  STATS_REPO=$(bash "$PR_RECORD" stats-repo "$ORIGIN_REPO" </dev/null 2>"$COST_DIR/stats-repo.err") \
+    || refused "whether the repository keeps records could not be read: $(tr -s '[:space:]' ' ' <"$COST_DIR/stats-repo.err")"
+  if ! runs 1; then
+    read_branch_pr \
+      || refused "whether $branch has an open pull request could not be read: $(tr -s '[:space:]' ' ' <"$COST_DIR/pr-list.err")"
+  fi
+  if [ "$first" = 4 ]; then
+    [ -n "$BRANCH_PR" ] || refused "a run that starts at pre-review reviews a pull request, and $branch has no open pull request"
+    [ "$BRANCH_PR_HEAD" = "$(git rev-parse HEAD)" ] \
+      || refused "$branch and its pull request, $BRANCH_PR, are at different commits, as where commits are unpushed"
+    raised_pr=$BRANCH_PR
+  elif runs 3; then
+    [ -z "$BRANCH_PR" ] || refused "$branch already has an open pull request, $BRANCH_PR, so raise-pr would fail"
+    if [ -n "$STATS_REPO" ]; then
+      base_ref "$branch"
+      [ "$(git rev-list --count "$ref..HEAD" 2>/dev/null)" != 0 ] \
+        || refused "the repository keeps records, and $branch has no commits over $over, so raise-pr would open no pull request to keep them under"
+    fi
+  elif [ -n "$STATS_REPO" ] && [ -z "$BRANCH_PR" ]; then
+    refused "the repository keeps records, so the run needs an open pull request for its record to be kept, and it would not end with one"
+  fi
+}
+
 # unconfirmed_pr <url> — prints why <url> is not confirmed as this run's pull request and returns 1,
-# or prints nothing and returns 0 when it is. The URL arrives through a model's verdict and the
-# records are sent under the user's account, so they are sent only for a pull request on origin's
-# repository, under its current name, that gh finds there for the checked-out branch. Origin is
-# looked up rather than read from its URL, which still works after a rename or transfer but names
-# the old repository; every pull request call names it, because `gh`, left to choose, looks on the
-# upstream of a fork clone. Where the URL is confirmed, the repository's name, as GitHub spells it,
+# or prints nothing and returns 0 when it is. A full run's URL arrives through a model's verdict and
+# the records are sent under the user's account, so records are sent only for a pull request on
+# origin's repository, under its current name, that gh finds there for the checked-out branch. Every
+# pull request call names that repository, because `gh`, left to choose, looks on the upstream of a
+# fork clone. Where the URL is confirmed, the repository's name, as GitHub spells it,
 # is left in $repo_name, and the branch's pull request title, as GitHub holds it, in $pr_title.
 unconfirmed_pr() {
-  local url=$1 pr_repo repo head_branch found branch_pr
+  local url=$1 pr_repo head_branch found branch_pr
   [[ $url =~ ^https://github\.com/([^[:space:]/]+/[^[:space:]/]+)/pull/[0-9]+$ ]] \
     || { echo "$url is not a pull request on a GitHub repository"; return 1; }
   pr_repo=${BASH_REMATCH[1]}
-  origin_named
+  origin_repo
   case $? in
     1) echo "this checkout has no origin remote, so $url could not be confirmed as this branch's"; return 1 ;;
     2) echo "origin ($ORIGIN_URL) is not a GitHub repository, so $url could not be confirmed as this branch's"; return 1 ;;
+    3) echo "gh could not look up origin's repository, $ORIGIN_NAMED, so $url could not be confirmed as this branch's"; return 1 ;;
   esac
-  repo=$(gh repo view "$ORIGIN_NAMED" --json nameWithOwner --jq .nameWithOwner </dev/null 2>/dev/null)
-  [ -n "$repo" ] \
-    || { echo "gh could not look up origin's repository, $ORIGIN_NAMED, so $url could not be confirmed as this branch's"; return 1; }
-  [ "$(tr '[:upper:]' '[:lower:]' <<<"$pr_repo")" = "$(tr '[:upper:]' '[:lower:]' <<<"$repo")" ] \
-    || { echo "$url is not on origin's repository, $repo"; return 1; }
+  [ "$(tr '[:upper:]' '[:lower:]' <<<"$pr_repo")" = "$(tr '[:upper:]' '[:lower:]' <<<"$ORIGIN_REPO")" ] \
+    || { echo "$url is not on origin's repository, $ORIGIN_REPO"; return 1; }
   head_branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
   [ -n "$head_branch" ] \
     || { echo "git could not name the checked-out branch, so $url could not be confirmed as this branch's"; return 1; }
-  found=$(gh pr view "$head_branch" --repo "$repo" --json url,title </dev/null 2>/dev/null)
+  found=$(gh pr view "$head_branch" --repo "$ORIGIN_REPO" --json url,title </dev/null 2>/dev/null)
   branch_pr=$(jq -r '.url // empty' <<<"$found" 2>/dev/null)
   [ -n "$branch_pr" ] \
-    || { echo "gh found no pull request on $repo for the checked-out branch, $head_branch, so $url could not be confirmed as this branch's"; return 1; }
+    || { echo "gh found no pull request on $ORIGIN_REPO for the checked-out branch, $head_branch, so $url could not be confirmed as this branch's"; return 1; }
   [ "$(tr '[:upper:]' '[:lower:]' <<<"$branch_pr")" = "$(tr '[:upper:]' '[:lower:]' <<<"$url")" ] \
     || { echo "the checked-out branch's pull request is $branch_pr, not $url"; return 1; }
-  repo_name=$repo
+  repo_name=$ORIGIN_REPO
   pr_title=$(jq -r '.title // empty' <<<"$found")
 }
 
@@ -740,14 +868,35 @@ send_records() {
   echo "$stats"
 }
 
-# report_records — send the records for the pull request raise-pr's verdict named, where there is
-# one and it is confirmed as this run's (unconfirmed_pr), and say in one line what became of them.
-# Called once, as the run ends, before the closing lines, which must stay last. Never changes the
-# run's outcome.
+# partial_run_pr — a partial run's records go under the branch's open pull request as the chain
+# itself reads it, never as a verdict names it. Leaves that in $raised_pr, reading it now where the
+# branch had none at the start, or prints why no records are sent and returns 1.
+partial_run_pr() {
+  if [ -z "$STATS_REPO" ]; then
+    echo "chain: main's .gaffer/chain.json names no stats repository, so no records were sent."
+    return 1
+  fi
+  if [ -z "$BRANCH_PR" ] && ! read_branch_pr; then
+    echo "chain: the records were not kept — whether $branch has an open pull request could not be read: $(tr -s '[:space:]' ' ' <"$COST_DIR/pr-list.err")"
+    return 1
+  fi
+  if [ -z "$BRANCH_PR" ]; then
+    echo "chain: $branch has no open pull request, so no records were sent."
+    return 1
+  fi
+  raised_pr=$BRANCH_PR
+}
+
+# report_records — send the records for the run's pull request, where there is one and it is
+# confirmed as this run's (unconfirmed_pr), and say in one line what became of them. It is the one
+# raise-pr's verdict named, or in a partial run the branch's (partial_run_pr). Called once, as the
+# run ends, before the closing lines, which must stay last. Never changes the run's outcome.
 report_records() {
   local why= sent_to=
   [ "${#STAGE_ROW[@]}" -gt 0 ] || return 0
-  if [ -z "$raised_pr" ]; then
+  if [ "$partial" = 1 ] && ! partial_run_pr; then
+    :
+  elif [ -z "$raised_pr" ]; then
     echo "chain: raise-pr handed over no pull request, so no records were sent."
   else
     if [ -n "$record_refusal" ]; then why=$record_refusal
@@ -765,7 +914,7 @@ report_records() {
 }
 
 # finish_stack <url> — the last word on a pull request stacked on $base, once every stage has
-# succeeded. A base that merged during the run leaves it needing a rebase; otherwise it is linked
+# succeeded. A base that has merged leaves it needing a rebase; otherwise it is linked
 # onto the stack below it, last, so that no draft is linked. Neither changes the run's outcome.
 finish_stack() {
   local note
@@ -780,55 +929,72 @@ finish_stack() {
   fi
 }
 
-# Only the starting point is checked here: /gaffer:build checks the fetch, unpushed commits and the
-# issue itself. git's own exit code is tested, so an unreadable repository says so rather than
-# passing the clean-tree test on empty output and refusing on a blank branch name.
+# Only the starting point is checked here, and for a partial run what GitHub holds (check_partial):
+# in a run of build, /gaffer:build checks the fetch, unpushed commits and the issue itself. git's
+# own exit code is tested, so an unreadable repository says so rather than passing the clean-tree
+# test on empty output and refusing on a blank branch name.
 if ! tree_status=$(git status --porcelain 2>&1); then
   echo "chain: refused — git could not read this repository: $tree_status"
   exit 1
 fi
-if [ -n "$tree_status" ]; then
-  echo "chain: refused — working tree is not clean; no stage was started."
-  exit 1
-fi
+[ -z "$tree_status" ] || refused "working tree is not clean"
 if ! branch=$(git rev-parse --abbrev-ref HEAD 2>&1); then
   echo "chain: refused — git could not determine the current branch: $branch"
   exit 1
 fi
-if [ "$branch" != main ]; then
-  echo "chain: refused — $branch is checked out, not main; no stage was started."
-  exit 1
+if runs 1; then
+  [ "$branch" = main ] || refused "$branch is checked out, not main"
+else
+  [ "$branch" != HEAD ] || refused "no branch is checked out"
+  [ "$branch" != main ] || refused "main is checked out, and a run that starts after build runs on the issue's branch"
 fi
 # Outside the repository, so the working tree stays exactly as the stages leave it.
-COST_DIR=$(mktemp -d) || { echo "chain: refused — mktemp failed; no stage was started."; exit 1; }
+COST_DIR=$(mktemp -d) || refused "mktemp failed"
 trap 'rm -rf "$COST_DIR"' EXIT
 
-choose_base
-
-run_stage 1 build "$BUILD_PROMPT" ready "$BUILD_LIMIT" "$BUILD_MODEL_EFFORT"
-# A later stage reads an unrecorded base as main, and would open the pull request against it.
-if [ -n "$base" ] && [ "$base" != main ]; then
-  built=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
-  [ "$(git config --get "branch.$built.gafferBase" 2>/dev/null)" = "$base" ] ||
-    fail 1 build "$built does not record $base as its base"
-fi
-run_stage 2 verify /gaffer:verify verified "$VERIFY_LIMIT" "$VERIFY_MODEL_EFFORT"
-run_stage 3 raise-pr "$RAISE_PR_PROMPT" raised "$RAISE_PR_LIMIT" "$RAISE_PR_MODEL_EFFORT"
-# The pull request raise-pr opened is a draft, and this stage reviews it with the repository's own
-# review, fixes what that review confirms once, and marks it ready. A failure here leaves the draft
-# open — the chain never deletes or closes anything — and the runner says so.
-raised_pr=$STAGE_PAYLOAD
-run_stage 4 pre-review /gaffer:pre-review pre-reviewed "$PRE_REVIEW_LIMIT" "$PRE_REVIEW_MODEL_EFFORT"
-# The pre-review works on the pull request raise-pr opened, found from the branch; a verdict
-# naming another one means it worked on something else.
-if [ "$STAGE_PAYLOAD" != "$raised_pr" ]; then
-  record_refusal="the pre-review named $STAGE_PAYLOAD and raise-pr $raised_pr, so neither is trusted with them"
-  fail 4 pre-review "the pre-review verdict names $STAGE_PAYLOAD, not the pull request raise-pr opened ($raised_pr)"
+if [ "$partial" = 1 ]; then check_partial; fi
+if runs 1; then
+  choose_base
+else
+  # Exit 1 is a branch that records no base.
+  base=$(git config --get "branch.$branch.gafferBase")
+  [ $? -le 1 ] || refused "git could not read the base $branch records"
 fi
 
-if [ -n "$base" ] && [ "$base" != main ]; then finish_stack "$raised_pr"; fi
+if runs 1; then
+  run_stage 1 build "$BUILD_PROMPT" ready "$BUILD_LIMIT" "$BUILD_MODEL_EFFORT"
+  # A later stage reads an unrecorded base as main, and would open the pull request against it.
+  if [ -n "$base" ] && [ "$base" != main ]; then
+    built=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
+    [ "$(git config --get "branch.$built.gafferBase" 2>/dev/null)" = "$base" ] ||
+      fail 1 build "$built does not record $base as its base"
+  fi
+fi
+if runs 2; then
+  run_stage 2 verify /gaffer:verify verified "$VERIFY_LIMIT" "$VERIFY_MODEL_EFFORT"
+fi
+if runs 3; then
+  run_stage 3 raise-pr "$RAISE_PR_PROMPT" raised "$RAISE_PR_LIMIT" "$RAISE_PR_MODEL_EFFORT"
+  raised_pr=$STAGE_PAYLOAD
+fi
+# This stage reviews the branch's pull request with the repository's own review, fixes what that
+# review confirms once, and marks a draft ready. A failure here leaves the pull request open — the
+# chain never deletes or closes anything — and the runner says so.
+if runs 4; then
+  run_stage 4 pre-review /gaffer:pre-review pre-reviewed "$PRE_REVIEW_LIMIT" "$PRE_REVIEW_MODEL_EFFORT"
+  # The pre-review works on the branch's pull request, found from the branch; a verdict naming
+  # another one means it worked on something else.
+  if [ "$STAGE_PAYLOAD" != "$raised_pr" ]; then
+    if runs 3; then expected="the pull request raise-pr opened"; else expected="the branch's open pull request"; fi
+    # A partial run's records never go by a verdict's URL (partial_run_pr), so they are still kept.
+    [ "$partial" = 1 ] ||
+      record_refusal="the pre-review named $STAGE_PAYLOAD and raise-pr $raised_pr, so neither is trusted with them"
+    fail 4 pre-review "the pre-review verdict names $STAGE_PAYLOAD, not $expected ($raised_pr)"
+  fi
+  if [ -n "$base" ] && [ "$base" != main ]; then finish_stack "$raised_pr"; fi
+fi
 report_records
-# The payload the last stage's verdict was accepted on, so the URL reported is demonstrably the
-# one this script just checked against the pull request shape.
+# The payload the last stage's verdict was accepted on: a branch, or a pull request URL that has
+# passed the shape check.
 echo "chain: done — $STAGE_PAYLOAD"
 exit 0
