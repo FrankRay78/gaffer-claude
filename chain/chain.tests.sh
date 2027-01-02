@@ -2092,6 +2092,21 @@ has_pr '{baseRefName: "feature/12-b"}'
 reply 1 "$(verified)"
 chain --only verify
 ok "a run that stops before pre-review finishes no stack" '[ "$RC" = 0 ] && [ -z "$(posts)" ]'
+
+echo "A run that includes raise-pr is refused on a branch with nothing to raise, where records are kept:"
+for start in "--from verify" "--from raise-pr" "--only raise-pr"; do
+  new_case
+  git -C "$REPO" checkout -q -b feature/270-x
+  before="$(repo_state)"
+  chain $start
+  ok "$start with no commits over main is refused" 'refused "no commits over main"'
+done
+new_case
+stacked
+git -C "$REPO" reset -q --hard HEAD~1
+before="$(repo_state)"
+chain --from verify
+ok "… counted over the base a stacked branch records" 'refused "no commits over feature/12-b"'
 new_case
 settings '{"stack": true}'
 on_branch
@@ -2155,6 +2170,11 @@ chain --dry-run --only raise-pr
 ok "--only lists the one stage" '[ "$RC" = 0 ] && [ "$(listed)" = "3.raise-pr" ] && [ "$(gh_calls)" = 0 ]'
 chain --dry-run --only build 270
 ok "build alone too, with no check of records" '[ "$RC" = 0 ] && [ "$(listed)" = "1.build" ] && [ "$(gh_calls)" = 0 ]'
+new_case
+settings '{"stack": true}'
+open_pr 22 feature/12-b main
+chain --dry-run --from verify
+ok "a listing after build picks no base from the open pull requests, whatever stack says" '[ "$RC" = 0 ] && [ "$(gh_calls)" = 0 ] && grep -qxF "  base: the one the branch records, or main" <<<"$OUTPUT"'
 new_case
 settings '{"stages": {"verify": {"effort": "hgih"}}}'
 chain --dry-run --only pre-review

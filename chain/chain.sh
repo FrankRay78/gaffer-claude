@@ -200,10 +200,10 @@ config_refused() {
 # .gaffer/chain.json is read as local main holds it, which is what a full run reads.
 from_main=0
 if [ "$settings_named" = 0 ]; then
-  if ! runs 1 && { git ls-files --error-unmatch .gaffer/chain.json || git cat-file -e main:./.gaffer/chain.json; } >/dev/null 2>&1; then
+  if ! runs 1 && { git ls-files --error-unmatch .gaffer/chain.json || git cat-file -e refs/heads/main:./.gaffer/chain.json; } >/dev/null 2>&1; then
     git rev-parse -q --verify refs/heads/main >/dev/null 2>&1 \
       || config_refused "there is no local main to read the committed .gaffer/chain.json from"
-    if git cat-file -e main:./.gaffer/chain.json 2>/dev/null; then from_main=1; settings_file="main's .gaffer/chain.json"; fi
+    if git cat-file -e refs/heads/main:./.gaffer/chain.json 2>/dev/null; then from_main=1; settings_file="main's .gaffer/chain.json"; fi
   elif [ -f .gaffer/chain.json ]; then
     settings_file=.gaffer/chain.json
   fi
@@ -243,7 +243,7 @@ settings_shown="$CHAIN_SETTINGS"
 if [ -n "$settings_file" ]; then
   settings_shown="$settings_file, over $CHAIN_SETTINGS"
   if [ "$from_main" = 1 ]; then
-    settings_json=$(git show main:./.gaffer/chain.json) || config_refused "the settings file $settings_file could not be read"
+    settings_json=$(git show refs/heads/main:./.gaffer/chain.json) || config_refused "the settings file $settings_file could not be read"
   else
     [ -f "$settings_file" ] || config_refused "the settings file $settings_file does not exist"
     settings_json=$(cat "$settings_file" 2>/dev/null) || config_refused "the settings file $settings_file is not a JSON object"
@@ -306,9 +306,9 @@ choose_base() {
 }
 RAISE_PR_PROMPT="/gaffer:raise-pr --draft${issue:+ $issue}"
 
-# Report mode reaches no claude command and writes nothing. It reaches git and gh only where the
-# stack setting has a base to read, and checks nothing a partial run would be refused for beyond its
-# command line and settings.
+# Report mode reaches no claude command and writes nothing. It reaches gh only where the stack
+# setting has a base to read, and git for that and, in a run that starts after build, for main's
+# settings. It checks nothing a partial run would be refused for beyond its command line and settings.
 if [ "$dry_run" = 1 ]; then
   if runs 1; then choose_base; fi
   echo "chain: dry run${issue:+ for issue $issue} — nothing will be run"
@@ -502,27 +502,34 @@ usage_limit_reason() {
   fi
 }
 
+# base_ref <branch> — the base <branch> is measured over (branch.<branch>.gafferBase; off main, else
+# the run's base; else main), left in $over, and the ref that names it in $ref. A base other than main
+# is read at the commit the branch was built on (gafferBaseCommit) while the branch holds it, and
+# otherwise as origin's copy was last fetched: the local one may lag it.
+base_ref() {
+  local built_on
+  over=$(git config --get "branch.$1.gafferBase" 2>/dev/null)
+  [ "$1" = main ] || over=${over:-$base}
+  over=${over:-main}
+  ref=$over
+  if [ "$over" != main ]; then
+    ref="refs/remotes/origin/$over"
+    built_on=$(git config --get "branch.$1.gafferBaseCommit" 2>/dev/null)
+    if [ -n "$built_on" ] && git merge-base --is-ancestor "$built_on" HEAD 2>/dev/null; then ref=$built_on; fi
+  fi
+}
+
 # branch_state — what a stopping run leaves behind: the commits the current branch holds over
-# its base (branch.<branch>.gafferBase; off main, else the run's base; else main), and whether the tree is dirty.
-# A base other than main is read at the commit the branch was built on (gafferBaseCommit) while
-# the branch holds it, and otherwise as origin's copy was last fetched: the local one may lag it.
+# its base (base_ref), and whether the tree is dirty.
 # Read-only, like everything else the chain does to the repository. Printed *before* fail()'s
 # closing lines, not after, so the two closing lines stay the last thing in the output:
 # chain.tests.sh reads them from the tail, and so does a person.
 branch_state() {
-  local branch over ref built_on commits status
+  local branch over ref commits status
   if ! branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null) || [ -z "$branch" ]; then
     echo "chain: the branch state could not be read; git did not name a branch."
   else
-    over=$(git config --get "branch.$branch.gafferBase" 2>/dev/null)
-    [ "$branch" = main ] || over=${over:-$base}
-    over=${over:-main}
-    ref=$over
-    if [ "$over" != main ]; then
-      ref="refs/remotes/origin/$over"
-      built_on=$(git config --get "branch.$branch.gafferBaseCommit" 2>/dev/null)
-      if [ -n "$built_on" ] && git merge-base --is-ancestor "$built_on" HEAD 2>/dev/null; then ref=$built_on; fi
-    fi
+    base_ref "$branch"
     if ! commits=$(git log "$ref..HEAD" --oneline 2>/dev/null); then
       echo "chain: the commits $branch holds over $over could not be read."
     elif [ -z "$commits" ]; then
@@ -736,7 +743,7 @@ read_branch_pr() {
 # and at a start at pre-review in $raised_pr too.
 STATS_REPO=
 check_partial() {
-  local unread="whether the repository keeps records"
+  local unread="whether the repository keeps records" over ref
   runs 1 || unread="$unread and whether $branch has an open pull request"
   origin_repo
   case $? in
@@ -757,6 +764,11 @@ check_partial() {
     raised_pr=$BRANCH_PR
   elif runs 3; then
     [ -z "$BRANCH_PR" ] || refused "$branch already has an open pull request, $BRANCH_PR, so raise-pr would fail"
+    if [ -n "$STATS_REPO" ]; then
+      base_ref "$branch"
+      [ "$(git rev-list --count "$ref..HEAD" 2>/dev/null)" != 0 ] \
+        || refused "the repository keeps records, and $branch has no commits over $over, so raise-pr would open no pull request to keep them under"
+    fi
   elif [ -n "$STATS_REPO" ] && [ -z "$BRANCH_PR" ]; then
     refused "the repository keeps records, so the run needs an open pull request for its record to be kept, and it would not end with one"
   fi
