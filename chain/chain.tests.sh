@@ -1879,7 +1879,6 @@ all_ok
 chain --from build 270
 ok "--from build is the full run" '[ "$RC" = 0 ] && [ "$(prompts)" = "/gaffer:build 270,/gaffer:verify,/gaffer:raise-pr --draft 270,/gaffer:pre-review" ] && [ "$(pr_lists)" = 0 ]'
 
-# Each stage keeps its own time limit, read off what the chain hands `timeout`.
 mkdir -p "$SB/limits"
 cat > "$SB/limits/timeout" <<STUB
 #!/usr/bin/env bash
@@ -2042,6 +2041,17 @@ on_branch; has_pr
 reply 1 '{"schema": 1, "outcome": "pre-reviewed", "pr": "https://github.com/o/r/pull/10"}'
 chain --only pre-review
 ok "a pre-review naming another pull request fails, its record kept under the branch's own" '[ "$RC" = 1 ] && closing | head -n 1 | grep -qF "FAILED at [4/4] pre-review" && [ "$(sent "[.pr, .records[0].outcome]")" = "[9,\"failed\"]" ]'
+new_case
+on_branch; opens_pr 1
+reply 1 '{"schema": 1, "outcome": "raised", "pr": "https://github.com/o/r/pull/10"}'
+chain --only raise-pr
+ok "a raise-pr naming another pull request still has its record kept under the branch's own" '[ "$RC" = 0 ] && [ "$(sent "[.pr] + [.records[].run]")" = "[9,\"Raise PR\"]" ]'
+new_case
+on_branch
+printf 'touch "$STUB_DIR/gh-fail-pr-list"\n' > "$STUB_DIR/act-1"
+reply 1 "$(failed 'suite red')"
+chain --from verify
+ok "the pull requests unreadable at the end: the records are said to be lost, and why, and the outcome stands" '[ "$RC" = 1 ] && [ "$(dispatches)" = 0 ] && grep -qE "records were not kept.*could not be read.*HTTP 502" <<<"$OUTPUT" && closing | head -n 1 | grep -qxF "chain: FAILED at [2/4] verify — suite red"'
 
 echo "A partial run after build is on the base the branch records, whatever the stack setting says:"
 # stacked — the case repo on feature/270-x, recording feature/12-b as its base.
@@ -2082,6 +2092,56 @@ has_pr '{baseRefName: "feature/12-b"}'
 reply 1 "$(verified)"
 chain --only verify
 ok "a run that stops before pre-review finishes no stack" '[ "$RC" = 0 ] && [ -z "$(posts)" ]'
+new_case
+settings '{"stack": true}'
+on_branch
+open_pr 40 feature/99-z main
+has_pr
+reply 1 "$(pre_reviewed)"
+chain --from pre-review
+ok "a branch that records no base is given none from the open pull requests" '[ "$RC" = 0 ] && [ -z "$(posts)" ]'
+new_case
+settings '{"stack": true}'
+on_branch
+open_pr 40 feature/99-z main
+has_pr
+reply 1 "$(failed 'suite red')"
+chain --only verify
+ok "… and is counted over main" '[ "$RC" = 1 ] && grep -qF "feature/270-x holds 1 commit(s) over main" <<<"$OUTPUT"'
+
+echo "A run that starts after build reads main's committed settings, never the branch's copy:"
+new_case
+on_branch; no_records
+settings '{"skip_permissions": true, "stages": {"verify": {"model": "m-branch"}}}'
+reply 1 "$(verified)"
+chain --only verify
+ok "the branch's rows and skip_permissions are not read" '[ "$RC" = 0 ] && default_flags 1 "$DEFAULT_VERIFY" && ! grep -qF -- "--dangerously-skip-permissions|" "$STUB_DIR/log"'
+chain --dry-run --only verify
+ok "… and the dry run names main's copy" '[ "$RC" = 0 ] && grep -qF "(m-verify, high)" <<<"$OUTPUT" && grep -qF "settings: main'"'"'s .gaffer/chain.json, over " <<<"$OUTPUT"'
+new_case
+on_branch; no_records
+git -C "$REPO" rm -q -r .gaffer && git -C "$REPO" commit -q -m "drop settings"
+reply 1 "$(verified)"
+chain --only verify
+ok "main's file is read where the branch has dropped it" '[ "$RC" = 0 ] && default_flags 1 "$DEFAULT_VERIFY"'
+new_case
+git -C "$REPO" rm -q -r .gaffer && git -C "$REPO" commit -q -m "no settings"
+on_branch; no_records
+settings '{"stages": {"verify": {"model": "m-branch"}}}'
+reply 1 "$(verified)"
+chain --only verify
+ok "a file only the branch holds is not read" '[ "$RC" = 0 ] && chain_flags 1 verify'
+new_case
+git -C "$REPO" rm -q --cached -r .gaffer && echo '.gaffer/' > "$REPO/.gitignore" && git -C "$REPO" add .gitignore && git -C "$REPO" commit -q -m "ignore settings"
+on_branch; no_records
+reply 1 "$(verified)"
+chain --only verify
+ok "a file git ignores is read from the working tree" '[ "$RC" = 0 ] && default_flags 1 "$DEFAULT_VERIFY"'
+new_case
+on_branch; git -C "$REPO" branch -q -D main
+before="$(repo_state)"
+chain --only verify
+ok "with committed settings and no local main to read them from, the run is refused" '[ "$RC" = 78 ] && [ "$(calls)" = 0 ] && grep -qF "no local main" <<<"$OUTPUT" && [ "$(repo_state)" = "$before" ]'
 
 echo "Listing a partial run shows its stages only, and checks nothing:"
 listed() { grep -oE "^  [0-9]\. [a-z-]+" <<<"$OUTPUT" | tr -d ' ' | paste -sd,; }
