@@ -143,6 +143,7 @@ Optionally, to offer it to everyone who clones a repository, commit this to the 
 - [`docs/tracker.md`](docs/tracker.md) — the tracker skill every issue command loads: its operations, states and markers, and how to replace it for another tracker.
 - [`docs/chain.md`](docs/chain.md) — running the build chain unattended: the two scripts, their settings file, the permissions opt-in and a scheduler.
 - [`docs/unattended.md`](docs/unattended.md) — running commands with nobody watching: what each touches, permissions, and the CI pattern.
+- [`docs/evals.md`](docs/evals.md) — logging eval runs of gaffer on old work, apart from live runs.
 - [`docs/troubleshooting.md`](docs/troubleshooting.md) — the common failures.
 - [`docs/contributing.md`](docs/contributing.md) — how the plugin itself is changed.
 - [`docs/review-trial.md`](docs/review-trial.md) — measuring a change to review-pr against `main` on a consuming repository's merged pull request.
