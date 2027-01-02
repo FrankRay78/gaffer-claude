@@ -1968,6 +1968,11 @@ for start in "--from verify" "--from raise-pr" "--only raise-pr"; do
   before="$(repo_state)"
   chain $start
   ok "$start on a branch that already has an open pull request is refused" 'refused "already has an open pull request"'
+  new_case
+  on_branch; no_records; has_pr
+  before="$(repo_state)"
+  chain $start
+  ok "… and where the repository keeps no records" 'refused "already has an open pull request"'
 done
 for not_this in '{isCrossRepository: true}' '{state: "MERGED"}' '{headRefName: "feature/271-y"}'; do
   new_case
